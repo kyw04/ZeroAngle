@@ -41,38 +41,33 @@ void UPlayerMoveComponent::SetupPlayerInputBinding(class UEnhancedInputComponent
 	EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Triggered, this, &UPlayerMoveComponent::Move);
 	EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &UPlayerMoveComponent::Look);
 	// EnhancedInputComponent->BindAction(TEXT("Jump"), IE_Pressed, this, &UPlayerMoveComponent::PlayerJump);
+	
 	GEngine->AddOnScreenDebugMessage(
-			3,
-			5.0f,
-			FColor::Green,
-			TEXT("Binding Ok")
-		);
+		3,
+		5.0f,
+		FColor::Green,
+		TEXT("Binding Ok")
+	);
 }
 
 void UPlayerMoveComponent::Look(const FInputActionValue& Value)
 {
-	FVector2D MouseVector = Value.Get<FVector2D>();
+	FVector2D Input = Value.Get<FVector2D>();
 
-	Me->AddControllerYawInput(MouseVector.X);
-	Me->AddControllerPitchInput(MouseVector.Y);
+	Me->AddControllerYawInput(Input.X);
+	Me->AddControllerPitchInput(Input.Y);
 }
 
 void UPlayerMoveComponent::Move(const FInputActionValue& Value)
 {
-	FVector2D MovementVector = Value.Get<FVector2D>();
-	MovementVector.Normalize();
-	
-	GEngine->AddOnScreenDebugMessage(
-		1,
-		5.0f,
-		FColor::Green,
-		MovementVector.ToString()
-	);
-	
-	if (MovementVector.X != 0)
-		Me->AddMovementInput(Me->GetActorForwardVector(), MovementVector.X);
-	if (MovementVector.Y != 0)
-		Me->AddMovementInput(Me->GetActorRightVector(), MovementVector.Y);
+	const FVector2D Input = Value.Get<FVector2D>();
+	const FRotator YawRot(0.f, Me->GetControlRotation().Yaw, 0.f);
+
+	const FVector Forward = FRotationMatrix(YawRot).GetUnitAxis(EAxis::X);
+	const FVector Right   = FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y);
+
+	Me->AddMovementInput(Forward, Input.X);
+	Me->AddMovementInput(Right,   Input.Y);
 }
 
 void UPlayerMoveComponent::PlayerJump()
