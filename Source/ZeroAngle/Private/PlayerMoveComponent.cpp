@@ -34,37 +34,45 @@ void UPlayerMoveComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	// ...
 }
 
-void UPlayerMoveComponent::SetupPlayerInputBinding(class UInputComponent* PlayerInputComponent)
+void UPlayerMoveComponent::SetupPlayerInputBinding(class UEnhancedInputComponent* EnhancedInputComponent)
 {
-	Super::SetupPlayerInputBinding(PlayerInputComponent);
-	if (auto* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent))
-	{
-		EnhancedInputComponent ->BindAction(MoveAction, ETriggerEvent::Triggered, this, &UPlayerMoveComponent::Move);
-		// EnhancedInputComponent ->BindAxis(MoveAction, this, &UPlayerMoveComponent::Turn);
-		// EnhancedInputComponent ->BindAction(TEXT("Jump"), IE_Pressed, this, &UPlayerMoveComponent::PlayerJump);
-	}
+	Super::SetupPlayerInputBinding(EnhancedInputComponent);
 	
+	EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Triggered, this, &UPlayerMoveComponent::Move);
+	EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &UPlayerMoveComponent::Look);
+	// EnhancedInputComponent->BindAction(TEXT("Jump"), IE_Pressed, this, &UPlayerMoveComponent::PlayerJump);
+	GEngine->AddOnScreenDebugMessage(
+			3,
+			5.0f,
+			FColor::Green,
+			TEXT("Binding Ok")
+		);
 }
 
-void UPlayerMoveComponent::Turn(const FInputActionValue& InputValue)
+void UPlayerMoveComponent::Look(const FInputActionValue& Value)
 {
-	
+	FVector2D MouseVector = Value.Get<FVector2D>();
+
+	Me->AddControllerYawInput(MouseVector.X);
+	Me->AddControllerPitchInput(MouseVector.Y);
 }
 
-void UPlayerMoveComponent::Move(const FInputActionValue& InputValue)
+void UPlayerMoveComponent::Move(const FInputActionValue& Value)
 {
-	FVector2D MovementVector = InputValue.Get<FVector2D>();
-
+	FVector2D MovementVector = Value.Get<FVector2D>();
+	MovementVector.Normalize();
+	
+	GEngine->AddOnScreenDebugMessage(
+		1,
+		5.0f,
+		FColor::Green,
+		MovementVector.ToString()
+	);
+	
 	if (MovementVector.X != 0)
-	{
-		FVector Direction = FVector::ForwardVector * MovementVector.X;
-		Me->AddActorWorldOffset(Direction * 50.f);
-	}
+		Me->AddMovementInput(Me->GetActorForwardVector(), MovementVector.X);
 	if (MovementVector.Y != 0)
-	{
-		FVector Direction = FVector::RightVector * MovementVector.Y;
-		Me->AddActorWorldOffset(Direction * 50.f);
-	}
+		Me->AddMovementInput(Me->GetActorRightVector(), MovementVector.Y);
 }
 
 void UPlayerMoveComponent::PlayerJump()

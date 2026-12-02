@@ -4,7 +4,6 @@
 
 #include "CoreMinimal.h"
 #include "TPSPlayer.h"
-#include "EnhancedInputSubsystems.h"
 #include "Components/ActorComponent.h"
 #include "PlayerBaseComponent.generated.h"
 
@@ -28,9 +27,7 @@ public:
 	
 	UPROPERTY()
 	class ATPSPlayer* Me;
-	UPROPERTY(EditAnywhere, Category = Input)
-	TObjectPtr<class UInputMappingContext> InputMappingContext;
 
 	virtual void InitializeComponent() override;
-	virtual void SetupPlayerInputBinding(class UInputComponent* PlayerInputComponent) {};
+	virtual void SetupPlayerInputBinding(class UEnhancedInputComponent* PlayerInputComponent) {};
 };

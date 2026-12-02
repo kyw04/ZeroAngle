@@ -2,7 +2,6 @@
 
 
 #include "PlayerBaseComponent.h"
-#include "EnhancedInputSubsystems.h"
 
 // Sets default values for this component's properties
 UPlayerBaseComponent::UPlayerBaseComponent()
@@ -20,12 +19,6 @@ UPlayerBaseComponent::UPlayerBaseComponent()
 void UPlayerBaseComponent::BeginPlay()
 {
 	Super::BeginPlay();
-
-	if (auto* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
-	{
-		Subsystem->AddMappingContext(InputMappingContext, 0);
-	}
-	
 }
 
 

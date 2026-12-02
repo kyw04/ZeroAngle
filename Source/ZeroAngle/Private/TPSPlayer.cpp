@@ -3,7 +3,11 @@
 
 #include "TPSPlayer.h"
 
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "PlayerMoveComponent.h"
 #include "Camera/CameraComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 
 // Sets default values
@@ -30,6 +34,11 @@ ATPSPlayer::ATPSPlayer()
 	
 	Camera = CreateDefaultSubobject<UCameraComponent>("Camera");
 	Camera->SetupAttachment(SpringArm);
+
+	MoveComp = CreateDefaultSubobject<UPlayerMoveComponent>(TEXT("MoveComp"));
+	
+	GetCharacterMovement()->MaxAcceleration = 400.0f;
+	GetCharacterMovement()->BrakingDecelerationWalking = 800.0f;
 }
 
 // Called when the game starts or when spawned
@@ -37,19 +46,36 @@ void ATPSPlayer::BeginPlay()
 {
 	Super::BeginPlay();
 	
+	if (auto* PlayerController = Cast<APlayerController>(GetController()))
+	{
+		if (auto* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PlayerController->GetLocalPlayer()))
+		{
+			Subsystem->AddMappingContext(InputMappingContext, 0);
+		}
+	}
 }
 
 // Called every frame
 void ATPSPlayer::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
-
+	
+	GEngine->AddOnScreenDebugMessage(
+		5,
+		0.1f,
+		FColor::Red,
+		TEXT("")
+		);
 }
 
 // Called to bind functionality to input
 void ATPSPlayer::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
-
+	
+	if (auto EnhancedInput = Cast<UEnhancedInputComponent>(PlayerInputComponent))
+	{
+		MoveComp->SetupPlayerInputBinding(EnhancedInput);
+	}
 }
 

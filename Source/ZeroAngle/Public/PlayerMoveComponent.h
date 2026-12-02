@@ -27,14 +27,14 @@ public:
 	// Called every frame
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
 	                           FActorComponentTickFunction* ThisTickFunction) override;
-	virtual void SetupPlayerInputBinding(class UInputComponent* PlayerInputComponent) override;
+	virtual void SetupPlayerInputBinding(class UEnhancedInputComponent* PlayerInputComponent) override;
 	
-	UPROPERTY(EditAnywhere, Category = Input)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Input)
 	TObjectPtr<class UInputAction> MoveAction;
-	UPROPERTY(EditAnywhere, Category = Input)
-	TObjectPtr<class UInputAction> TurnAction;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Input)
+	TObjectPtr<class UInputAction> LookAction;
 	
-	void Turn(const FInputActionValue& InputValue);
-	void Move(const FInputActionValue& InputValue);
+	void Look(const FInputActionValue& InputValue);
+	void Move(const FInputActionValue& Value);
 	void PlayerJump();
 };
