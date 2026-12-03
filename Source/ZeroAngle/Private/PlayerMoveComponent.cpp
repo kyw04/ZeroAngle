@@ -32,7 +32,30 @@ void UPlayerMoveComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
-	// ...
+	if (bDebugDrive)
+		TickDebugDrive(DeltaTime);
+}
+
+void UPlayerMoveComponent::TickDebugDrive(float DeltaTime)
+{
+	if (DebugYawRate != 0.0f)
+	{
+		if (AController* Controller = Me->GetController())
+			Controller->SetControlRotation(Controller->GetControlRotation() + FRotator(0.0f, DebugYawRate * DeltaTime, 0.0f));
+	}
+
+	bWalkToggled = DebugGait == EGait::Walk;
+	bSprintHeld = DebugGait == EGait::Sprint;
+
+	if (bDebugCrouch && !Me->bIsCrouched)
+		Me->Crouch();
+	else if (!bDebugCrouch && Me->bIsCrouched)
+		Me->UnCrouch();
+
+	UpdateMaxSpeed();
+
+	if (!DebugMoveInput.IsNearlyZero())
+		MoveByInput(DebugMoveInput);
 }
 
 void UPlayerMoveComponent::SetupPlayerInputBinding(class UEnhancedInputComponent* EnhancedInputComponent)
@@ -66,7 +89,11 @@ void UPlayerMoveComponent::Look(const FInputActionValue& Value)
 
 void UPlayerMoveComponent::Move(const FInputActionValue& Value)
 {
-	const FVector2D Input = Value.Get<FVector2D>();
+	MoveByInput(Value.Get<FVector2D>());
+}
+
+void UPlayerMoveComponent::MoveByInput(const FVector2D& Input)
+{
 	const FRotator YawRot(0.f, Me->GetControlRotation().Yaw, 0.f);
 
 	const FVector Forward = FRotationMatrix(YawRot).GetUnitAxis(EAxis::X);

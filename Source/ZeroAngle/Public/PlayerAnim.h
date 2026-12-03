@@ -91,4 +91,17 @@ public:
 	// CurrentDatabase를 검색 대상으로 넘기고, DB가 바뀌면 이전 DB의 애니메이션을 이어 가지 않게 끊는다.
 	UFUNCTION(BlueprintCallable, Category = MotionMatching, meta = (BlueprintThreadSafe))
 	void UpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
+
+	// 테스트용: 켜면 Chooser가 고른 DB나 모션 매칭이 고른 애니메이션이 바뀔 때마다 LogTemp에 기록한다.
+	UPROPERTY(EditAnywhere, Category = Debug)
+	bool bLogLocomotion = false;
+	// 디버그 표시용: 모션 매칭 노드가 지금 재생 중인 애니메이션과 그 애니메이션이 속한 DB
+	UPROPERTY(VisibleAnywhere, Transient, Category = Debug)
+	TObjectPtr<const UObject> DebugSelectedAnim;
+	UPROPERTY(VisibleAnywhere, Transient, Category = Debug)
+	TObjectPtr<const UPoseSearchDatabase> DebugSelectedDatabase;
+
+private:
+	void UpdateLocomotionDebug();
+	const FStructProperty* MotionMatchingNodeProperty = nullptr;
 };

@@ -9,7 +9,9 @@
 #include "Chooser.h"
 #include "ChooserFunctionLibrary.h"
 #include "PoseSearch/PoseSearchDatabase.h"
+#include "PoseSearch/AnimNode_MotionMatching.h"
 #include "PoseSearch/MotionMatchingAnimNodeLibrary.h"
+#include "Animation/AnimSequenceBase.h"
 
 void UPlayerAnim::NativeInitializeAnimation()
 {
@@ -17,6 +19,18 @@ void UPlayerAnim::NativeInitializeAnimation()
 	Character = Cast<ACharacter>(TryGetPawnOwner());
 	PlayerMove = Character ? Character->FindComponentByClass<UPlayerMoveComponent>() : nullptr;
 	CharMove = Character ? Character->GetCharacterMovement() : nullptr;
+
+	// 디버그용: ABP 클래스에서 모션 매칭 노드를 담은 프로퍼티를 찾아 둔다.
+	MotionMatchingNodeProperty = nullptr;
+	for (TFieldIterator<FStructProperty> It(GetClass()); It; ++It)
+	{
+		// FAnimNode_MotionMatching::StaticStruct()는 PoseSearch 모듈 밖으로 export되지 않아 이름으로 찾는다.
+		if (It->Struct && It->Struct->GetFName() == TEXT("AnimNode_MotionMatching"))
+		{
+			MotionMatchingNodeProperty = *It;
+			break;
+		}
+	}
 }
 
 void UPlayerAnim::UpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node)
@@ -30,6 +44,33 @@ void UPlayerAnim::UpdateMotionMatching(const FAnimUpdateContext& Context, const 
 	// 기본값(DoNotInterrupt)이면 DB가 바뀌어도 이전 DB의 클립(예: 끝난 Stop 클립)을 계속 이어 간다.
 	UMotionMatchingAnimNodeLibrary::SetDatabaseToSearch(
 		MotionMatchingNode, CurrentDatabase, EPoseSearchInterruptMode::InterruptOnDatabaseChange);
+}
+
+void UPlayerAnim::UpdateLocomotionDebug()
+{
+	if (!MotionMatchingNodeProperty)
+		return;
+
+	const FAnimNode_MotionMatching* Node = MotionMatchingNodeProperty->ContainerPtrToValuePtr<FAnimNode_MotionMatching>(this);
+	const FPoseSearchBlueprintResult& Result = Node->GetMotionMatchingState().SearchResult;
+
+	const bool bChanged = Result.SelectedAnim != DebugSelectedAnim || Result.SelectedDatabase != DebugSelectedDatabase;
+	DebugSelectedAnim = Result.SelectedAnim;
+	DebugSelectedDatabase = Result.SelectedDatabase;
+
+	if (bLogLocomotion && bChanged)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[Loco] t=%.2f Speed=%.0f Accel=%d Stopped=%d Crouch=%d Gait=%s Chooser=%s MM_DB=%s Anim=%s AnimTime=%.2f/%.2f Cost=%.3f"),
+			GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f,
+			Speed, bHasAcceleration, bIsStopped, bIsCrouching,
+			*UEnum::GetValueAsString(Gait),
+			*GetNameSafe(CurrentDatabase),
+			*GetNameSafe(DebugSelectedDatabase),
+			*GetNameSafe(DebugSelectedAnim),
+			Result.SelectedTime,
+			Cast<UAnimSequenceBase>(Result.SelectedAnim) ? Cast<UAnimSequenceBase>(Result.SelectedAnim)->GetPlayLength() : 0.0f,
+			Result.SearchCost);
+	}
 }
 
 void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
@@ -64,6 +105,8 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 		if (UPoseSearchDatabase* Database = Cast<UPoseSearchDatabase>(Chosen))
 			CurrentDatabase = Database;
 	}
+
+	UpdateLocomotionDebug();
 
 	Velocity2D = FVector(CharMove->Velocity.X, CharMove->Velocity.Y, 0.0f);
 

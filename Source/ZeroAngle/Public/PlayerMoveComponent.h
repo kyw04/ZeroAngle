@@ -57,9 +57,25 @@ public:
 	
 	bool bWalkToggled = false;
 	bool bSprintHeld = false;
-	
+
+	// 테스트용 자동 조종: PIE 중 MCP로 값을 바꿔 키 입력 없이 이동 상태를 재현한다.
+	// bDebugDrive가 켜져 있는 동안 Gait, 웅크림, 이동 입력을 아래 값으로 덮어쓴다.
+	UPROPERTY(EditAnywhere, Category = Debug)
+	bool bDebugDrive = false;
+	UPROPERTY(EditAnywhere, Category = Debug)
+	FVector2D DebugMoveInput = FVector2D::ZeroVector;
+	UPROPERTY(EditAnywhere, Category = Debug)
+	EGait DebugGait = EGait::Run;
+	UPROPERTY(EditAnywhere, Category = Debug)
+	bool bDebugCrouch = false;
+	// 카메라(컨트롤러) Yaw를 초당 이 각도(도)만큼 돌린다. 카메라를 돌리면서 이동하는 상황 재현용
+	UPROPERTY(EditAnywhere, Category = Debug)
+	float DebugYawRate = 0.0f;
+
 	void Look(const FInputActionValue& InputValue);
 	void Move(const FInputActionValue& Value);
+	void MoveByInput(const FVector2D& Input);
+	void TickDebugDrive(float DeltaTime);
 	bool IsPushingIntoWall(const FVector& MoveDir) const;
 	void ToggleWalk();
 	void StartSprint();
