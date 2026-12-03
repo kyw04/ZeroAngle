@@ -6,6 +6,10 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "PlayerMoveComponent.h"
+#include "Chooser.h"
+#include "ChooserFunctionLibrary.h"
+#include "PoseSearch/PoseSearchDatabase.h"
+#include "PoseSearch/MotionMatchingAnimNodeLibrary.h"
 
 void UPlayerAnim::NativeInitializeAnimation()
 {
@@ -13,6 +17,19 @@ void UPlayerAnim::NativeInitializeAnimation()
 	Character = Cast<ACharacter>(TryGetPawnOwner());
 	PlayerMove = Character ? Character->FindComponentByClass<UPlayerMoveComponent>() : nullptr;
 	CharMove = Character ? Character->GetCharacterMovement() : nullptr;
+}
+
+void UPlayerAnim::UpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node)
+{
+	EAnimNodeReferenceConversionResult Result;
+	const FMotionMatchingAnimNodeReference MotionMatchingNode =
+		UMotionMatchingAnimNodeLibrary::ConvertToMotionMatchingNode(Node, Result);
+	if (Result != EAnimNodeReferenceConversionResult::Succeeded || !CurrentDatabase)
+		return;
+
+	// 기본값(DoNotInterrupt)이면 DB가 바뀌어도 이전 DB의 클립(예: 끝난 Stop 클립)을 계속 이어 간다.
+	UMotionMatchingAnimNodeLibrary::SetDatabaseToSearch(
+		MotionMatchingNode, CurrentDatabase, EPoseSearchInterruptMode::InterruptOnDatabaseChange);
 }
 
 void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
@@ -25,11 +42,29 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	Speed = CharMove->Velocity.Size2D();
 	bHasAcceleration = Acceleration.SizeSquared() > 0.0f;
 	bIsFalling = CharMove->IsFalling();
+	bIsStopped = !bHasAcceleration && Speed < StoppedSpeedThreshold;
 	bIsCrouching = Character->bIsCrouched;
+
+	if (bIsCrouching != bWasCrouching)
+		TimeSinceStanceChange = 0.0f;
+	else
+		TimeSinceStanceChange += DeltaSeconds;
+	// 전환 클립은 제자리용이다. 움직이는 중에 자세를 바꾸거나 전환 도중 움직이면 전환 구간을 끝낸다.
+	if (!bIsStopped)
+		TimeSinceStanceChange = StanceTransitionTime;
+	bWasCrouching = bIsCrouching;
+	bIsChangingStance = TimeSinceStanceChange < StanceTransitionTime;
 
 	if (PlayerMove)
 		Gait = PlayerMove->GetGait();
-	
+
+	if (LocomotionChooser)
+	{
+		UObject* Chosen = UChooserFunctionLibrary::EvaluateChooser(this, LocomotionChooser, UPoseSearchDatabase::StaticClass());
+		if (UPoseSearchDatabase* Database = Cast<UPoseSearchDatabase>(Chosen))
+			CurrentDatabase = Database;
+	}
+
 	Velocity2D = FVector(CharMove->Velocity.X, CharMove->Velocity.Y, 0.0f);
 
 	const bool bBlockCandidate =

@@ -47,13 +47,13 @@ public:
 	float WallCheckDistance = 20.0f;
 	
 	UPROPERTY(EditAnywhere, Category = Gait)
-	float WalkSpeed = 250.0f;
+	float WalkSpeed = 300.0f;
 	UPROPERTY(EditAnywhere, Category = Gait)
 	float RunSpeed = 750.0f;
 	UPROPERTY(EditAnywhere, Category = Gait)
-	float SprintSpeed = 1000.0f;
+	float SprintSpeed = 1040.0f;
 	UPROPERTY(EditAnywhere, Category = Gait)
-	float CrouchSpeed = 250.0f;
+	float CrouchSpeed = 336.0f;
 	
 	bool bWalkToggled = false;
 	bool bSprintHeld = false;

@@ -6,6 +6,8 @@
 #include "PoseSearch/PoseSearchTrajectoryLibrary.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/TrajectoryTypes.h"
+#include "Animation/AnimExecutionContext.h"
+#include "Animation/AnimNodeReference.h"
 #include "LocomotionTypes.h"
 #include "PlayerAnim.generated.h"
 
@@ -30,7 +32,12 @@ public:
 	bool bHasAcceleration;
 	UPROPERTY(BlueprintReadOnly, Category = MotionMatching)
 	bool bIsFalling;
-	
+	// Chooser의 정지 판정: 가속 없음 AND 속도 < StoppedSpeedThreshold
+	UPROPERTY(BlueprintReadOnly, Category = MotionMatching)
+	bool bIsStopped = true;
+	UPROPERTY(EditDefaultsOnly, Category = MotionMatching)
+	float StoppedSpeedThreshold = 10.0f;
+
 	UPROPERTY(BlueprintReadOnly, Category = Blocking)
 	bool bIsBlocked = false;
 	UPROPERTY(EditDefaultsOnly, Category = Blocking)
@@ -64,4 +71,24 @@ public:
 	EGait Gait = EGait::Run;
 	UPROPERTY(BlueprintReadOnly, Category = Gait)
 	bool bIsCrouching = false;
+
+	// 웅크림 상태가 바뀐 뒤 StanceTransitionTime 동안 true. Chooser가 이때만 전환 클립이 든 DB를 고른다.
+	// (전환 클립을 대기 DB에 늘 넣어 두면, 서 있는데도 웅크린 시작 자세가 골라지는 일이 생긴다)
+	UPROPERTY(BlueprintReadOnly, Category = Gait)
+	bool bIsChangingStance = false;
+	UPROPERTY(EditDefaultsOnly, Category = Gait)
+	float StanceTransitionTime = 2.0f;
+
+	float TimeSinceStanceChange = 100.0f;
+	bool bWasCrouching = false;
+
+	UPROPERTY(EditDefaultsOnly, Category = MotionMatching)
+	TObjectPtr<class UChooserTable> LocomotionChooser;
+	UPROPERTY(BlueprintReadOnly, Category = MotionMatching)
+	TObjectPtr<class UPoseSearchDatabase> CurrentDatabase;
+
+	// ABP Motion Matching 노드의 On Update에 연결한다.
+	// CurrentDatabase를 검색 대상으로 넘기고, DB가 바뀌면 이전 DB의 애니메이션을 이어 가지 않게 끊는다.
+	UFUNCTION(BlueprintCallable, Category = MotionMatching, meta = (BlueprintThreadSafe))
+	void UpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
 };
