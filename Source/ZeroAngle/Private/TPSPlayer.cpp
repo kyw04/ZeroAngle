@@ -37,8 +37,13 @@ ATPSPlayer::ATPSPlayer()
 
 	MoveComp = CreateDefaultSubobject<UPlayerMoveComponent>(TEXT("MoveComp"));
 	
-	GetCharacterMovement()->MaxAcceleration = 400.0f;
-	GetCharacterMovement()->BrakingDecelerationWalking = 800.0f;
+	bUseControllerRotationYaw = false;
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	Move->bOrientRotationToMovement = true;
+	Move->RotationRate = FRotator(0.0f, 500.0f, 0.0f);
+	Move->MaxAcceleration = 800.0f;
+	Move->BrakingDecelerationWalking = 700.0f;
+	Move->GroundFriction = 5.0f;
 }
 
 // Called when the game starts or when spawned
