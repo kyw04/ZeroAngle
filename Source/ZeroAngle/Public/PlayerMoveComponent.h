@@ -34,7 +34,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Input)
 	TObjectPtr<class UInputAction> LookAction;
 	
+	UPROPERTY(EditAnywhere, Category = WallStop)
+	float WallStopAngle = 30.0f;
+	UPROPERTY(EditAnywhere, Category = WallStop)
+	float WallCheckDistance = 20.0f;
+	
 	void Look(const FInputActionValue& InputValue);
 	void Move(const FInputActionValue& Value);
+	bool IsPushingIntoWall(const FVector& MoveDir) const;
 	void PlayerJump();
 };

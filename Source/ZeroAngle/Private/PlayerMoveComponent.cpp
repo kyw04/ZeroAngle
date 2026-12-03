@@ -3,6 +3,8 @@
 
 #include "PlayerMoveComponent.h"
 #include "EnhancedInputComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 
 
 // Sets default values for this component's properties
@@ -65,9 +67,49 @@ void UPlayerMoveComponent::Move(const FInputActionValue& Value)
 
 	const FVector Forward = FRotationMatrix(YawRot).GetUnitAxis(EAxis::X);
 	const FVector Right   = FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y);
-
+	const FVector MoveDir = (Forward * Input.X + Right * Input.Y).GetSafeNormal();
+	
+	if (IsPushingIntoWall(MoveDir))
+		return;
+	
 	Me->AddMovementInput(Forward, Input.X);
 	Me->AddMovementInput(Right,   Input.Y);
+}
+
+bool UPlayerMoveComponent::IsPushingIntoWall(const FVector& MoveDir) const
+{
+	const UCapsuleComponent* Capsule = Me->GetCapsuleComponent();
+	const UCharacterMovementComponent* CharMove = Me->GetCharacterMovement();
+	
+	const FVector Start = Me->GetActorLocation();
+	const FVector End = Start + MoveDir * WallCheckDistance;
+	
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(Me);
+	
+	FHitResult Hit;
+	const bool bHit = GetWorld()->SweepSingleByChannel(
+		Hit,
+		Start,
+		End,
+		FQuat::Identity,
+		ECC_Pawn,
+		Capsule->GetCollisionShape(-1.0f),
+		Params
+	);
+	if (!bHit)
+		return false;
+
+	if (CharMove->IsWalkable(Hit))
+		return false;
+
+	const float FootZ = Start.Z - Capsule->GetScaledCapsuleHalfHeight();
+	if (Hit.ImpactPoint.Z < FootZ + CharMove->MaxStepHeight)
+		return false;
+	
+	const FVector WallNormal = FVector(Hit.ImpactNormal.X, Hit.ImpactNormal.Y, 0.0f).GetSafeNormal();
+	const float Dot = FVector::DotProduct(-WallNormal, MoveDir);
+	return Dot > FMath::Cos(FMath::DegreesToRadians(WallStopAngle));
 }
 
 void UPlayerMoveComponent::PlayerJump()
