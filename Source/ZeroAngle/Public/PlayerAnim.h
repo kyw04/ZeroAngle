@@ -6,6 +6,7 @@
 #include "PoseSearch/PoseSearchTrajectoryLibrary.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/TrajectoryTypes.h"
+#include "LocomotionTypes.h"
 #include "PlayerAnim.generated.h"
 
 /**
@@ -55,5 +56,12 @@ public:
 	UPROPERTY()
 	TObjectPtr<class ACharacter> Character;
 	UPROPERTY()
-	TObjectPtr<class UCharacterMovementComponent> MoveComp;
+	TObjectPtr<class UCharacterMovementComponent> CharMove;
+	UPROPERTY() 
+	TObjectPtr<class UPlayerMoveComponent> PlayerMove;
+	
+	UPROPERTY(BlueprintReadOnly, Category = Gait)
+	EGait Gait = EGait::Run;
+	UPROPERTY(BlueprintReadOnly, Category = Gait)
+	bool bIsCrouching = false;
 };

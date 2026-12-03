@@ -23,8 +23,7 @@ void UPlayerMoveComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// ...
-	
+	UpdateMaxSpeed();
 }
 
 
@@ -40,8 +39,13 @@ void UPlayerMoveComponent::SetupPlayerInputBinding(class UEnhancedInputComponent
 {
 	Super::SetupPlayerInputBinding(EnhancedInputComponent);
 	
-	EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Triggered, this, &UPlayerMoveComponent::Move);
 	EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &UPlayerMoveComponent::Look);
+	EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Triggered, this, &UPlayerMoveComponent::Move);
+	EnhancedInputComponent->BindAction(WalkAction, ETriggerEvent::Started, this, &UPlayerMoveComponent::ToggleWalk);
+	EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Started, this, &UPlayerMoveComponent::StartSprint);
+	EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Completed, this, &UPlayerMoveComponent::StopSprint);
+	EnhancedInputComponent->BindAction(CrouchAction, ETriggerEvent::Started, this, &UPlayerMoveComponent::ToggleCrouch);
+	
 	// EnhancedInputComponent->BindAction(TEXT("Jump"), IE_Pressed, this, &UPlayerMoveComponent::PlayerJump);
 	
 	GEngine->AddOnScreenDebugMessage(
@@ -110,6 +114,66 @@ bool UPlayerMoveComponent::IsPushingIntoWall(const FVector& MoveDir) const
 	const FVector WallNormal = FVector(Hit.ImpactNormal.X, Hit.ImpactNormal.Y, 0.0f).GetSafeNormal();
 	const float Dot = FVector::DotProduct(-WallNormal, MoveDir);
 	return Dot > FMath::Cos(FMath::DegreesToRadians(WallStopAngle));
+}
+
+void UPlayerMoveComponent::ToggleWalk()
+{
+	bWalkToggled = !bWalkToggled;
+	UpdateMaxSpeed();
+}
+
+void UPlayerMoveComponent::StartSprint()
+{
+	bSprintHeld = true;
+	if (Me->bIsCrouched)
+		Me->UnCrouch();
+	UpdateMaxSpeed();
+}
+
+void UPlayerMoveComponent::StopSprint()
+{
+	bSprintHeld = false;
+	UpdateMaxSpeed();
+}
+
+void UPlayerMoveComponent::ToggleCrouch()
+{
+	if (Me->bIsCrouched)
+		Me->UnCrouch();
+	else
+		Me->Crouch();
+}
+
+EGait UPlayerMoveComponent::GetGait() const
+{
+	if (bSprintHeld)
+		return EGait::Sprint;
+	if (bWalkToggled)
+		return EGait::Walk;
+	
+	return EGait::Run;
+}
+
+void UPlayerMoveComponent::UpdateMaxSpeed()
+{
+	float Speed;
+	switch (GetGait())
+	{
+	case EGait::Walk:
+		Speed = WalkSpeed;
+		break;
+	case EGait::Run:
+		Speed = RunSpeed;
+		break;
+	case EGait::Sprint:
+		Speed = SprintSpeed;
+		break;
+	default: 
+		Speed = RunSpeed;
+	}
+	
+	Me->GetCharacterMovement()->MaxWalkSpeed = Speed;
+	Me->GetCharacterMovement()->MaxWalkSpeedCrouched = CrouchSpeed;
 }
 
 void UPlayerMoveComponent::PlayerJump()

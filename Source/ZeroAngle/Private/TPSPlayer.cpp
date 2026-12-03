@@ -41,10 +41,10 @@ ATPSPlayer::ATPSPlayer()
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	Move->bOrientRotationToMovement = true;
 	Move->RotationRate = FRotator(0.0f, 500.0f, 0.0f);
-	Move->MaxWalkSpeed = 750.0f; // ABP Pose History의 Trajectory Speed Multiplier(1000/750)와 짝
 	Move->MaxAcceleration = 800.0f;
 	Move->BrakingDecelerationWalking = 700.0f;
 	Move->GroundFriction = 5.0f;
+	Move->NavAgentProps.bCanCrouch = true;
 }
 
 // Called when the game starts or when spawned
@@ -70,7 +70,15 @@ void ATPSPlayer::Tick(float DeltaTime)
 		5,
 		0.1f,
 		FColor::Red,
-		TEXT("")
+		FString::Printf(
+			TEXT("Gait: %s \n"
+					    "Crouch: %d \n"
+					    "CurrentSpeed: %.0f\n"
+					    "MaxSpeed: %.0f"), 
+			*UEnum::GetValueAsString(MoveComp->GetGait()),
+			bIsCrouched,
+			GetVelocity().Size2D(),
+			GetCharacterMovement()->GetMaxSpeed())
 		);
 }
 

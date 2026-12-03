@@ -5,29 +5,36 @@
 
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "PlayerMoveComponent.h"
 
 void UPlayerAnim::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
 	Character = Cast<ACharacter>(TryGetPawnOwner());
-	MoveComp = Character ? Character->GetCharacterMovement() : nullptr;
+	PlayerMove = Character ? Character->FindComponentByClass<UPlayerMoveComponent>() : nullptr;
+	CharMove = Character ? Character->GetCharacterMovement() : nullptr;
 }
 
 void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
-	if (!MoveComp)
+	if (!CharMove)
 		return;
 	
-	const FVector Acceleration = MoveComp->GetCurrentAcceleration();
-	Speed = MoveComp->Velocity.Size2D();
+	const FVector Acceleration = CharMove->GetCurrentAcceleration();
+	Speed = CharMove->Velocity.Size2D();
 	bHasAcceleration = Acceleration.SizeSquared() > 0.0f;
-	bIsFalling = MoveComp->IsFalling();
-	Velocity2D = FVector(MoveComp->Velocity.X, MoveComp->Velocity.Y, 0.0f);
+	bIsFalling = CharMove->IsFalling();
+	bIsCrouching = Character->bIsCrouched;
+
+	if (PlayerMove)
+		Gait = PlayerMove->GetGait();
+	
+	Velocity2D = FVector(CharMove->Velocity.X, CharMove->Velocity.Y, 0.0f);
 
 	const bool bBlockCandidate =
 			bHasAcceleration
-			&& Speed < MoveComp->GetMaxSpeed() * BlockedMaxSpeedRatio
+			&& Speed < CharMove->GetMaxSpeed() * BlockedMaxSpeedRatio
 			&& FVector::DotProduct(Acceleration, Velocity2D) >= 0.0f;
 
 	if (!bBlockCandidate)

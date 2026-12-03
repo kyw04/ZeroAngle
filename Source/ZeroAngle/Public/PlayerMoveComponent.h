@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "PlayerBaseComponent.h"
+#include "LocomotionTypes.h"
 #include "Components/ActorComponent.h"
 #include "PlayerMoveComponent.generated.h"
 
@@ -33,14 +34,39 @@ public:
 	TObjectPtr<class UInputAction> MoveAction;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Input)
 	TObjectPtr<class UInputAction> LookAction;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Input)
+	TObjectPtr<class UInputAction> WalkAction;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Input)
+	TObjectPtr<class UInputAction> SprintAction;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Input)
+	TObjectPtr<class UInputAction> CrouchAction;
 	
 	UPROPERTY(EditAnywhere, Category = WallStop)
 	float WallStopAngle = 30.0f;
 	UPROPERTY(EditAnywhere, Category = WallStop)
 	float WallCheckDistance = 20.0f;
 	
+	UPROPERTY(EditAnywhere, Category = Gait)
+	float WalkSpeed = 250.0f;
+	UPROPERTY(EditAnywhere, Category = Gait)
+	float RunSpeed = 750.0f;
+	UPROPERTY(EditAnywhere, Category = Gait)
+	float SprintSpeed = 1000.0f;
+	UPROPERTY(EditAnywhere, Category = Gait)
+	float CrouchSpeed = 250.0f;
+	
+	bool bWalkToggled = false;
+	bool bSprintHeld = false;
+	
 	void Look(const FInputActionValue& InputValue);
 	void Move(const FInputActionValue& Value);
 	bool IsPushingIntoWall(const FVector& MoveDir) const;
+	void ToggleWalk();
+	void StartSprint();
+	void StopSprint();
+	void ToggleCrouch();
+	EGait GetGait() const;
+	void UpdateMaxSpeed();
+	
 	void PlayerJump();
 };
