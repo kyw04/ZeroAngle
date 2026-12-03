@@ -7,8 +7,17 @@ public class ZeroAngle : ModuleRules
 	public ZeroAngle(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
-	
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput" });
+		
+		PublicDependencyModuleNames.AddRange(new string[]
+		{
+			"Core", 
+			"CoreUObject",
+			"Engine",
+			"InputCore",
+			"EnhancedInput",
+			"PoseSearch",
+			"AnimGraphRuntime"
+		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] {  });
 
