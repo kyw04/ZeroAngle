@@ -41,6 +41,7 @@ ATPSPlayer::ATPSPlayer()
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	Move->bOrientRotationToMovement = true;
 	Move->RotationRate = FRotator(0.0f, 500.0f, 0.0f);
+	Move->MaxWalkSpeed = 750.0f; // ABP Pose History의 Trajectory Speed Multiplier(1000/750)와 짝
 	Move->MaxAcceleration = 800.0f;
 	Move->BrakingDecelerationWalking = 700.0f;
 	Move->GroundFriction = 5.0f;
