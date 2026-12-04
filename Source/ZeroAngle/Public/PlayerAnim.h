@@ -32,7 +32,6 @@ public:
 	bool bHasAcceleration;
 	UPROPERTY(BlueprintReadOnly, Category = MotionMatching)
 	bool bIsFalling;
-	// Chooser의 정지 판정: 가속 없음 AND 속도 < StoppedSpeedThreshold
 	UPROPERTY(BlueprintReadOnly, Category = MotionMatching)
 	bool bIsStopped = true;
 	UPROPERTY(EditDefaultsOnly, Category = MotionMatching)
@@ -47,6 +46,11 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = Blocking)
 	float BlockedTimeThreshold = 0.1f;
 	
+	UPROPERTY(BlueprintReadOnly, Category = Warping)
+	FVector LocalVelocity2D = FVector::ZeroVector;
+	UPROPERTY(BlueprintReadOnly, Category = Warping)
+	float LocalVelocityDirectionAngle = 0.0f;
+
 	float BlockedTime = 0.0f;
 	float BlockedStartSpeed = 0.0f;
 	FVector Velocity2D = FVector::ZeroVector;
@@ -72,8 +76,6 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = Gait)
 	bool bIsCrouching = false;
 
-	// 웅크림 상태가 바뀐 뒤 StanceTransitionTime 동안 true. Chooser가 이때만 전환 클립이 든 DB를 고른다.
-	// (전환 클립을 대기 DB에 늘 넣어 두면, 서 있는데도 웅크린 시작 자세가 골라지는 일이 생긴다)
 	UPROPERTY(BlueprintReadOnly, Category = Gait)
 	bool bIsChangingStance = false;
 	UPROPERTY(EditDefaultsOnly, Category = Gait)
@@ -87,15 +89,12 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = MotionMatching)
 	TObjectPtr<class UPoseSearchDatabase> CurrentDatabase;
 
-	// ABP Motion Matching 노드의 On Update에 연결한다.
-	// CurrentDatabase를 검색 대상으로 넘기고, DB가 바뀌면 이전 DB의 애니메이션을 이어 가지 않게 끊는다.
 	UFUNCTION(BlueprintCallable, Category = MotionMatching, meta = (BlueprintThreadSafe))
 	void UpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
 
-	// 테스트용: 켜면 Chooser가 고른 DB나 모션 매칭이 고른 애니메이션이 바뀔 때마다 LogTemp에 기록한다.
 	UPROPERTY(EditAnywhere, Category = Debug)
 	bool bLogLocomotion = false;
-	// 디버그 표시용: 모션 매칭 노드가 지금 재생 중인 애니메이션과 그 애니메이션이 속한 DB
+
 	UPROPERTY(VisibleAnywhere, Transient, Category = Debug)
 	TObjectPtr<const UObject> DebugSelectedAnim;
 	UPROPERTY(VisibleAnywhere, Transient, Category = Debug)

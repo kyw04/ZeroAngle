@@ -110,6 +110,12 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 
 	Velocity2D = FVector(CharMove->Velocity.X, CharMove->Velocity.Y, 0.0f);
 
+	// 메시는 Yaw -90 오프셋이 있으므로 메시가 아니라 액터 회전 기준으로 계산한다.
+	LocalVelocity2D = Character->GetActorRotation().UnrotateVector(Velocity2D);
+	LocalVelocityDirectionAngle = bIsStopped
+		? 0.0f
+		: FMath::RadiansToDegrees(FMath::Atan2(LocalVelocity2D.Y, LocalVelocity2D.X));
+
 	const bool bBlockCandidate =
 			bHasAcceleration
 			&& Speed < CharMove->GetMaxSpeed() * BlockedMaxSpeedRatio
