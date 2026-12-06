@@ -3,6 +3,7 @@
 
 #include "PlayerMoveComponent.h"
 #include "EnhancedInputComponent.h"
+#include "LocomotionSettings.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
@@ -23,7 +24,7 @@ void UPlayerMoveComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-	UpdateMaxSpeed();
+	ApplyGaitSettings();
 }
 
 
@@ -34,6 +35,9 @@ void UPlayerMoveComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 
 	if (bDebugDrive)
 		TickDebugDrive(DeltaTime);
+
+	// 웅크리기는 천장에 막히면 실패하거나 늦게 풀리므로, 입력 이벤트 대신 매 프레임 실제 상태에 맞춰 적용한다.
+	ApplyGaitSettings();
 }
 
 void UPlayerMoveComponent::TickDebugDrive(float DeltaTime)
@@ -51,8 +55,6 @@ void UPlayerMoveComponent::TickDebugDrive(float DeltaTime)
 		Me->Crouch();
 	else if (!bDebugCrouch && Me->bIsCrouched)
 		Me->UnCrouch();
-
-	UpdateMaxSpeed();
 
 	if (!DebugMoveInput.IsNearlyZero())
 		MoveByInput(DebugMoveInput);
@@ -146,7 +148,6 @@ bool UPlayerMoveComponent::IsPushingIntoWall(const FVector& MoveDir) const
 void UPlayerMoveComponent::ToggleWalk()
 {
 	bWalkToggled = !bWalkToggled;
-	UpdateMaxSpeed();
 }
 
 void UPlayerMoveComponent::StartSprint()
@@ -154,13 +155,11 @@ void UPlayerMoveComponent::StartSprint()
 	bSprintHeld = true;
 	if (Me->bIsCrouched)
 		Me->UnCrouch();
-	UpdateMaxSpeed();
 }
 
 void UPlayerMoveComponent::StopSprint()
 {
 	bSprintHeld = false;
-	UpdateMaxSpeed();
 }
 
 void UPlayerMoveComponent::ToggleCrouch()
@@ -181,26 +180,24 @@ EGait UPlayerMoveComponent::GetGait() const
 	return EGait::Run;
 }
 
-void UPlayerMoveComponent::UpdateMaxSpeed()
+const FGaitSettings& UPlayerMoveComponent::GetCurrentGaitSettings() const
 {
-	float Speed;
-	switch (GetGait())
-	{
-	case EGait::Walk:
-		Speed = WalkSpeed;
-		break;
-	case EGait::Run:
-		Speed = RunSpeed;
-		break;
-	case EGait::Sprint:
-		Speed = SprintSpeed;
-		break;
-	default: 
-		Speed = RunSpeed;
-	}
-	
-	Me->GetCharacterMovement()->MaxWalkSpeed = Speed;
-	Me->GetCharacterMovement()->MaxWalkSpeedCrouched = CrouchSpeed;
+	const ULocomotionSettings* Settings = LocomotionSettings ? LocomotionSettings.Get() : GetDefault<ULocomotionSettings>();
+	return Settings->GetGaitSettings(GetGait(), Me->bIsCrouched);
+}
+
+void UPlayerMoveComponent::ApplyGaitSettings()
+{
+	const FGaitSettings& Settings = GetCurrentGaitSettings();
+	UCharacterMovementComponent* CharMove = Me->GetCharacterMovement();
+
+	// 웅크린 동안 CharacterMovement는 MaxWalkSpeedCrouched를 쓰므로 둘 다 맞춰 둔다.
+	CharMove->MaxWalkSpeed = Settings.MaxSpeed;
+	CharMove->MaxWalkSpeedCrouched = Settings.MaxSpeed;
+	CharMove->MaxAcceleration = Settings.MaxAcceleration;
+	CharMove->BrakingDecelerationWalking = Settings.BrakingDeceleration;
+	CharMove->GroundFriction = Settings.GroundFriction;
+	CharMove->RotationRate = FRotator(0.0f, Settings.RotationRate, 0.0f);
 }
 
 void UPlayerMoveComponent::PlayerJump()

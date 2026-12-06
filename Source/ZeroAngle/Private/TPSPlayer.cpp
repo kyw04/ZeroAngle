@@ -1,4 +1,4 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+﻿// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "TPSPlayer.h"
@@ -40,10 +40,7 @@ ATPSPlayer::ATPSPlayer()
 	bUseControllerRotationYaw = false;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	Move->bOrientRotationToMovement = true;
-	Move->RotationRate = FRotator(0.0f, 500.0f, 0.0f);
-	Move->MaxAcceleration = 800.0f;
-	Move->BrakingDecelerationWalking = 700.0f;
-	Move->GroundFriction = 5.0f;
+	// 속도, 가속, 감속, 마찰, 회전 속도는 PlayerMoveComponent가 ULocomotionSettings에서 상태별로 적용한다.
 	Move->NavAgentProps.bCanCrouch = true;
 }
 

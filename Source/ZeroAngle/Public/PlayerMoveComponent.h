@@ -46,14 +46,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = WallStop)
 	float WallCheckDistance = 20.0f;
 	
+	// 보행 상태별 이동 수치. 비워 두면 ULocomotionSettings의 기본값을 쓴다.
 	UPROPERTY(EditAnywhere, Category = Gait)
-	float WalkSpeed = 200.0f;
-	UPROPERTY(EditAnywhere, Category = Gait)
-	float RunSpeed = 500.0f;
-	UPROPERTY(EditAnywhere, Category = Gait)
-	float SprintSpeed = 700.0f;
-	UPROPERTY(EditAnywhere, Category = Gait)
-	float CrouchSpeed = 225.0f;
+	TObjectPtr<class ULocomotionSettings> LocomotionSettings;
 	
 	bool bWalkToggled = false;
 	bool bSprintHeld = false;
@@ -82,7 +77,8 @@ public:
 	void StopSprint();
 	void ToggleCrouch();
 	EGait GetGait() const;
-	void UpdateMaxSpeed();
+	const struct FGaitSettings& GetCurrentGaitSettings() const;
+	void ApplyGaitSettings();
 	
 	void PlayerJump();
 };
