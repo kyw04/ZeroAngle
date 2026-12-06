@@ -133,8 +133,14 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	Velocity2D = FVector(CharMove->Velocity.X, CharMove->Velocity.Y, 0.0f);
 	UpdateLocomotionDebug();
 
-	// 메시는 Yaw -90 오프셋이 있으므로 메시가 아니라 액터 회전 기준으로 계산한다.
-	LocalVelocity2D = Character->GetActorRotation().UnrotateVector(Velocity2D);
+	// 메시는 Yaw -90 오프셋이 있으므로 메시 컴포넌트가 아니라 액터 회전 기준으로 계산한다.
+	// Offset Root Bone 때문에 눈에 보이는 몸(루트 본)은 캡슐보다 늦게 돈다. 오리엔테이션 워핑이
+	// 몸을 캡슐 쪽으로 끌어당기지 않도록, 지난 프레임의 루트 본 Yaw 오프셋을 더한 방향을 기준으로 삼는다.
+	FRotator VisualRotation(0.0f, Character->GetActorRotation().Yaw, 0.0f);
+	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
+	if (Mesh && Mesh->GetComponentSpaceTransforms().Num() > 0)
+		VisualRotation.Yaw += Mesh->GetComponentSpaceTransforms()[0].Rotator().Yaw;
+	LocalVelocity2D = VisualRotation.UnrotateVector(Velocity2D);
 	LocalVelocityDirectionAngle = bIsStopped
 		? 0.0f
 		: FMath::RadiansToDegrees(FMath::Atan2(LocalVelocity2D.Y, LocalVelocity2D.X));
