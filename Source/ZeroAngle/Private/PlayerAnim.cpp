@@ -13,6 +13,11 @@
 #include "PoseSearch/MotionMatchingAnimNodeLibrary.h"
 #include "Animation/AnimSequenceBase.h"
 
+static TAutoConsoleVariable<float> CVarLocomotionLogInterval(
+	TEXT("za.LocoLogInterval"),
+	0.0f,
+	TEXT("bLogLocomotion이 켜져 있을 때, 0보다 크면 클립이 바뀌지 않아도 이 간격(초)마다 [Loco] 로그를 남긴다."));
+
 void UPlayerAnim::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
@@ -58,19 +63,38 @@ void UPlayerAnim::UpdateLocomotionDebug()
 	DebugSelectedAnim = Result.SelectedAnim;
 	DebugSelectedDatabase = Result.SelectedDatabase;
 
-	if (bLogLocomotion && bChanged)
-	{
-		UE_LOG(LogTemp, Log, TEXT("[Loco] t=%.2f Speed=%.0f Accel=%d Stopped=%d Crouch=%d Gait=%s Chooser=%s MM_DB=%s Anim=%s AnimTime=%.2f/%.2f Cost=%.3f"),
-			GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f,
-			Speed, bHasAcceleration, bIsStopped, bIsCrouching,
-			*UEnum::GetValueAsString(Gait),
-			*GetNameSafe(CurrentDatabase),
-			*GetNameSafe(DebugSelectedDatabase),
-			*GetNameSafe(DebugSelectedAnim),
-			Result.SelectedTime,
-			Cast<UAnimSequenceBase>(Result.SelectedAnim) ? Cast<UAnimSequenceBase>(Result.SelectedAnim)->GetPlayLength() : 0.0f,
-			Result.SearchCost);
-	}
+	if (!bLogLocomotion)
+		return;
+
+	// 간격이 0보다 크면 클립이 바뀌지 않아도 그 간격마다 기록한다 (턴 도중 회전 추적용).
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	const float Interval = CVarLocomotionLogInterval.GetValueOnGameThread();
+	const bool bPeriodic = Interval > 0.0f
+		&& FMath::FloorToInt(Now / Interval) != FMath::FloorToInt((Now - GetDeltaSeconds()) / Interval);
+	if (!bChanged && !bPeriodic)
+		return;
+
+	// 컴포넌트 공간의 루트 본 회전 = Offset Root Bone이 캡슐 대비 남겨 둔 회전 오프셋
+	float RootOffsetYaw = 0.0f;
+	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
+	if (Mesh && Mesh->GetComponentSpaceTransforms().Num() > 0)
+		RootOffsetYaw = Mesh->GetComponentSpaceTransforms()[0].Rotator().Yaw;
+
+	const float ActorYaw = Character->GetActorRotation().Yaw;
+	const float VelocityYaw = Velocity2D.IsNearlyZero() ? ActorYaw : Velocity2D.Rotation().Yaw;
+
+	UE_LOG(LogTemp, Log, TEXT("[Loco] t=%.2f%s Speed=%.0f Accel=%d Stopped=%d Crouch=%d Gait=%s ActorYaw=%.0f VelYaw=%.0f RootOffsetYaw=%.0f Chooser=%s MM_DB=%s Anim=%s AnimTime=%.2f/%.2f Cost=%.3f"),
+		Now,
+		bChanged ? TEXT(" *") : TEXT(""),
+		Speed, bHasAcceleration, bIsStopped, bIsCrouching,
+		*UEnum::GetValueAsString(Gait),
+		ActorYaw, VelocityYaw, RootOffsetYaw,
+		*GetNameSafe(CurrentDatabase),
+		*GetNameSafe(DebugSelectedDatabase),
+		*GetNameSafe(DebugSelectedAnim),
+		Result.SelectedTime,
+		Cast<UAnimSequenceBase>(Result.SelectedAnim) ? Cast<UAnimSequenceBase>(Result.SelectedAnim)->GetPlayLength() : 0.0f,
+		Result.SearchCost);
 }
 
 void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
@@ -106,9 +130,8 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 			CurrentDatabase = Database;
 	}
 
-	UpdateLocomotionDebug();
-
 	Velocity2D = FVector(CharMove->Velocity.X, CharMove->Velocity.Y, 0.0f);
+	UpdateLocomotionDebug();
 
 	// 메시는 Yaw -90 오프셋이 있으므로 메시가 아니라 액터 회전 기준으로 계산한다.
 	LocalVelocity2D = Character->GetActorRotation().UnrotateVector(Velocity2D);
