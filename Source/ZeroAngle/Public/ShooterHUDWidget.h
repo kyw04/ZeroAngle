@@ -47,6 +47,8 @@ public:
 	float CrosshairLineLength = 9.f;
 
 protected:
+	virtual void NativeOnInitialized() override;
+
 	// WBP_ShooterHUD에 같은 이름으로 배치
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UImage> CrosshairLeft;
@@ -56,8 +58,18 @@ protected:
 	TObjectPtr<UImage> CrosshairUp;
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UImage> CrosshairDown;
+	// 가운데 점 (무기를 들고 있으면 정조준에서도 보임)
 	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UTextBlock> HitMarker;
+	TObjectPtr<UImage> CrosshairDot;
+	// 히트마커: 가운데 둘레의 대각선 짧은 선 4개
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UImage> HitMarkerTopLeft;
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UImage> HitMarkerTopRight;
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UImage> HitMarkerBottomLeft;
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UImage> HitMarkerBottomRight;
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> AmmoText;
 

@@ -9,6 +9,16 @@
 #include "Kismet/GameplayStatics.h"
 #include "Layout/Geometry.h"
 
+void UShooterHUDWidget::NativeOnInitialized()
+{
+	Super::NativeOnInitialized();
+	// 히트마커 선을 대각선으로 눕힌다 (왼위·오른아래 45도, 오른위·왼아래 -45도)
+	if (HitMarkerTopLeft) HitMarkerTopLeft->SetRenderTransformAngle(45.f);
+	if (HitMarkerBottomRight) HitMarkerBottomRight->SetRenderTransformAngle(45.f);
+	if (HitMarkerTopRight) HitMarkerTopRight->SetRenderTransformAngle(-45.f);
+	if (HitMarkerBottomLeft) HitMarkerBottomLeft->SetRenderTransformAngle(-45.f);
+}
+
 void UShooterHUDWidget::Init(UPlayerWeaponComponent* InWeaponComp, UCameraComponent* InCamera)
 {
 	WeaponComp = InWeaponComp;
@@ -65,33 +75,50 @@ void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 		if (CrosshairDown) CrosshairDown->SetRenderTranslation(FVector2D(0.f, Offset));
 	}
 
-	// 히트마커: 몸 흰색 / 머리 노란색 / 처치 빨강(크게). 시간이 지나면 투명해진다.
-	if (HitMarker)
+	// 가운데 점
+	if (CrosshairDot)
 	{
-		const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
-		const float Left = FMath::Max(0.f, HitMarkerTime - static_cast<float>(Now - HitStartTime));
-		if (Left > 0.f && LastHitKind != EHitKind::None)
+		CrosshairDot->SetVisibility(bHasWeapon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+
+	// 히트마커(오버워치식): 가운데 둘레 대각선 선 4개가 바깥에서 톡 들어오며 나타났다 사라진다.
+	// 몸 흰색 / 머리 노란색 / 처치 빨강(더 크고 멀리).
+	UImage* Ticks[4] = { HitMarkerTopLeft, HitMarkerTopRight, HitMarkerBottomLeft, HitMarkerBottomRight };
+	const FVector2D Dirs[4] = { FVector2D(-1.f, -1.f), FVector2D(1.f, -1.f), FVector2D(-1.f, 1.f), FVector2D(1.f, 1.f) };
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	const float Elapsed = static_cast<float>(Now - HitStartTime);
+	const bool bShowHit = Elapsed >= 0.f && Elapsed < HitMarkerTime && LastHitKind != EHitKind::None;
+	for (int32 i = 0; i < 4; ++i)
+	{
+		if (!Ticks[i])
 		{
-			FLinearColor Color = FLinearColor::White;
-			float Scale = 1.f;
-			if (LastHitKind == EHitKind::Head)
-			{
-				Color = FLinearColor(1.f, 0.85f, 0.1f);
-			}
-			else if (LastHitKind == EHitKind::Kill)
-			{
-				Color = FLinearColor(1.f, 0.1f, 0.1f);
-				Scale = 1.6f;
-			}
-			Color.A = Left / FMath::Max(HitMarkerTime, KINDA_SMALL_NUMBER);
-			HitMarker->SetColorAndOpacity(FSlateColor(Color));
-			HitMarker->SetRenderScale(FVector2D(Scale, Scale));
-			HitMarker->SetVisibility(ESlateVisibility::HitTestInvisible);
+			continue;
 		}
-		else
+		if (!bShowHit)
 		{
-			HitMarker->SetVisibility(ESlateVisibility::Collapsed);
+			Ticks[i]->SetVisibility(ESlateVisibility::Collapsed);
+			continue;
 		}
+		const float T = Elapsed / FMath::Max(HitMarkerTime, KINDA_SMALL_NUMBER);
+		FLinearColor Color = FLinearColor::White;
+		float Base = 11.f, Scale = 1.f;
+		if (LastHitKind == EHitKind::Head)
+		{
+			Color = FLinearColor(1.f, 0.85f, 0.1f);
+		}
+		else if (LastHitKind == EHitKind::Kill)
+		{
+			Color = FLinearColor(1.f, 0.15f, 0.15f);
+			Base = 15.f;
+			Scale = 1.5f;
+		}
+		// 앞 30%는 바깥(+7)에서 안쪽으로 모이고, 이후 제자리에서 투명해진다
+		const float Pop = FMath::Clamp(1.f - T / 0.3f, 0.f, 1.f) * 7.f;
+		Color.A = FMath::Clamp((1.f - T) * 1.6f, 0.f, 1.f);
+		Ticks[i]->SetColorAndOpacity(Color);
+		Ticks[i]->SetRenderScale(FVector2D(Scale, Scale));
+		Ticks[i]->SetRenderTranslation(Dirs[i] * (Base + Pop));
+		Ticks[i]->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 
 	// 탄약: 현재 / 탄창, 재장전 중엔 RELOADING
