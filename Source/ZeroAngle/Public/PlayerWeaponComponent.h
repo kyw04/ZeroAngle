@@ -108,6 +108,7 @@ private:
 	void CancelReload();
 	void TryFire();
 	void CancelSprint();
+	void TickRecoil(float DeltaTime);
 
 	UPROPERTY()
 	TArray<TObjectPtr<AWeapon>> Weapons;
@@ -121,6 +122,14 @@ private:
 	FFireGate FireGate;
 	bool bFireHeld = false;
 	int32 ShotIndex = 0;
+
+	// 반동·퍼짐 상태
+	FRandomStream RecoilRandom;
+	FVector2D RecoilAccum = FVector2D::ZeroVector;       // 이번 연사에서 누적된 반동 (Pitch, Yaw)
+	FVector2D RecoveryRemaining = FVector2D::ZeroVector; // 아직 되돌려야 할 양
+	float Bloom = 0.f;
+	FRotator LastControlRot = FRotator::ZeroRotator;
+	bool bHasLastRot = false;
 
 	EAimState AimState = EAimState::None;
 	FAimInputResolver AimResolver;

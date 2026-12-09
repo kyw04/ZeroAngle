@@ -9,6 +9,9 @@
 #include "PlayerMoveComponent.h"
 #include "Camera/CameraComponent.h"
 #include "DrawDebugHelpers.h"
+#include "RecoilModel.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/CharacterMovementComponent.h"
 
 UPlayerWeaponComponent::UPlayerWeaponComponent()
 {
@@ -58,6 +61,7 @@ void UPlayerWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	{
 		TryFire();
 	}
+	TickRecoil(DeltaTime);
 }
 
 void UPlayerWeaponComponent::SetAimState(EAimState NewState)
@@ -225,6 +229,64 @@ void UPlayerWeaponComponent::StopFire()
 {
 	bFireHeld = false;
 	ShotIndex = 0;
+
+	// 누적된 반동 중 일부만 되돌린다
+	const AWeapon* Weapon = GetCurrentWeapon();
+	if (Weapon && Weapon->GetData())
+	{
+		RecoveryRemaining += RecoilAccum * Weapon->GetData()->Recoil.RecoveryFraction;
+	}
+	RecoilAccum = FVector2D::ZeroVector;
+}
+
+void UPlayerWeaponComponent::TickRecoil(float DeltaTime)
+{
+	const AWeapon* Weapon = GetCurrentWeapon();
+	APlayerController* PC = Me ? Cast<APlayerController>(Me->GetController()) : nullptr;
+	if (!Weapon || !Weapon->GetData() || !PC)
+	{
+		return;
+	}
+	const UWeaponData* Data = Weapon->GetData();
+
+	if (!bFireHeld)
+	{
+		Bloom = FMath::Max(0.f, Bloom - Data->Spread.RecoverPerSecond * DeltaTime);
+	}
+
+	const FRotator Cur = PC->GetControlRotation();
+	// 플레이어가 마우스로 직접 내린 만큼은 되돌릴 양에서 뺀다
+	if (bHasLastRot && !RecoveryRemaining.IsNearlyZero())
+	{
+		const FRotator Delta = (Cur - LastControlRot).GetNormalized();
+		if (RecoveryRemaining.X > 0.f && Delta.Pitch < 0.f)
+		{
+			RecoveryRemaining.X = FMath::Max(0.f, RecoveryRemaining.X + Delta.Pitch);
+		}
+		if (RecoveryRemaining.Y > 0.f && Delta.Yaw < 0.f)
+		{
+			RecoveryRemaining.Y = FMath::Max(0.f, RecoveryRemaining.Y + Delta.Yaw);
+		}
+		else if (RecoveryRemaining.Y < 0.f && Delta.Yaw > 0.f)
+		{
+			RecoveryRemaining.Y = FMath::Min(0.f, RecoveryRemaining.Y + Delta.Yaw);
+		}
+	}
+
+	if (!bFireHeld && !RecoveryRemaining.IsNearlyZero())
+	{
+		const float Mag = RecoveryRemaining.Size();
+		const float Take = FMath::Min(Data->Recoil.RecoveryRate * DeltaTime, Mag);
+		const FVector2D Step = RecoveryRemaining / Mag * Take;
+		FRotator Rot = Cur;
+		Rot.Pitch = FRotator::NormalizeAxis(Rot.Pitch - Step.X);
+		Rot.Yaw = FRotator::NormalizeAxis(Rot.Yaw - Step.Y);
+		PC->SetControlRotation(Rot);
+		RecoveryRemaining -= Step;
+	}
+
+	LastControlRot = PC->GetControlRotation();
+	bHasLastRot = true;
 }
 
 void UPlayerWeaponComponent::OnSprintStarted()
@@ -279,7 +341,12 @@ void UPlayerWeaponComponent::TryFire()
 	}
 
 	const FVector CameraLoc = Me->GetCamera()->GetComponentLocation();
-	const FVector AimDir = Me->GetCamera()->GetForwardVector();
+	const float Speed01 = Me->GetCharacterMovement() && Me->GetCharacterMovement()->MaxWalkSpeed > 0.f
+		? Me->GetVelocity().Size2D() / Me->GetCharacterMovement()->MaxWalkSpeed
+		: 0.f;
+	const float SpreadDeg = FRecoilModel::Spread(Data->Spread, AimState, Bloom, Speed01, Me->bIsCrouched);
+	const FVector AimDir = RecoilRandom.VRandCone(Me->GetCamera()->GetForwardVector(), FMath::DegreesToRadians(SpreadDeg));
+	Bloom = FMath::Min(Bloom + Data->Spread.PerShot, Data->Spread.Max);
 	const FVector MuzzleLoc = Weapon->GetMuzzleTransform().GetLocation();
 	const FHitscanResult Result = UHitscanLibrary::Trace(GetWorld(), CameraLoc, AimDir, MuzzleLoc, Data->Range, Ignore);
 
@@ -287,4 +354,17 @@ void UPlayerWeaponComponent::TryFire()
 
 	Weapon->PlayFireEffects();
 	OnShotFired.Broadcast(Result);
+
+	// 반동은 트레이스 뒤에 적용한다 (이번 발은 조준점 그대로 나가고, 다음 발부터 튄다)
+	const FVector2D Kick = FRecoilModel::Kick(Data->Recoil, ShotIndex - 1, AimState, RecoilRandom);
+	if (APlayerController* PC = Cast<APlayerController>(Me->GetController()))
+	{
+		FRotator Rot = PC->GetControlRotation();
+		Rot.Pitch = FRotator::NormalizeAxis(Rot.Pitch + Kick.X);
+		Rot.Yaw = FRotator::NormalizeAxis(Rot.Yaw + Kick.Y);
+		PC->SetControlRotation(Rot);
+		LastControlRot = Rot;
+		bHasLastRot = true;
+	}
+	RecoilAccum += Kick;
 }

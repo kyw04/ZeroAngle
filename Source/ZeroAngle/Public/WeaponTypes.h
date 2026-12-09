@@ -34,15 +34,67 @@ enum class EHitKind : uint8
 	Kill,
 };
 
-// 반동·퍼짐 설정. 필드는 Task 4에서 채운다.
+// 반동 설정. 각도는 모두 도(degree).
 USTRUCT(BlueprintType)
 struct FRecoilSettings
 {
 	GENERATED_BODY()
+
+	// 발당 (Pitch, Yaw) 도. 위로 튀는 것이 +Pitch
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<FVector2D> Pattern;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float RandomYaw = 0.15f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float RandomPitch = 0.05f;
+
+	// 사격을 멈춘 뒤 되돌아오는 속도 (도/초)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float RecoveryRate = 8.f;
+
+	// 누적된 반동 중 되돌아오는 비율
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float RecoveryFraction = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float ShoulderMultiplier = 0.7f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float ADSMultiplier = 0.5f;
 };
 
+// 탄 퍼짐 설정. 각도는 원뿔 반각(도).
 USTRUCT(BlueprintType)
 struct FSpreadSettings
 {
 	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float HipBase = 2.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float ShoulderBase = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float ADSBase = 0.3f;
+
+	// 한 발마다 쌓이는 퍼짐(Bloom)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float PerShot = 0.3f;
+
+	// Bloom 최대치
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float Max = 4.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float RecoverPerSecond = 3.0f;
+
+	// 최고 속도로 이동할 때 더해지는 퍼짐
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float MoveAdd = 1.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float CrouchMultiplier = 0.8f;
 };
