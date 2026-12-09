@@ -11,6 +11,8 @@
 #include "DrawDebugHelpers.h"
 #include "RecoilModel.h"
 #include "DamageMath.h"
+#include "HealthComponent.h"
+#include "ShootingTarget.h"
 #include "GameFramework/DamageType.h"
 #include "ImpactEffectsData.h"
 #include "NiagaraFunctionLibrary.h"
@@ -381,8 +383,29 @@ void UPlayerWeaponComponent::TryFire()
 		}
 		const float Damage = FDamageMath::Compute(Data->Damage, Hit.BoneName, Data->HeadMultiplier);
 		const FVector ShotDir = (Result.TraceEnd - MuzzleLoc).GetSafeNormal();
-		UGameplayStatics::ApplyPointDamage(Result.Hit.GetActor(), Damage, ShotDir, Hit,
+		AActor* Victim = Result.Hit.GetActor();
+		UHealthComponent* VictimHealth = Victim->FindComponentByClass<UHealthComponent>();
+		const bool bHealthWasAlive = VictimHealth && !VictimHealth->IsDead();
+		const AShootingTarget* Target = Cast<AShootingTarget>(Victim);
+		const bool bTargetWasUp = Target && Target->IsStanding();
+
+		UGameplayStatics::ApplyPointDamage(Victim, Damage, ShotDir, Hit,
 			Me->GetController(), Me, UDamageType::StaticClass());
+
+		EHitKind Kind = EHitKind::None;
+		if (bHealthWasAlive)
+		{
+			Kind = VictimHealth->IsDead() ? EHitKind::Kill
+				: (FDamageMath::Compute(1.f, Hit.BoneName, 2.f) > 1.f ? EHitKind::Head : EHitKind::Body);
+		}
+		else if (bTargetWasUp)
+		{
+			Kind = EHitKind::Body;
+		}
+		if (Kind != EHitKind::None)
+		{
+			OnHitConfirmed.Broadcast(Kind);
+		}
 	}
 	OnShotFired.Broadcast(Result);
 
@@ -481,4 +504,16 @@ void UPlayerWeaponComponent::SpawnImpact(const FHitscanResult& Result)
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, Effect.Sound, Location);
 	}
+}
+
+float UPlayerWeaponComponent::GetCurrentSpread() const
+{
+	const AWeapon* Weapon = GetCurrentWeapon();
+	if (!Weapon || !Weapon->GetData() || !Me)
+	{
+		return 0.f;
+	}
+	const UCharacterMovementComponent* Move = Me->GetCharacterMovement();
+	const float Speed01 = Move && Move->MaxWalkSpeed > 0.f ? Me->GetVelocity().Size2D() / Move->MaxWalkSpeed : 0.f;
+	return FRecoilModel::Spread(Weapon->GetData()->Spread, AimState, Bloom, Speed01, Me->bIsCrouched);
 }

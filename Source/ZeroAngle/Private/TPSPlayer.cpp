@@ -8,6 +8,8 @@
 #include "PlayerMoveComponent.h"
 #include "PlayerWeaponComponent.h"
 #include "AimCameraComponent.h"
+#include "ShooterHUDWidget.h"
+#include "Blueprint/UserWidget.h"
 #include "Camera/CameraComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"

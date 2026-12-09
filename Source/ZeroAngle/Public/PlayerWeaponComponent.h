@@ -15,6 +15,7 @@ struct FHitscanResult;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnAimStateChanged, EAimState, NewState);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnWeaponChanged, AWeapon*, NewWeapon);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnHitConfirmed, EHitKind, Kind);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnShotFired, const FHitscanResult&, Result);
 
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
@@ -43,6 +44,14 @@ public:
 
 	UPROPERTY(BlueprintAssignable)
 	FOnShotFired OnShotFired;
+
+	// 맞춘 결과(몸/머리/처치). 히트마커가 쓴다.
+	UPROPERTY(BlueprintAssignable)
+	FOnHitConfirmed OnHitConfirmed;
+
+	// 현재 탄 퍼짐 원뿔 반각(도). 크로스헤어가 쓴다.
+	UFUNCTION(BlueprintPure)
+	float GetCurrentSpread() const;
 
 	// 시작 때 스폰되는 무기. 0번이 처음 손에 든다.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Weapon)

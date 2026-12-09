@@ -37,6 +37,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	class UAimCameraComponent* AimCameraComp;
 
+	// 시작 때 화면에 올리는 HUD (WBP_ShooterHUD)
+	UPROPERTY(EditAnywhere, Category = UI)
+	TSubclassOf<class UShooterHUDWidget> HUDClass;
+
 public:
 	class UCameraComponent* GetCamera() const { return Camera; }
 	class USpringArmComponent* GetSpringArm() const { return SpringArm; }

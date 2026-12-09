@@ -19,7 +19,10 @@ public class ZeroAngle : ModuleRules
 			"AnimGraphRuntime",
 			"Chooser",
 			"Niagara",
-			"PhysicsCore"
+			"PhysicsCore",
+			"UMG",
+			"Slate",
+			"SlateCore"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] {  });
