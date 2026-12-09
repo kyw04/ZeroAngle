@@ -12,11 +12,11 @@
 void UShooterHUDWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
-	// 히트마커 선을 대각선으로 눕힌다 (왼위·오른아래 45도, 오른위·왼아래 -45도)
-	if (HitMarkerTopLeft) HitMarkerTopLeft->SetRenderTransformAngle(45.f);
-	if (HitMarkerBottomRight) HitMarkerBottomRight->SetRenderTransformAngle(45.f);
-	if (HitMarkerTopRight) HitMarkerTopRight->SetRenderTransformAngle(-45.f);
-	if (HitMarkerBottomLeft) HitMarkerBottomLeft->SetRenderTransformAngle(-45.f);
+	// 히트마커는 꼭짓점이 위를 향한 화살촉 이미지다. 각 모서리에서 바깥쪽을 향하도록 돌린다.
+	if (HitMarkerTopLeft) HitMarkerTopLeft->SetRenderTransformAngle(-45.f);
+	if (HitMarkerTopRight) HitMarkerTopRight->SetRenderTransformAngle(45.f);
+	if (HitMarkerBottomLeft) HitMarkerBottomLeft->SetRenderTransformAngle(-135.f);
+	if (HitMarkerBottomRight) HitMarkerBottomRight->SetRenderTransformAngle(135.f);
 }
 
 void UShooterHUDWidget::Init(UPlayerWeaponComponent* InWeaponComp, UCameraComponent* InCamera)
@@ -82,7 +82,7 @@ void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 	}
 
 	// 히트마커(오버워치식): 가운데 둘레 대각선 선 4개가 바깥에서 톡 들어오며 나타났다 사라진다.
-	// 몸 흰색 / 머리 노란색 / 처치 빨강(더 크고 멀리).
+	// 몸 흰색 / 머리 빨강 / 처치 빨강(더 크고 멀리).
 	UImage* Ticks[4] = { HitMarkerTopLeft, HitMarkerTopRight, HitMarkerBottomLeft, HitMarkerBottomRight };
 	const FVector2D Dirs[4] = { FVector2D(-1.f, -1.f), FVector2D(1.f, -1.f), FVector2D(-1.f, 1.f), FVector2D(1.f, 1.f) };
 	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
@@ -101,15 +101,15 @@ void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 		}
 		const float T = Elapsed / FMath::Max(HitMarkerTime, KINDA_SMALL_NUMBER);
 		FLinearColor Color = FLinearColor::White;
-		float Base = 11.f, Scale = 1.f;
+		float Base = 17.f, Scale = 1.f;
 		if (LastHitKind == EHitKind::Head)
 		{
-			Color = FLinearColor(1.f, 0.85f, 0.1f);
+			Color = FLinearColor(1.f, 0.15f, 0.15f);
 		}
 		else if (LastHitKind == EHitKind::Kill)
 		{
 			Color = FLinearColor(1.f, 0.15f, 0.15f);
-			Base = 15.f;
+			Base = 22.f;
 			Scale = 1.5f;
 		}
 		// 앞 30%는 바깥(+7)에서 안쪽으로 모이고, 이후 제자리에서 투명해진다
