@@ -112,13 +112,6 @@ public:
 	bool bInAimLocomotion = false;
 	bool bWasAimLocomotion = false;
 	bool bAimStopHold = false;
-	bool bAimStopWait = false;
-	float AimStopWaitTime = 0.0f;
-	// 조준 이동에서 멈춘 뒤 발이 땅에 닿기를 기다리는 최대 시간(초)과 닿았다고 보는 발 높이(cm)
-	UPROPERTY(EditAnywhere, Category = Locomotion)
-	float AimStopMaxWait = 0.45f;
-	UPROPERTY(EditAnywhere, Category = Locomotion)
-	float AimStopPlantHeight = 13.0f;
 	// 조준 이동 후 멈출 때 쓰는 대기 DB (달리기·걷기 정지 클립의 숙이는 동작을 피한다)
 	UPROPERTY(Transient)
 	TObjectPtr<class UPoseSearchDatabase> AimIdleStandDatabase;
