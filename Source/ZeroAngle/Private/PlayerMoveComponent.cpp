@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "PlayerMoveComponent.h"
@@ -37,6 +37,8 @@ void UPlayerMoveComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 
 	if (bDebugDrive)
 		TickDebugDrive(DeltaTime);
+
+	SetStrafe(IsAiming());
 
 	// 웅크리기는 천장에 막히면 실패하거나 늦게 풀리므로, 입력 이벤트 대신 매 프레임 실제 상태에 맞춰 적용한다.
 	ApplyGaitSettings();
@@ -174,9 +176,23 @@ void UPlayerMoveComponent::ToggleCrouch()
 		Me->Crouch();
 }
 
+bool UPlayerMoveComponent::IsAiming() const
+{
+	const UPlayerWeaponComponent* Weapon = Me ? Me->GetWeaponComp() : nullptr;
+	return Weapon && Weapon->GetAimState() != EAimState::None;
+}
+
+void UPlayerMoveComponent::SetStrafe(bool bStrafe)
+{
+	bStrafing = bStrafe;
+	UCharacterMovementComponent* CharMove = Me->GetCharacterMovement();
+	CharMove->bOrientRotationToMovement = !bStrafe;
+	CharMove->bUseControllerDesiredRotation = bStrafe;
+}
+
 EGait UPlayerMoveComponent::GetGait() const
 {
-	if (bSprintHeld)
+	if (bSprintHeld && !IsAiming())
 		return EGait::Sprint;
 	if (bWalkToggled)
 		return EGait::Walk;
@@ -187,7 +203,7 @@ EGait UPlayerMoveComponent::GetGait() const
 const FGaitSettings& UPlayerMoveComponent::GetCurrentGaitSettings() const
 {
 	const ULocomotionSettings* Settings = LocomotionSettings ? LocomotionSettings.Get() : GetDefault<ULocomotionSettings>();
-	return Settings->GetGaitSettings(GetGait(), Me->bIsCrouched);
+	return Settings->GetGaitSettings(GetGait(), Me->bIsCrouched, IsAiming());
 }
 
 void UPlayerMoveComponent::ApplyGaitSettings()

@@ -61,6 +61,18 @@ void UPlayerWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
+	if (bDebugForceAim)
+	{
+		bDebugAimApplied = true;
+		if (AimState != EAimState::Shoulder)
+			SetAimState(EAimState::Shoulder);
+	}
+	else if (bDebugAimApplied)
+	{
+		bDebugAimApplied = false;
+		SetAimState(EAimState::None);
+	}
+
 	if (GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(6, 0.1f, FColor::Cyan,

@@ -154,6 +154,13 @@ private:
 	bool bHasCameraBase = false;
 
 	EAimState AimState = EAimState::None;
+
+public:
+	// 테스트용: 켜면 키 입력 없이 견착 상태를 강제한다 (PIE 중 MCP로 조작)
+	UPROPERTY(EditAnywhere, Category = Debug)
+	bool bDebugForceAim = false;
+private:
+	bool bDebugAimApplied = false;
 	FAimInputResolver AimResolver;
 	double AimPressTime = 0.0;
 };

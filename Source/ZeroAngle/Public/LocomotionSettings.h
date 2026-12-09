@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
@@ -27,6 +27,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Gait)
 	FGaitSettings Crouch;
 
+	// 조준(견착·정조준) 중 이동 수치. 몸이 카메라 방향을 보고 스트레이프한다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Aim)
+	FGaitSettings AimWalk;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Aim)
+	FGaitSettings AimRun;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Aim)
+	FGaitSettings AimCrouch;
+
 	UFUNCTION(BlueprintPure, Category = Gait)
-	const FGaitSettings& GetGaitSettings(EGait Gait, bool bIsCrouched) const;
+	const FGaitSettings& GetGaitSettings(EGait Gait, bool bIsCrouched, bool bIsAiming = false) const;
 };

@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -76,9 +76,17 @@ public:
 	void StartSprint();
 	void StopSprint();
 	void ToggleCrouch();
+	// 조준 중엔 전력질주가 불가하므로 Walk/Run만 돌려준다.
 	EGait GetGait() const;
 	const struct FGaitSettings& GetCurrentGaitSettings() const;
 	void ApplyGaitSettings();
 	
 	void PlayerJump();
+
+	// 조준 중엔 몸이 이동 방향이 아니라 카메라 방향을 바라보며 스트레이프한다.
+	void SetStrafe(bool bStrafe);
+	bool IsStrafing() const { return bStrafing; }
+	bool IsAiming() const;
+
+	bool bStrafing = false;
 };

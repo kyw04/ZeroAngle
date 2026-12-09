@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "PlayerAnim.h"
@@ -6,6 +6,10 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "PlayerMoveComponent.h"
+#include "PlayerWeaponComponent.h"
+#include "TPSPlayer.h"
+#include "Weapon.h"
+#include "WeaponData.h"
 #include "Chooser.h"
 #include "ChooserFunctionLibrary.h"
 #include "PoseSearch/PoseSearchDatabase.h"
@@ -21,6 +25,12 @@ static TAutoConsoleVariable<float> CVarLocomotionLogInterval(
 void UPlayerAnim::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
+
+	// 블루프린트 기본값이 비어 있으면 기본 조준 데이터베이스를 불러온다
+	if (!AimStandDatabase)
+		AimStandDatabase = LoadObject<UPoseSearchDatabase>(nullptr, TEXT("/Game/Animation/MotionMatching/PSD_Aim_Stand_Pistol.PSD_Aim_Stand_Pistol"));
+	if (!AimCrouchDatabase)
+		AimCrouchDatabase = LoadObject<UPoseSearchDatabase>(nullptr, TEXT("/Game/Animation/MotionMatching/PSD_Aim_Crouch_Pistol.PSD_Aim_Crouch_Pistol"));
 	Character = Cast<ACharacter>(TryGetPawnOwner());
 	PlayerMove = Character ? Character->FindComponentByClass<UPlayerMoveComponent>() : nullptr;
 	CharMove = Character ? Character->GetCharacterMovement() : nullptr;
@@ -83,11 +93,11 @@ void UPlayerAnim::UpdateLocomotionDebug()
 	const float ActorYaw = Character->GetActorRotation().Yaw;
 	const float VelocityYaw = Velocity2D.IsNearlyZero() ? ActorYaw : Velocity2D.Rotation().Yaw;
 
-	UE_LOG(LogTemp, Log, TEXT("[Loco] t=%.2f%s Speed=%.0f Accel=%d Stopped=%d Crouch=%d Gait=%s ActorYaw=%.0f VelYaw=%.0f RootOffsetYaw=%.0f Chooser=%s MM_DB=%s Anim=%s AnimTime=%.2f/%.2f Cost=%.3f"),
+	UE_LOG(LogTemp, Log, TEXT("[Loco] t=%.2f%s Speed=%.0f Accel=%d Stopped=%d Crouch=%d Gait=%s Aim=%d ActorYaw=%.0f VelYaw=%.0f RootOffsetYaw=%.0f Chooser=%s MM_DB=%s Anim=%s AnimTime=%.2f/%.2f Cost=%.3f"),
 		Now,
 		bChanged ? TEXT(" *") : TEXT(""),
 		Speed, bHasAcceleration, bIsStopped, bIsCrouching,
-		*UEnum::GetValueAsString(Gait),
+		*UEnum::GetValueAsString(Gait), bIsAiming,
 		ActorYaw, VelocityYaw, RootOffsetYaw,
 		*GetNameSafe(CurrentDatabase),
 		*GetNameSafe(DebugSelectedDatabase),
@@ -123,11 +133,27 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	if (PlayerMove)
 		Gait = PlayerMove->GetGait();
 
+	bIsAiming = PlayerMove && PlayerMove->IsAiming();
+	if (const ATPSPlayer* Player = Cast<ATPSPlayer>(Character))
+	{
+		const UPlayerWeaponComponent* WeaponComp = Player->GetWeaponComp();
+		const AWeapon* Weapon = WeaponComp ? WeaponComp->GetCurrentWeapon() : nullptr;
+		if (Weapon && Weapon->GetData())
+			WeaponAnimSet = Weapon->GetData()->AnimSet;
+	}
+
 	if (LocomotionChooser)
 	{
 		UObject* Chosen = UChooserFunctionLibrary::EvaluateChooser(this, LocomotionChooser, UPoseSearchDatabase::StaticClass());
 		if (UPoseSearchDatabase* Database = Cast<UPoseSearchDatabase>(Chosen))
 			CurrentDatabase = Database;
+	}
+
+	// 조준 중 이동은 스트레이프 클립이 든 데이터베이스로 바꾼다 (정지·전환·공중은 기존 Chooser 결과)
+	if (bIsAiming && !bIsStopped && !bIsFalling && !bIsChangingStance)
+	{
+		if (UPoseSearchDatabase* AimDb = bIsCrouching ? AimCrouchDatabase.Get() : AimStandDatabase.Get())
+			CurrentDatabase = AimDb;
 	}
 
 	Velocity2D = FVector(CharMove->Velocity.X, CharMove->Velocity.Y, 0.0f);

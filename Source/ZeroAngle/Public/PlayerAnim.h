@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -9,6 +9,7 @@
 #include "Animation/AnimExecutionContext.h"
 #include "Animation/AnimNodeReference.h"
 #include "LocomotionTypes.h"
+#include "WeaponTypes.h"
 #include "PlayerAnim.generated.h"
 
 /**
@@ -75,6 +76,12 @@ public:
 	EGait Gait = EGait::Run;
 	UPROPERTY(BlueprintReadOnly, Category = Gait)
 	bool bIsCrouching = false;
+	// 견착 또는 정조준 중 (Chooser 열)
+	UPROPERTY(BlueprintReadOnly, Category = Aim)
+	bool bIsAiming = false;
+	// 들고 있는 무기의 애니메이션 세트 (Chooser 열)
+	UPROPERTY(BlueprintReadOnly, Category = Aim)
+	EWeaponAnimSet WeaponAnimSet = EWeaponAnimSet::Pistol;
 
 	UPROPERTY(BlueprintReadOnly, Category = Gait)
 	bool bIsChangingStance = false;
@@ -88,6 +95,13 @@ public:
 	TObjectPtr<class UChooserTable> LocomotionChooser;
 	UPROPERTY(BlueprintReadOnly, Category = MotionMatching)
 	TObjectPtr<class UPoseSearchDatabase> CurrentDatabase;
+
+	// 조준(견착·정조준) 중 이동할 때 쓰는 스트레이프 데이터베이스. 정지 중엔 Chooser 결과(Idle)를 그대로 쓴다.
+	// 라이플용은 라이플 장착을 넣을 때 추가한다.
+	UPROPERTY(EditDefaultsOnly, Category = MotionMatching)
+	TObjectPtr<class UPoseSearchDatabase> AimStandDatabase;
+	UPROPERTY(EditDefaultsOnly, Category = MotionMatching)
+	TObjectPtr<class UPoseSearchDatabase> AimCrouchDatabase;
 
 	UFUNCTION(BlueprintCallable, Category = MotionMatching, meta = (BlueprintThreadSafe))
 	void UpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
