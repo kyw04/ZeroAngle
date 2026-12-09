@@ -168,6 +168,45 @@ namespace
 		UE_LOG(LogTemp, Display, TEXT("[AimDB] %s 샘플링 구간 0~%.2f, 저장=%d"), *Args[0], End, bSaved);
 	}
 
+	// za.SetAimClip <DB 이름> <클립 패키지 경로> [<클립 경로> ...]: DB의 클립을 주어진 클립들로 교체한다
+	void SetAimClip(const TArray<FString>& Args)
+	{
+		if (Args.Num() < 2)
+			return;
+		const FString DbPath = TEXT("/Game/Animation/MotionMatching/") + Args[0];
+		UPoseSearchDatabase* Db = LoadObject<UPoseSearchDatabase>(nullptr, *(DbPath + TEXT(".") + Args[0]));
+		if (!Db)
+		{
+			UE_LOG(LogTemp, Error, TEXT("[AimDB] %s 없음"), *Args[0]);
+			return;
+		}
+		while (Db->GetNumAnimationAssets() > 0)
+			Db->RemoveAnimationAssetAt(Db->GetNumAnimationAssets() - 1);
+		for (int32 i = 1; i < Args.Num(); ++i)
+		{
+			UAnimSequence* Clip = LoadObject<UAnimSequence>(nullptr, *(Args[i] + TEXT(".") + FPackageName::GetShortName(Args[i])));
+			if (!Clip)
+			{
+				UE_LOG(LogTemp, Error, TEXT("[AimDB] 클립 없음: %s"), *Args[i]);
+				continue;
+			}
+			FPoseSearchDatabaseAnimationAsset Entry;
+			Entry.AnimAsset = Clip;
+			Db->AddAnimationAsset(Entry);
+		}
+		Db->MarkPackageDirty();
+		UPackage* Package = Db->GetOutermost();
+		FSavePackageArgs SaveArgs;
+		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+		const bool bSaved = UPackage::SavePackage(Package, Db, *FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension()), SaveArgs);
+		UE_LOG(LogTemp, Display, TEXT("[AimDB] %s 클립 %d개, 저장=%d"), *Args[0], Db->GetNumAnimationAssets(), bSaved);
+	}
+
+	FAutoConsoleCommand GSetAimClip(
+		TEXT("za.SetAimClip"),
+		TEXT("조준 DB의 클립을 교체한다"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&SetAimClip));
+
 	FAutoConsoleCommand GSetAimSampling(
 		TEXT("za.SetAimSampling"),
 		TEXT("조준 DB의 클립 샘플링 구간을 [0, 끝 시간]으로 제한한다"),
