@@ -24,6 +24,14 @@ void UPlayerWeaponComponent::SetupPlayerInputBinding(UEnhancedInputComponent* Pl
 	{
 		PlayerInputComponent->BindAction(EquipSlot1Action, ETriggerEvent::Started, this, &UPlayerWeaponComponent::EquipSlot1);
 	}
+	if (FireAction)
+	{
+		PlayerInputComponent->BindAction(FireAction, ETriggerEvent::Started, this, &UPlayerWeaponComponent::FireOnce);
+	}
+	if (ReloadAction)
+	{
+		PlayerInputComponent->BindAction(ReloadAction, ETriggerEvent::Started, this, &UPlayerWeaponComponent::Reload);
+	}
 	if (EquipSlot2Action)
 	{
 		PlayerInputComponent->BindAction(EquipSlot2Action, ETriggerEvent::Started, this, &UPlayerWeaponComponent::EquipSlot2);
@@ -89,6 +97,7 @@ void UPlayerWeaponComponent::BeginPlay()
 		}
 		Weapon->SetData(Data);
 		Weapon->AmmoInMag = Data->MagazineSize;
+		Weapon->RefreshAmmoVisuals();
 		AttachToSocket(Weapon, Data->HolsterSocket);
 		Weapons.Add(Weapon);
 	}
@@ -114,6 +123,8 @@ void UPlayerWeaponComponent::EquipSlot(int32 Index)
 		return;
 	}
 
+	CancelReload();
+
 	if (AWeapon* Old = GetCurrentWeapon())
 	{
 		AttachToSocket(Old, Old->GetData()->HolsterSocket);
@@ -135,4 +146,57 @@ void UPlayerWeaponComponent::AttachToSocket(AWeapon* Weapon, FName Socket)
 	{
 		Weapon->AttachToComponent(Me->GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, Socket);
 	}
+}
+
+void UPlayerWeaponComponent::Reload()
+{
+	AWeapon* Weapon = GetCurrentWeapon();
+	if (!Weapon || bReloading || bSwitching || !Weapon->GetData())
+	{
+		return;
+	}
+	const UWeaponData* Data = Weapon->GetData();
+	// TODO(Task 3): 사격이 생기면 탄창이 가득 찼을 때 재장전을 거부한다. 지금은 연출 확인을 위해 허용.
+	bReloading = true;
+	Weapon->PlayReloadAnimation(Data->ReloadTime);
+	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &UPlayerWeaponComponent::FinishReload, Data->ReloadTime, false);
+}
+
+void UPlayerWeaponComponent::FinishReload()
+{
+	bReloading = false;
+	if (AWeapon* Weapon = GetCurrentWeapon())
+	{
+		if (Weapon->GetData())
+		{
+			Weapon->AmmoInMag = Weapon->GetData()->MagazineSize;
+			// 연출이 아직 남아 있어도 정리하고, 새 탄창 상태(총알 있음, 슬라이드 앞)로 맞춘다.
+			Weapon->StopReloadAnimation();
+		}
+	}
+}
+
+void UPlayerWeaponComponent::CancelReload()
+{
+	if (!bReloading)
+	{
+		return;
+	}
+	bReloading = false;
+	GetWorld()->GetTimerManager().ClearTimer(ReloadTimer);
+	if (AWeapon* Weapon = GetCurrentWeapon())
+	{
+		Weapon->StopReloadAnimation();
+	}
+}
+
+void UPlayerWeaponComponent::FireOnce()
+{
+	AWeapon* Weapon = GetCurrentWeapon();
+	if (!Weapon || bReloading || bSwitching || Weapon->AmmoInMag <= 0)
+	{
+		return;
+	}
+	Weapon->AmmoInMag--;
+	Weapon->PlayFireEffects();
 }
