@@ -34,8 +34,12 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	class UPlayerWeaponComponent* WeaponComp;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+	class UAimCameraComponent* AimCameraComp;
+
 public:
 	class UCameraComponent* GetCamera() const { return Camera; }
+	class USpringArmComponent* GetSpringArm() const { return SpringArm; }
 	class UPlayerMoveComponent* GetMoveComp() const { return MoveComp; }
 	class UPlayerWeaponComponent* GetWeaponComp() const { return WeaponComp; }
 

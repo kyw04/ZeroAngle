@@ -7,6 +7,7 @@
 #include "EnhancedInputSubsystems.h"
 #include "PlayerMoveComponent.h"
 #include "PlayerWeaponComponent.h"
+#include "AimCameraComponent.h"
 #include "Camera/CameraComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -38,6 +39,7 @@ ATPSPlayer::ATPSPlayer()
 
 	MoveComp = CreateDefaultSubobject<UPlayerMoveComponent>(TEXT("MoveComp"));
 	WeaponComp = CreateDefaultSubobject<UPlayerWeaponComponent>(TEXT("WeaponComp"));
+	AimCameraComp = CreateDefaultSubobject<UAimCameraComponent>(TEXT("AimCameraComp"));
 	
 	bUseControllerRotationYaw = false;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
