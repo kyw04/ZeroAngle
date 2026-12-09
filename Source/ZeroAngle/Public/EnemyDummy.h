@@ -44,6 +44,11 @@ private:
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UHealthComponent> Health;
 
+	// 헤드샷 판정용 구. 피직스 에셋의 머리 바디는 트레이스에 잡히지 않아서 별도 컴포넌트로 둔다.
+	// 컴포넌트 태그 "Head"로 무기 쪽이 헤드샷을 구분한다.
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<class USphereComponent> HeadHitbox;
+
 	FTransform SpawnTransform;
 	FVector MeshRelLoc = FVector::ZeroVector;
 	FRotator MeshRelRot = FRotator::ZeroRotator;

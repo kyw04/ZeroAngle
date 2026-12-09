@@ -373,9 +373,15 @@ void UPlayerWeaponComponent::TryFire()
 	SpawnImpact(Result);
 	if (Result.bHit && Result.Hit.GetActor())
 	{
-		const float Damage = FDamageMath::Compute(Data->Damage, Result.Hit.BoneName, Data->HeadMultiplier);
+		// 머리 전용 판정 컴포넌트(태그 "Head")에 맞았으면 헤드샷
+		FHitResult Hit = Result.Hit;
+		if (Hit.GetComponent() && Hit.GetComponent()->ComponentHasTag(TEXT("Head")))
+		{
+			Hit.BoneName = TEXT("head");
+		}
+		const float Damage = FDamageMath::Compute(Data->Damage, Hit.BoneName, Data->HeadMultiplier);
 		const FVector ShotDir = (Result.TraceEnd - MuzzleLoc).GetSafeNormal();
-		UGameplayStatics::ApplyPointDamage(Result.Hit.GetActor(), Damage, ShotDir, Result.Hit,
+		UGameplayStatics::ApplyPointDamage(Result.Hit.GetActor(), Damage, ShotDir, Hit,
 			Me->GetController(), Me, UDamageType::StaticClass());
 	}
 	OnShotFired.Broadcast(Result);

@@ -10,6 +10,7 @@
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "UObject/ConstructorHelpers.h"
 #include "DamageMath.h"
+#include "Components/SphereComponent.h"
 
 AEnemyDummy::AEnemyDummy()
 {
@@ -30,6 +31,15 @@ AEnemyDummy::AEnemyDummy()
 	{
 		SkelMesh->SetPhysicsAsset(PhysAsset.Object);
 	}
+
+	HeadHitbox = CreateDefaultSubobject<USphereComponent>(TEXT("HeadHitbox"));
+	HeadHitbox->SetupAttachment(SkelMesh, TEXT("head"));
+	HeadHitbox->SetRelativeLocation(FVector(8.f, 0.f, 0.f));
+	HeadHitbox->SetSphereRadius(11.f);
+	HeadHitbox->ComponentTags.Add(TEXT("Head"));
+	HeadHitbox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	HeadHitbox->SetCollisionResponseToAllChannels(ECR_Ignore);
+	HeadHitbox->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 
 	// 탄 판정은 캡슐이 아니라 메시의 피직스 바디(부위별)로 받는다
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
@@ -63,6 +73,10 @@ float AEnemyDummy::TakeDamage(float DamageAmount, FDamageEvent const& DamageEven
 	{
 		const FPointDamageEvent& Point = static_cast<const FPointDamageEvent&>(DamageEvent);
 		Bone = Point.HitInfo.BoneName;
+		if (Point.HitInfo.GetComponent() == HeadHitbox)
+		{
+			Bone = TEXT("head");
+		}
 		Location = Point.HitInfo.ImpactPoint;
 		ShotDir = Point.ShotDirection;
 	}
