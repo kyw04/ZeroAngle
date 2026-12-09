@@ -61,6 +61,16 @@ void ATPSPlayer::BeginPlay()
 		{
 			Subsystem->AddMappingContext(InputMappingContext, 0);
 		}
+
+		if (HUDClass)
+		{
+			HUD = CreateWidget<UShooterHUDWidget>(PlayerController, HUDClass);
+			if (HUD)
+			{
+				HUD->Init(WeaponComp, Camera);
+				HUD->AddToViewport(0);
+			}
+		}
 	}
 }
 
@@ -68,6 +78,11 @@ void ATPSPlayer::BeginPlay()
 void ATPSPlayer::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+
+	if (HUD)
+	{
+		HUD->UpdateHUD(DeltaTime);
+	}
 	
 	GEngine->AddOnScreenDebugMessage(
 		5,

@@ -6,9 +6,13 @@
 #include "ShooterHUDWidget.generated.h"
 
 class UPlayerWeaponComponent;
+class UCameraComponent;
+class UImage;
+class UTextBlock;
 class USoundBase;
 
-// 크로스헤어(퍼짐 반영, 정조준에선 숨김), 히트마커(부위별 색·소리), 탄약 표시를 직접 그리는 HUD
+// 크로스헤어(퍼짐 반영, 정조준에선 숨김), 히트마커(부위별 색·소리), 탄약 표시.
+// 위젯 블루프린트(WBP_ShooterHUD)에 아래 이름의 위젯을 배치하면 코드가 갱신한다. 없는 위젯은 건너뛴다.
 UCLASS()
 class ZEROANGLE_API UShooterHUDWidget : public UUserWidget
 {
@@ -16,7 +20,10 @@ class ZEROANGLE_API UShooterHUDWidget : public UUserWidget
 
 public:
 	// 플레이어의 무기 컴포넌트에 연결한다 (CreateWidget 직후 호출)
-	void Init(UPlayerWeaponComponent* InWeaponComp, class UCameraComponent* InCamera);
+	void Init(UPlayerWeaponComponent* InWeaponComp, UCameraComponent* InCamera);
+
+	// 매 프레임 플레이어가 호출한다. (블루프린트 위젯은 C++ NativeTick이 기본으로 돌지 않는다)
+	void UpdateHUD(float DeltaTime);
 
 	// 히트마커 연출을 블루프린트에서 덧붙일 수 있는 훅
 	UFUNCTION(BlueprintImplementableEvent)
@@ -35,11 +42,24 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = HUD)
 	float HitMarkerTime = 0.25f;
 
+	// 크로스헤어 선 하나의 길이(px). 간격 계산에 쓴다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = HUD)
+	float CrosshairLineLength = 9.f;
+
 protected:
-	virtual void NativeConstruct() override;
-	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
-	                          FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle,
-	                          bool bParentEnabled) const override;
+	// WBP_ShooterHUD에 같은 이름으로 배치
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UImage> CrosshairLeft;
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UImage> CrosshairRight;
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UImage> CrosshairUp;
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UImage> CrosshairDown;
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> HitMarker;
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> AmmoText;
 
 private:
 	UFUNCTION()
@@ -48,7 +68,6 @@ private:
 	TWeakObjectPtr<UPlayerWeaponComponent> WeaponComp;
 	TWeakObjectPtr<UCameraComponent> Camera;
 
-	// 블루프린트 위젯은 C++ NativeTick이 기본으로 돌지 않으므로, 상태는 Paint에서 직접 읽는다.
 	EHitKind LastHitKind = EHitKind::None;
 	double HitStartTime = -1000.0;
 };

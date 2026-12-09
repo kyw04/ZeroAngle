@@ -41,6 +41,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category = UI)
 	TSubclassOf<class UShooterHUDWidget> HUDClass;
 
+	UPROPERTY(Transient)
+	TObjectPtr<class UShooterHUDWidget> HUD;
+
 public:
 	class UCameraComponent* GetCamera() const { return Camera; }
 	class USpringArmComponent* GetSpringArm() const { return SpringArm; }

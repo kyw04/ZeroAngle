@@ -4,11 +4,10 @@
 #include "Weapon.h"
 #include "WeaponData.h"
 #include "Camera/CameraComponent.h"
-#include "Fonts/FontMeasure.h"
-#include "Framework/Application/SlateApplication.h"
+#include "Components/Image.h"
+#include "Components/TextBlock.h"
 #include "Kismet/GameplayStatics.h"
-#include "Rendering/DrawElements.h"
-#include "Styling/CoreStyle.h"
+#include "Layout/Geometry.h"
 
 void UShooterHUDWidget::Init(UPlayerWeaponComponent* InWeaponComp, UCameraComponent* InCamera)
 {
@@ -37,94 +36,78 @@ void UShooterHUDWidget::HandleHitConfirmed(EHitKind Kind)
 	OnHitConfirmed(Kind);
 }
 
-void UShooterHUDWidget::NativeConstruct()
+void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 {
-	Super::NativeConstruct();
-	// 매 프레임 다시 그리게 한다 (Slate 무효화 캐시에 막히지 않도록)
-	ForceVolatile(true);
-}
-
-int32 UShooterHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
-                                     FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle,
-                                     bool bParentEnabled) const
-{
-	LayerId = Super::NativePaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
-
-	const FVector2f Size = AllottedGeometry.GetLocalSize();
-	const FVector2f C = Size * 0.5f;
-
-	// 현재 상태 읽기
 	const UPlayerWeaponComponent* WC = WeaponComp.Get();
 	const AWeapon* Weapon = WC ? WC->GetCurrentWeapon() : nullptr;
 	const bool bHasWeapon = Weapon && Weapon->GetData();
-	int32 Ammo = 0, MagazineSize = 0;
-	bool bReloading = false, bShowCrosshair = false;
-	float CrosshairGapPx = 6.f;
-	if (bHasWeapon)
+
+	// 크로스헤어: 퍼짐 각(도)을 화면 픽셀로 (카메라 수평 FOV 기준). 정조준에선 숨김.
+	const bool bShowCrosshair = bHasWeapon && WC->GetAimState() != EAimState::ADS;
+	const ESlateVisibility CrossVis = bShowCrosshair ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+	UImage* Lines[4] = { CrosshairLeft, CrosshairRight, CrosshairUp, CrosshairDown };
+	for (UImage* Line : Lines)
 	{
-		Ammo = Weapon->AmmoInMag;
-		MagazineSize = Weapon->GetData()->MagazineSize;
-		bReloading = WC->IsReloading();
-		bShowCrosshair = WC->GetAimState() != EAimState::ADS;
-		// 퍼짐 각(도)을 화면 픽셀로: 카메라 수평 FOV 기준
+		if (Line)
+		{
+			Line->SetVisibility(CrossVis);
+		}
+	}
+	if (bShowCrosshair)
+	{
+		const float ScreenWidth = GetCachedGeometry().GetLocalSize().X;
 		const float HalfFov = FMath::DegreesToRadians(Camera.IsValid() ? Camera->FieldOfView : 90.f) * 0.5f;
-		CrosshairGapPx = FMath::Max(4.f, FMath::Tan(FMath::DegreesToRadians(WC->GetCurrentSpread())) / FMath::Tan(HalfFov) * C.X);
-	}
-	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
-	const float HitTimeLeft = FMath::Max(0.f, HitMarkerTime - static_cast<float>(Now - HitStartTime));
-	const FPaintGeometry Geo = AllottedGeometry.ToPaintGeometry();
-
-	auto Line = [&](FVector2f A, FVector2f B, const FLinearColor& Color, float Thickness)
-	{
-		TArray<FVector2f> Pts;
-		Pts.Add(A);
-		Pts.Add(B);
-		FSlateDrawElement::MakeLines(OutDrawElements, LayerId, Geo, Pts, ESlateDrawEffect::None, Color, true, Thickness);
-	};
-
-	if (bHasWeapon && bShowCrosshair)
-	{
-		const float G = CrosshairGapPx;
-		const float L = 9.f;
-		const FLinearColor White(1.f, 1.f, 1.f, 0.9f);
-		Line(C + FVector2f(-G - L, 0.f), C + FVector2f(-G, 0.f), White, 2.f);
-		Line(C + FVector2f(G, 0.f), C + FVector2f(G + L, 0.f), White, 2.f);
-		Line(C + FVector2f(0.f, -G - L), C + FVector2f(0.f, -G), White, 2.f);
-		Line(C + FVector2f(0.f, G), C + FVector2f(0.f, G + L), White, 2.f);
+		const float Gap = FMath::Max(4.f, FMath::Tan(FMath::DegreesToRadians(WC->GetCurrentSpread())) / FMath::Tan(HalfFov) * ScreenWidth * 0.5f);
+		const float Offset = Gap + CrosshairLineLength * 0.5f;
+		if (CrosshairLeft) CrosshairLeft->SetRenderTranslation(FVector2D(-Offset, 0.f));
+		if (CrosshairRight) CrosshairRight->SetRenderTranslation(FVector2D(Offset, 0.f));
+		if (CrosshairUp) CrosshairUp->SetRenderTranslation(FVector2D(0.f, -Offset));
+		if (CrosshairDown) CrosshairDown->SetRenderTranslation(FVector2D(0.f, Offset));
 	}
 
-	if (HitTimeLeft > 0.f && LastHitKind != EHitKind::None)
+	// 히트마커: 몸 흰색 / 머리 노란색 / 처치 빨강(크게). 시간이 지나면 투명해진다.
+	if (HitMarker)
 	{
-		const float Alpha = FMath::Clamp(HitTimeLeft / FMath::Max(HitMarkerTime, KINDA_SMALL_NUMBER), 0.f, 1.f);
-		FLinearColor Color = FLinearColor::White;
-		float Inner = 7.f, Outer = 15.f, Thick = 2.f;
-		if (LastHitKind == EHitKind::Head)
+		const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+		const float Left = FMath::Max(0.f, HitMarkerTime - static_cast<float>(Now - HitStartTime));
+		if (Left > 0.f && LastHitKind != EHitKind::None)
 		{
-			Color = FLinearColor(1.f, 0.85f, 0.1f);
+			FLinearColor Color = FLinearColor::White;
+			float Scale = 1.f;
+			if (LastHitKind == EHitKind::Head)
+			{
+				Color = FLinearColor(1.f, 0.85f, 0.1f);
+			}
+			else if (LastHitKind == EHitKind::Kill)
+			{
+				Color = FLinearColor(1.f, 0.1f, 0.1f);
+				Scale = 1.6f;
+			}
+			Color.A = Left / FMath::Max(HitMarkerTime, KINDA_SMALL_NUMBER);
+			HitMarker->SetColorAndOpacity(FSlateColor(Color));
+			HitMarker->SetRenderScale(FVector2D(Scale, Scale));
+			HitMarker->SetVisibility(ESlateVisibility::HitTestInvisible);
 		}
-		else if (LastHitKind == EHitKind::Kill)
+		else
 		{
-			Color = FLinearColor(1.f, 0.1f, 0.1f);
-			Inner = 9.f;
-			Outer = 22.f;
-			Thick = 3.f;
-		}
-		Color.A = Alpha;
-		for (const FVector2f& D : { FVector2f(1.f, 1.f), FVector2f(-1.f, 1.f), FVector2f(1.f, -1.f), FVector2f(-1.f, -1.f) })
-		{
-			Line(C + D * Inner, C + D * Outer, Color, Thick);
+			HitMarker->SetVisibility(ESlateVisibility::Collapsed);
 		}
 	}
 
-	if (bHasWeapon)
+	// 탄약: 현재 / 탄창, 재장전 중엔 RELOADING
+	if (AmmoText)
 	{
-		const FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle("Bold", 28);
-		const FString Text = bReloading ? FString(TEXT("RELOADING")) : FString::Printf(TEXT("%d / %d"), Ammo, MagazineSize);
-		const FLinearColor Color = (bReloading || Ammo == 0) ? FLinearColor(1.f, 0.4f, 0.2f) : FLinearColor::White;
-		const FVector2D TextSize = FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Text, Font);
-		const FVector2f Pos(Size.X - static_cast<float>(TextSize.X) - 48.f, Size.Y - static_cast<float>(TextSize.Y) - 40.f);
-		FSlateDrawElement::MakeText(OutDrawElements, LayerId + 1, AllottedGeometry.ToOffsetPaintGeometry(Pos), Text, Font, ESlateDrawEffect::None, Color);
+		if (bHasWeapon)
+		{
+			const bool bReloading = WC->IsReloading();
+			const int32 Ammo = Weapon->AmmoInMag;
+			AmmoText->SetText(FText::FromString(bReloading ? FString(TEXT("RELOADING")) : FString::Printf(TEXT("%d / %d"), Ammo, Weapon->GetData()->MagazineSize)));
+			AmmoText->SetColorAndOpacity(FSlateColor((bReloading || Ammo == 0) ? FLinearColor(1.f, 0.4f, 0.2f) : FLinearColor::White));
+			AmmoText->SetVisibility(ESlateVisibility::HitTestInvisible);
+		}
+		else
+		{
+			AmmoText->SetVisibility(ESlateVisibility::Collapsed);
+		}
 	}
-
-	return LayerId + 2;
 }
