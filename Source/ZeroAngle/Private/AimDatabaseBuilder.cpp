@@ -22,7 +22,7 @@ namespace
 	bool IsStrafeClip(const FString& Name)
 	{
 		// 일정한 방향으로 달릴 때 전환 클립(Pivot, Box 등)이 골라지지 않도록 방향별 Loop와 Circle Strafe만 쓴다
-		return (Name.Contains(TEXT("_Loop_")) && !Name.Contains(TEXT("_offset"))) || Name.Contains(TEXT("_Circle_Strafe"));
+		return (Name.Contains(TEXT("_Loop_")) && !Name.Contains(TEXT("_offset")) && !Name.Contains(TEXT("_20_")) && !Name.Contains(TEXT("_Loop_LR")) && !Name.Contains(TEXT("_Loop_RR")));
 	}
 	bool Unused(const FString& Name)
 	{
@@ -47,12 +47,20 @@ namespace
 			}
 		}
 
-		const TArray<FAimDbSpec> Specs = {
-			{ TEXT("PSD_Aim_Stand_Pistol"), TEXT("PSD_Stand_Run"),
-			  { TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/Run"), TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/Walk") } },
-			{ TEXT("PSD_Aim_Crouch_Pistol"), TEXT("PSD_Crouch_Walk"),
-			  { TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/Crouch") } },
-		};
+		// 방향마다 클립 하나짜리 데이터베이스를 만든다. 방향 선택은 PlayerAnim이 입력 방향으로 직접 한다.
+		// (측면은 RL이 오른쪽, LL이 왼쪽: 클립 루트 모션 방향으로 확인)
+		struct FDirClip { const TCHAR* Dir; const TCHAR* Clip; };
+		static const FDirClip Dirs[] = {
+			{ TEXT("F"), TEXT("Loop_F") }, { TEXT("FR"), TEXT("Loop_FR") }, { TEXT("R"), TEXT("Loop_RL") }, { TEXT("BR"), TEXT("Loop_BR") },
+			{ TEXT("B"), TEXT("Loop_B") }, { TEXT("BL"), TEXT("Loop_BL") }, { TEXT("L"), TEXT("Loop_LL") }, { TEXT("FL"), TEXT("Loop_FL") } };
+		TArray<FAimDbSpec> Specs;
+		for (const FDirClip& D : Dirs)
+		{
+			Specs.Add({ FString::Printf(TEXT("PSD_Aim_Stand_%s"), D.Dir), TEXT("PSD_Stand_Run"),
+				{ FString::Printf(TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/Walk/M_Neutral_Walk_%s_Pistol"), D.Clip) } });
+			Specs.Add({ FString::Printf(TEXT("PSD_Aim_Crouch_%s"), D.Dir), TEXT("PSD_Crouch_Walk"),
+				{ FString::Printf(TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/Crouch/M_Neutral_Crouch_%s_Pistol"), D.Clip) } });
+		}
 
 		FAssetRegistryModule& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
 		for (const FAimDbSpec& Spec : Specs)
@@ -77,22 +85,18 @@ namespace
 			}
 
 			int32 Added = 0;
-			for (const FString& Folder : Spec.Folders)
+			for (const FString& ClipPath : Spec.Folders)
 			{
-				TArray<FAssetData> Assets;
-				Registry.Get().GetAssetsByPath(*Folder, Assets, false);
-				Assets.Sort([](const FAssetData& A, const FAssetData& B) { return A.AssetName.LexicalLess(B.AssetName); });
-				for (const FAssetData& Asset : Assets)
+				UAnimSequence* Clip = LoadObject<UAnimSequence>(nullptr, *(ClipPath + TEXT(".") + FPackageName::GetShortName(ClipPath)));
+				if (!Clip)
 				{
-					if (Asset.GetClass() != UAnimSequence::StaticClass() || !IsStrafeClip(Asset.AssetName.ToString()))
-					{
-						continue;
-					}
-					FPoseSearchDatabaseAnimationAsset Entry;
-					Entry.AnimAsset = Asset.GetAsset();
-					Db->AddAnimationAsset(Entry);
-					++Added;
+					UE_LOG(LogTemp, Error, TEXT("[AimDB] 클립 없음: %s"), *ClipPath);
+					continue;
 				}
+				FPoseSearchDatabaseAnimationAsset Entry;
+				Entry.AnimAsset = Clip;
+				Db->AddAnimationAsset(Entry);
+				++Added;
 			}
 
 			Db->MarkPackageDirty();
@@ -103,6 +107,38 @@ namespace
 			UE_LOG(LogTemp, Display, TEXT("[AimDB] %s: 클립 %d개, 저장=%d"), *Spec.Name, Added, bSaved);
 		}
 	}
+
+	// 방향별 Loop 클립의 루트 모션 속도(cm/s)와 이동 방향을 로그로 남긴다
+	void MeasureLoopClips(const TArray<FString>& Args)
+	{
+		FAssetRegistryModule& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
+		for (const TCHAR* Folder : { TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/Walk"), TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/Crouch"), TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/Run") })
+		{
+			TArray<FAssetData> Assets;
+			Registry.Get().GetAssetsByPath(Folder, Assets, false);
+			for (const FAssetData& Asset : Assets)
+			{
+				const FString Name = Asset.AssetName.ToString();
+				if (!Name.Contains(TEXT("_Loop_")))
+				{
+					continue;
+				}
+				if (const UAnimSequence* Seq = Cast<UAnimSequence>(Asset.GetAsset()))
+				{
+					const double Len = Seq->GetPlayLength();
+					const FTransform Motion = Seq->ExtractRootMotionFromRange(0.0, Len, FAnimExtractContext(0.0, true));
+					const FVector T = Motion.GetTranslation();
+					UE_LOG(LogTemp, Display, TEXT("[ClipSpeed] %s len=%.2f speed=%.1f dir=(%.0f,%.0f) yaw=%.0f"),
+						*Name.Replace(TEXT("M_Neutral_"), TEXT("")).Replace(TEXT("_Pistol"), TEXT("")), Len, T.Size2D() / Len, T.X, T.Y, Motion.Rotator().Yaw);
+				}
+			}
+		}
+	}
+
+	FAutoConsoleCommand GMeasureLoopClips(
+		TEXT("za.MeasureLoopClips"),
+		TEXT("방향별 Loop 클립의 루트 모션 속도를 로그로 남긴다"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&MeasureLoopClips));
 
 	FAutoConsoleCommand GBuildAimDatabases(
 		TEXT("za.BuildAimDatabases"),

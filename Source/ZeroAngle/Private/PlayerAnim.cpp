@@ -26,14 +26,19 @@ void UPlayerAnim::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
 
-	// 블루프린트 기본값이 비어 있으면 기본 조준 데이터베이스를 불러온다
-	if (!AimStandDatabase)
-		AimStandDatabase = LoadObject<UPoseSearchDatabase>(nullptr, TEXT("/Game/Animation/MotionMatching/PSD_Aim_Stand_Pistol.PSD_Aim_Stand_Pistol"));
-	if (!AimCrouchDatabase)
-		AimCrouchDatabase = LoadObject<UPoseSearchDatabase>(nullptr, TEXT("/Game/Animation/MotionMatching/PSD_Aim_Crouch_Pistol.PSD_Aim_Crouch_Pistol"));
 	Character = Cast<ACharacter>(TryGetPawnOwner());
 	PlayerMove = Character ? Character->FindComponentByClass<UPlayerMoveComponent>() : nullptr;
 	CharMove = Character ? Character->GetCharacterMovement() : nullptr;
+
+	// 방향별 조준 이동 데이터베이스
+	static const TCHAR* DirNames[8] = { TEXT("F"), TEXT("FR"), TEXT("R"), TEXT("BR"), TEXT("B"), TEXT("BL"), TEXT("L"), TEXT("FL") };
+	AimStandDatabases.Reset();
+	AimCrouchDatabases.Reset();
+	for (const TCHAR* Dir : DirNames)
+	{
+		AimStandDatabases.Add(LoadObject<UPoseSearchDatabase>(nullptr, *FString::Printf(TEXT("/Game/Animation/MotionMatching/PSD_Aim_Stand_%s.PSD_Aim_Stand_%s"), Dir, Dir)));
+		AimCrouchDatabases.Add(LoadObject<UPoseSearchDatabase>(nullptr, *FString::Printf(TEXT("/Game/Animation/MotionMatching/PSD_Aim_Crouch_%s.PSD_Aim_Crouch_%s"), Dir, Dir)));
+	}
 
 	// 디버그용: ABP 클래스에서 모션 매칭 노드를 담은 프로퍼티를 찾아 둔다.
 	MotionMatchingNodeProperty = nullptr;
@@ -149,11 +154,24 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 			CurrentDatabase = Database;
 	}
 
-	// 조준 중 이동은 스트레이프 클립이 든 데이터베이스로 바꾼다 (정지·전환·공중은 기존 Chooser 결과)
-	if (bIsAiming && !bIsStopped && !bIsFalling && !bIsChangingStance)
+	// 조준 중 이동은 입력(가속) 방향에 맞는 스트레이프 클립 데이터베이스로 바꾼다.
+	// 정지·전환·공중은 기존 Chooser 결과를 쓴다.
+	if (bIsAiming && !bIsStopped && !bIsFalling && !bIsChangingStance && bHasAcceleration)
 	{
-		if (UPoseSearchDatabase* AimDb = bIsCrouching ? AimCrouchDatabase.Get() : AimStandDatabase.Get())
-			CurrentDatabase = AimDb;
+		const FRotator Facing(0.0f, Character->GetActorRotation().Yaw, 0.0f);
+		const FVector Local = Facing.UnrotateVector(Acceleration.GetSafeNormal2D());
+		const float Angle = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X));	// 0=정면, +90=오른쪽, 180=뒤
+		const float Sector = FMath::Fmod(Angle + 360.0f, 360.0f) / 45.0f;
+		const int32 Wanted = FMath::RoundToInt(Sector) % 8;
+		// 현재 구간 중심에서 충분히 벗어났을 때만 구간을 바꾼다
+		const float CurrentCenter = AimDirectionIndex * 45.0f;
+		const float Away = FMath::Abs(FMath::FindDeltaAngleDegrees(CurrentCenter, FMath::Fmod(Angle + 360.0f, 360.0f)));
+		if (Wanted != AimDirectionIndex && Away > 22.5f + AimDirectionHysteresis)
+			AimDirectionIndex = Wanted;
+
+		const TArray<TObjectPtr<UPoseSearchDatabase>>& Dbs = bIsCrouching ? AimCrouchDatabases : AimStandDatabases;
+		if (Dbs.IsValidIndex(AimDirectionIndex) && Dbs[AimDirectionIndex])
+			CurrentDatabase = Dbs[AimDirectionIndex];
 	}
 
 	Velocity2D = FVector(CharMove->Velocity.X, CharMove->Velocity.Y, 0.0f);

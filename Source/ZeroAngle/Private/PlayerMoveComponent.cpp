@@ -218,6 +218,28 @@ void UPlayerMoveComponent::ApplyGaitSettings()
 	CharMove->BrakingDecelerationWalking = Settings.BrakingDeceleration;
 	CharMove->GroundFriction = Settings.GroundFriction;
 	CharMove->RotationRate = FRotator(0.0f, Settings.RotationRate, 0.0f);
+
+	// 조준 이동: 이동 방향(정면/옆/뒤)에 따라 최대 속도를 클립 속도에 맞춘다
+	if (bStrafing)
+	{
+		const ULocomotionSettings* Loco = LocomotionSettings ? LocomotionSettings.Get() : GetDefault<ULocomotionSettings>();
+		const bool bCrouch = Me->bIsCrouched;
+		const float Side = bCrouch ? Loco->AimCrouchSideSpeedRatio : Loco->AimSideSpeedRatio;
+		const float Back = bCrouch ? Loco->AimCrouchBackSpeedRatio : Loco->AimBackSpeedRatio;
+
+		const FVector Accel = CharMove->GetCurrentAcceleration();
+		if (!Accel.IsNearlyZero())
+		{
+			const FRotator Facing(0.0f, Me->GetActorRotation().Yaw, 0.0f);
+			const FVector Local = Facing.UnrotateVector(Accel.GetSafeNormal2D());
+			const float Angle = FMath::Abs(FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X)));	// 0=정면, 180=뒤
+			const float Ratio = Angle <= 90.0f
+				? FMath::Lerp(1.0f, Side, Angle / 90.0f)
+				: FMath::Lerp(Side, Back, (Angle - 90.0f) / 90.0f);
+			CharMove->MaxWalkSpeed = Settings.MaxSpeed * Ratio;
+			CharMove->MaxWalkSpeedCrouched = Settings.MaxSpeed * Ratio;
+		}
+	}
 }
 
 void UPlayerMoveComponent::PlayerJump()

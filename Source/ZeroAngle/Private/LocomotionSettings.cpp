@@ -9,8 +9,8 @@ ULocomotionSettings::ULocomotionSettings()
 	Crouch.MaxSpeed = 225.0f;
 
 	AimWalk.MaxSpeed = 200.0f;
-	AimRun.MaxSpeed = 350.0f;
-	AimCrouch.MaxSpeed = 150.0f;
+	AimRun.MaxSpeed = 200.0f; // 조준 이동은 걷기 클립 하나만 쓰므로 클립 속도에 맞춘다
+	AimCrouch.MaxSpeed = 225.0f;
 	// 조준 중엔 몸이 카메라를 바로 따라 돌아야 한다
 	AimWalk.RotationRate = 720.0f;
 	AimRun.RotationRate = 720.0f;

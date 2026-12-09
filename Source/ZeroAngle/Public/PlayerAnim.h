@@ -98,10 +98,16 @@ public:
 
 	// 조준(견착·정조준) 중 이동할 때 쓰는 스트레이프 데이터베이스. 정지 중엔 Chooser 결과(Idle)를 그대로 쓴다.
 	// 라이플용은 라이플 장착을 넣을 때 추가한다.
-	UPROPERTY(EditDefaultsOnly, Category = MotionMatching)
-	TObjectPtr<class UPoseSearchDatabase> AimStandDatabase;
-	UPROPERTY(EditDefaultsOnly, Category = MotionMatching)
-	TObjectPtr<class UPoseSearchDatabase> AimCrouchDatabase;
+	// 방향 순서: F, FR, R, BR, B, BL, L, FL (정면부터 시계 방향 45도 간격)
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class UPoseSearchDatabase>> AimStandDatabases;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class UPoseSearchDatabase>> AimCrouchDatabases;
+	// 조준 이동 방향 구간(0~7). 경계에서 흔들리지 않게 히스테리시스를 둔다.
+	UPROPERTY(BlueprintReadOnly, Category = Aim)
+	int32 AimDirectionIndex = 0;
+	UPROPERTY(EditDefaultsOnly, Category = Aim)
+	float AimDirectionHysteresis = 12.0f;
 
 	UFUNCTION(BlueprintCallable, Category = MotionMatching, meta = (BlueprintThreadSafe))
 	void UpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
