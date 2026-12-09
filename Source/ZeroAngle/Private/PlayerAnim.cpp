@@ -167,23 +167,47 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	const bool bAimMoveEnter = bHasAcceleration && !bIsStopped;
 	const bool bAimMoveStay = bHasAcceleration || Speed > 5.0f;
 	bInAimLocomotion = bIsAiming && !bIsFalling && !bIsChangingStance && (bInAimLocomotion ? bAimMoveStay : bAimMoveEnter);
-	if (bWasAimLocomotion && !bInAimLocomotion && bIsAiming && !bIsFalling && !bIsChangingStance)
+	const bool bAimStopCtx = bIsAiming && !bIsFalling && !bIsChangingStance;
+	if (bWasAimLocomotion && !bInAimLocomotion && bAimStopCtx)
 	{
-		// 조준 이동에서 멈출 때는 정지 클립(숙이는 동작) 대신 바로 대기 DB로 간다
-		UPoseSearchDatabase* IdleDb = bIsCrouching ? AimIdleCrouchDatabase.Get() : AimIdleStandDatabase.Get();
-		if (IdleDb)
-			CurrentDatabase = IdleDb;
-		bAimStopHold = true;
+		// 조준 이동에서 멈추면 걷던 클립을 잠깐 이어 가며 발이 땅에 닿기를 기다린다
+		bAimStopWait = true;
+		AimStopWaitTime = 0.0f;
 	}
-	else if (bAimStopHold && bIsAiming && !bInAimLocomotion && !bIsFalling && !bIsChangingStance && bIsStopped)
+	if (bInAimLocomotion || !bAimStopCtx || !bIsStopped)
 	{
-		UPoseSearchDatabase* IdleDb = bIsCrouching ? AimIdleCrouchDatabase.Get() : AimIdleStandDatabase.Get();
-		if (IdleDb)
-			CurrentDatabase = IdleDb;
-	}
-	else
-	{
+		if (!bInAimLocomotion)
+			bAimStopWait = false;
 		bAimStopHold = false;
+	}
+	if (bAimStopWait)
+	{
+		AimStopWaitTime += DeltaSeconds;
+		bool bPlanted = false;
+		if (const USkeletalMeshComponent* PlantMesh = GetSkelMeshComponent())
+		{
+			const float Ground = Character->GetActorLocation().Z - Character->GetSimpleCollisionHalfHeight();
+			const float FootL = PlantMesh->GetSocketLocation(TEXT("foot_l")).Z - Ground;
+			const float FootR = PlantMesh->GetSocketLocation(TEXT("foot_r")).Z - Ground;
+			bPlanted = FootL < AimStopPlantHeight && FootR < AimStopPlantHeight;
+		}
+		if (bPlanted || AimStopWaitTime > AimStopMaxWait)
+		{
+			bAimStopWait = false;
+			bAimStopHold = true;
+		}
+		else
+		{
+			const TArray<TObjectPtr<UPoseSearchDatabase>>& Dbs = bIsCrouching ? AimCrouchDatabases : AimStandDatabases;
+			if (Dbs.IsValidIndex(AimDirectionIndex) && Dbs[AimDirectionIndex])
+				CurrentDatabase = Dbs[AimDirectionIndex];
+		}
+	}
+	if (bAimStopHold)
+	{
+		UPoseSearchDatabase* IdleDb = bIsCrouching ? AimIdleCrouchDatabase.Get() : AimIdleStandDatabase.Get();
+		if (IdleDb)
+			CurrentDatabase = IdleDb;
 	}
 	bWasAimLocomotion = bInAimLocomotion;
 
