@@ -6,6 +6,7 @@
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "PlayerMoveComponent.h"
+#include "PlayerWeaponComponent.h"
 #include "Camera/CameraComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -36,6 +37,7 @@ ATPSPlayer::ATPSPlayer()
 	Camera->SetupAttachment(SpringArm);
 
 	MoveComp = CreateDefaultSubobject<UPlayerMoveComponent>(TEXT("MoveComp"));
+	WeaponComp = CreateDefaultSubobject<UPlayerWeaponComponent>(TEXT("WeaponComp"));
 	
 	bUseControllerRotationYaw = false;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
@@ -87,6 +89,7 @@ void ATPSPlayer::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent
 	if (auto EnhancedInput = Cast<UEnhancedInputComponent>(PlayerInputComponent))
 	{
 		MoveComp->SetupPlayerInputBinding(EnhancedInput);
+		WeaponComp->SetupPlayerInputBinding(EnhancedInput);
 	}
 }
 
