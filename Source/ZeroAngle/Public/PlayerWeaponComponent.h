@@ -4,6 +4,8 @@
 #include "PlayerBaseComponent.h"
 #include "AimInputResolver.h"
 #include "WeaponTypes.h"
+#include "FireGate.h"
+#include "HitscanLibrary.h"
 #include "PlayerWeaponComponent.generated.h"
 
 class AWeapon;
@@ -11,6 +13,7 @@ class UWeaponData;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnAimStateChanged, EAimState, NewState);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnWeaponChanged, AWeapon*, NewWeapon);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnShotFired, const FHitscanResult&, Result);
 
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
 class ZEROANGLE_API UPlayerWeaponComponent : public UPlayerBaseComponent
@@ -36,6 +39,9 @@ public:
 	UPROPERTY(BlueprintAssignable)
 	FOnWeaponChanged OnWeaponChanged;
 
+	UPROPERTY(BlueprintAssignable)
+	FOnShotFired OnShotFired;
+
 	// 시작 때 스폰되는 무기. 0번이 처음 손에 든다.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Weapon)
 	TArray<TObjectPtr<UWeaponData>> StartingWeapons;
@@ -55,10 +61,19 @@ public:
 	UFUNCTION(BlueprintPure)
 	bool IsReloading() const { return bReloading; }
 
-	// 한 발 발사(임시). Task 3에서 히트스캔·연사 루프로 대체한다.
-	// 탄을 1발 줄이고 발사 연출(슬라이드)을 재생한다. 탄이 없거나 재장전·교체 중이면 발사하지 않는다.
+	// 사격 시작. Semi는 한 발, Auto는 StopFire까지 연사한다. 사격 시 전력질주를 해제한다.
 	UFUNCTION(BlueprintCallable)
-	void FireOnce();
+	void StartFire();
+
+	// 사격 중지. 반동용 연속 발사 번호(ShotIndex)를 0으로 되돌린다.
+	UFUNCTION(BlueprintCallable)
+	void StopFire();
+
+	UFUNCTION(BlueprintPure)
+	int32 GetShotIndex() const { return ShotIndex; }
+
+	// 전력질주 입력이 들어왔을 때: 조준 해제 + 사격 중지
+	void OnSprintStarted();
 
 protected:
 	UPROPERTY(EditAnywhere, Category = Input)
@@ -91,6 +106,8 @@ private:
 	void EndSwitch() { bSwitching = false; }
 	void FinishReload();
 	void CancelReload();
+	void TryFire();
+	void CancelSprint();
 
 	UPROPERTY()
 	TArray<TObjectPtr<AWeapon>> Weapons;
@@ -100,6 +117,10 @@ private:
 	bool bReloading = false;
 	FTimerHandle SwitchTimer;
 	FTimerHandle ReloadTimer;
+
+	FFireGate FireGate;
+	bool bFireHeld = false;
+	int32 ShotIndex = 0;
 
 	EAimState AimState = EAimState::None;
 	FAimInputResolver AimResolver;

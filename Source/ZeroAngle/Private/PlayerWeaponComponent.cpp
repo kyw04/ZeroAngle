@@ -5,6 +5,10 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Weapon.h"
 #include "WeaponData.h"
+#include "TPSPlayer.h"
+#include "PlayerMoveComponent.h"
+#include "Camera/CameraComponent.h"
+#include "DrawDebugHelpers.h"
 
 UPlayerWeaponComponent::UPlayerWeaponComponent()
 {
@@ -26,7 +30,8 @@ void UPlayerWeaponComponent::SetupPlayerInputBinding(UEnhancedInputComponent* Pl
 	}
 	if (FireAction)
 	{
-		PlayerInputComponent->BindAction(FireAction, ETriggerEvent::Started, this, &UPlayerWeaponComponent::FireOnce);
+		PlayerInputComponent->BindAction(FireAction, ETriggerEvent::Started, this, &UPlayerWeaponComponent::StartFire);
+		PlayerInputComponent->BindAction(FireAction, ETriggerEvent::Completed, this, &UPlayerWeaponComponent::StopFire);
 	}
 	if (ReloadAction)
 	{
@@ -48,6 +53,11 @@ void UPlayerWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 		GEngine->AddOnScreenDebugMessage(6, 0.1f, FColor::Cyan,
 			FString::Printf(TEXT("Aim: %s"), *UEnum::GetValueAsString(AimState)));
 	}
+
+	if (bFireHeld)
+	{
+		TryFire();
+	}
 }
 
 void UPlayerWeaponComponent::SetAimState(EAimState NewState)
@@ -62,6 +72,7 @@ void UPlayerWeaponComponent::SetAimState(EAimState NewState)
 
 void UPlayerWeaponComponent::AimPressed()
 {
+	CancelSprint();
 	AimPressTime = GetWorld()->GetTimeSeconds();
 	SetAimState(AimResolver.OnPressed(AimState));
 }
@@ -123,6 +134,7 @@ void UPlayerWeaponComponent::EquipSlot(int32 Index)
 		return;
 	}
 
+	StopFire();
 	CancelReload();
 
 	if (AWeapon* Old = GetCurrentWeapon())
@@ -156,7 +168,11 @@ void UPlayerWeaponComponent::Reload()
 		return;
 	}
 	const UWeaponData* Data = Weapon->GetData();
-	// TODO(Task 3): 사격이 생기면 탄창이 가득 찼을 때 재장전을 거부한다. 지금은 연출 확인을 위해 허용.
+	if (Weapon->AmmoInMag >= Data->MagazineSize)
+	{
+		return;
+	}
+	StopFire();
 	bReloading = true;
 	Weapon->PlayReloadAnimation(Data->ReloadTime);
 	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &UPlayerWeaponComponent::FinishReload, Data->ReloadTime, false);
@@ -190,13 +206,85 @@ void UPlayerWeaponComponent::CancelReload()
 	}
 }
 
-void UPlayerWeaponComponent::FireOnce()
+void UPlayerWeaponComponent::StartFire()
 {
 	AWeapon* Weapon = GetCurrentWeapon();
-	if (!Weapon || bReloading || bSwitching || Weapon->AmmoInMag <= 0)
+	if (!Weapon || !Weapon->GetData())
 	{
 		return;
 	}
+	CancelSprint();
+	if (Weapon->GetData()->FireMode == EFireMode::Auto)
+	{
+		bFireHeld = true; // 다음 Tick부터 TryFire 반복
+	}
+	TryFire();
+}
+
+void UPlayerWeaponComponent::StopFire()
+{
+	bFireHeld = false;
+	ShotIndex = 0;
+}
+
+void UPlayerWeaponComponent::OnSprintStarted()
+{
+	SetAimState(EAimState::None);
+	StopFire();
+}
+
+void UPlayerWeaponComponent::CancelSprint()
+{
+	if (Me && Me->GetMoveComp())
+	{
+		Me->GetMoveComp()->bSprintHeld = false;
+	}
+}
+
+void UPlayerWeaponComponent::TryFire()
+{
+	AWeapon* Weapon = GetCurrentWeapon();
+	if (!Weapon || !Weapon->GetData() || !Me)
+	{
+		return;
+	}
+	const UWeaponData* Data = Weapon->GetData();
+
+	if (Weapon->AmmoInMag <= 0)
+	{
+		// 빈 소리만. 자동 재장전은 하지 않는다.
+		bFireHeld = false;
+		if (!bReloading && !bSwitching && GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(7, 0.5f, FColor::Yellow, TEXT("*딸깍* 탄 없음"));
+		}
+		return;
+	}
+
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (!FireGate.CanFire(Now, Weapon->AmmoInMag, bReloading, bSwitching))
+	{
+		return;
+	}
+
+	FireGate.OnFired(Now, Data->RoundsPerMinute);
 	Weapon->AmmoInMag--;
+	++ShotIndex;
+
+	TArray<AActor*> Ignore;
+	Ignore.Add(Me);
+	for (AWeapon* W : Weapons)
+	{
+		Ignore.Add(W);
+	}
+
+	const FVector CameraLoc = Me->GetCamera()->GetComponentLocation();
+	const FVector AimDir = Me->GetCamera()->GetForwardVector();
+	const FVector MuzzleLoc = Weapon->GetMuzzleTransform().GetLocation();
+	const FHitscanResult Result = UHitscanLibrary::Trace(GetWorld(), CameraLoc, AimDir, MuzzleLoc, Data->Range, Ignore);
+
+	DrawDebugLine(GetWorld(), MuzzleLoc, Result.TraceEnd, Result.bHit ? FColor::Red : FColor::Yellow, false, 1.0f, 0, 0.5f);
+
 	Weapon->PlayFireEffects();
+	OnShotFired.Broadcast(Result);
 }

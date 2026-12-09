@@ -34,7 +34,11 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	class UPlayerWeaponComponent* WeaponComp;
 
-public:	
+public:
+	class UCameraComponent* GetCamera() const { return Camera; }
+	class UPlayerMoveComponent* GetMoveComp() const { return MoveComp; }
+	class UPlayerWeaponComponent* GetWeaponComp() const { return WeaponComp; }
+
 	// Called every frame
 	virtual void Tick(float DeltaTime) override;
 

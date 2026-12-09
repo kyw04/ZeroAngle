@@ -2,6 +2,8 @@
 
 
 #include "PlayerMoveComponent.h"
+#include "PlayerWeaponComponent.h"
+#include "TPSPlayer.h"
 #include "EnhancedInputComponent.h"
 #include "LocomotionSettings.h"
 #include "Components/CapsuleComponent.h"
@@ -155,6 +157,8 @@ void UPlayerMoveComponent::StartSprint()
 	bSprintHeld = true;
 	if (Me->bIsCrouched)
 		Me->UnCrouch();
+	if (Me->GetWeaponComp())
+		Me->GetWeaponComp()->OnSprintStarted();
 }
 
 void UPlayerMoveComponent::StopSprint()
