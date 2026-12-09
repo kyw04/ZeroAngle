@@ -180,6 +180,20 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 			CurrentDatabase = Dbs[AimDirectionIndex];
 	}
 
+	// 조준 이동은 방향마다 클립이 하나뿐이다. 가속 중 궤적이 안 맞는다고 같은 클립 안에서
+	// 포즈를 이리저리 옮겨 다니면 발이 교차했다 돌아가므로, DB가 바뀔 때만 검색하게 한다.
+	if (MotionMatchingNodeProperty)
+	{
+		FAnimNode_MotionMatching* MMNode = const_cast<FAnimNode_MotionMatching*>(
+			MotionMatchingNodeProperty->ContainerPtrToValuePtr<FAnimNode_MotionMatching>(this));
+		const bool bStrafeClip = bIsAiming && !bIsStopped && bHasAcceleration && !bIsFalling && !bIsChangingStance;
+		// SearchThrottleTime은 private이라 리플렉션으로 쓴다
+		static const FFloatProperty* ThrottleProp =
+			CastField<FFloatProperty>(FAnimNode_MotionMatching::StaticStruct()->FindPropertyByName(TEXT("SearchThrottleTime")));
+		if (ThrottleProp)
+			ThrottleProp->SetPropertyValue_InContainer(MMNode, bStrafeClip ? 1000.0f : 0.0f);
+	}
+
 	if (const USkeletalMeshComponent* FootMesh = GetSkelMeshComponent())
 	{
 		DebugFootL = FootMesh->GetSocketLocation(TEXT("foot_l"));
