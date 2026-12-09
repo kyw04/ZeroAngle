@@ -135,6 +135,44 @@ namespace
 		}
 	}
 
+	// za.SetAimSampling <DB 이름> <끝 시간>: DB의 모든 클립 샘플링 구간을 [0, 끝 시간]으로 제한한다 (끝 시간 0이면 전체)
+	void SetAimSampling(const TArray<FString>& Args)
+	{
+		if (Args.Num() < 2)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("사용법: za.SetAimSampling <DB 이름> <끝 시간>"));
+			return;
+		}
+		const FString DbPath = TEXT("/Game/Animation/MotionMatching/") + Args[0];
+		UPoseSearchDatabase* Db = LoadObject<UPoseSearchDatabase>(nullptr, *(DbPath + TEXT(".") + Args[0]));
+		if (!Db)
+		{
+			UE_LOG(LogTemp, Error, TEXT("[AimDB] %s 없음"), *Args[0]);
+			return;
+		}
+		const float End = FCString::Atof(*Args[1]);
+		for (int32 i = 0; i < Db->GetNumAnimationAssets(); ++i)
+		{
+			if (const FPoseSearchDatabaseAnimationAsset* Src = Db->GetDatabaseAnimationAsset(i))
+			{
+				FPoseSearchDatabaseAnimationAsset Copy = *Src;
+				Copy.SetSamplingRange(FFloatInterval(0.0f, End));
+				Db->SetAnimationAssetAt(Copy, i);
+			}
+		}
+		Db->MarkPackageDirty();
+		UPackage* Package = Db->GetOutermost();
+		FSavePackageArgs SaveArgs;
+		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+		const bool bSaved = UPackage::SavePackage(Package, Db, *FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension()), SaveArgs);
+		UE_LOG(LogTemp, Display, TEXT("[AimDB] %s 샘플링 구간 0~%.2f, 저장=%d"), *Args[0], End, bSaved);
+	}
+
+	FAutoConsoleCommand GSetAimSampling(
+		TEXT("za.SetAimSampling"),
+		TEXT("조준 DB의 클립 샘플링 구간을 [0, 끝 시간]으로 제한한다"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&SetAimSampling));
+
 	FAutoConsoleCommand GMeasureLoopClips(
 		TEXT("za.MeasureLoopClips"),
 		TEXT("방향별 Loop 클립의 루트 모션 속도를 로그로 남긴다"),
