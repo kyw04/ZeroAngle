@@ -76,6 +76,12 @@ void UPlayerAnim::UpdateLocomotionDebug()
 
 	const bool bChanged = Result.SelectedAnim != DebugSelectedAnim || Result.SelectedDatabase != DebugSelectedDatabase;
 	DebugSelectedAnim = Result.SelectedAnim;
+	DebugSelectedTime = Result.SelectedTime;
+	if (const USkeletalMeshComponent* DebugMesh = GetSkelMeshComponent())
+	{
+		if (DebugMesh->GetComponentSpaceTransforms().Num() > 0)
+			DebugRootOffset = DebugMesh->GetComponentSpaceTransforms()[0].GetLocation();
+	}
 	DebugSelectedDatabase = Result.SelectedDatabase;
 
 	if (!bLogLocomotion)
