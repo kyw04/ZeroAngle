@@ -10,6 +10,8 @@
 #include "Camera/CameraComponent.h"
 #include "DrawDebugHelpers.h"
 #include "RecoilModel.h"
+#include "DamageMath.h"
+#include "GameFramework/DamageType.h"
 #include "ImpactEffectsData.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
@@ -369,6 +371,13 @@ void UPlayerWeaponComponent::TryFire()
 	Weapon->PlayFireEffects();
 	PlayFireFeedback(Weapon, Data);
 	SpawnImpact(Result);
+	if (Result.bHit && Result.Hit.GetActor())
+	{
+		const float Damage = FDamageMath::Compute(Data->Damage, Result.Hit.BoneName, Data->HeadMultiplier);
+		const FVector ShotDir = (Result.TraceEnd - MuzzleLoc).GetSafeNormal();
+		UGameplayStatics::ApplyPointDamage(Result.Hit.GetActor(), Damage, ShotDir, Result.Hit,
+			Me->GetController(), Me, UDamageType::StaticClass());
+	}
 	OnShotFired.Broadcast(Result);
 
 	// 반동은 트레이스 뒤에 적용한다 (이번 발은 조준점 그대로 나가고, 다음 발부터 튄다)
