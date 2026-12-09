@@ -123,6 +123,11 @@ public:
 	// 루트 본이 캡슐에서 벗어난 거리 (컴포넌트 공간, cm). 커지면 메시와 캡슐이 벌어진 것
 	UPROPERTY(VisibleAnywhere, Transient, Category = Debug)
 	FVector DebugRootOffset = FVector::ZeroVector;
+	// 발 본의 월드 위치. 발 떨림을 수치로 볼 때 쓴다
+	UPROPERTY(VisibleAnywhere, Transient, Category = Debug)
+	FVector DebugFootL = FVector::ZeroVector;
+	UPROPERTY(VisibleAnywhere, Transient, Category = Debug)
+	FVector DebugFootR = FVector::ZeroVector;
 	UPROPERTY(VisibleAnywhere, Transient, Category = Debug)
 	TObjectPtr<const UPoseSearchDatabase> DebugSelectedDatabase;
 

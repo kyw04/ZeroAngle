@@ -180,6 +180,12 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 			CurrentDatabase = Dbs[AimDirectionIndex];
 	}
 
+	if (const USkeletalMeshComponent* FootMesh = GetSkelMeshComponent())
+	{
+		DebugFootL = FootMesh->GetSocketLocation(TEXT("foot_l"));
+		DebugFootR = FootMesh->GetSocketLocation(TEXT("foot_r"));
+	}
+
 	Velocity2D = FVector(CharMove->Velocity.X, CharMove->Velocity.Y, 0.0f);
 	UpdateLocomotionDebug();
 
@@ -194,6 +200,14 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	LocalVelocityDirectionAngle = bIsStopped
 		? 0.0f
 		: FMath::RadiansToDegrees(FMath::Atan2(LocalVelocity2D.Y, LocalVelocity2D.X));
+
+	// 조준 이동은 방향별 클립을 쓰므로, 방향을 바꾸는 동안 속도 방향이 서서히 휘는 것을
+	// 워핑이 따라가면 하체가 떨린다. 입력(가속) 방향을 기준으로 삼아 바로 목표 각도로 둔다.
+	if (bIsAiming && bHasAcceleration && !bIsFalling)
+	{
+		const FVector LocalAccel = VisualRotation.UnrotateVector(Acceleration.GetSafeNormal2D());
+		LocalVelocityDirectionAngle = FMath::RadiansToDegrees(FMath::Atan2(LocalAccel.Y, LocalAccel.X));
+	}
 
 	const bool bBlockCandidate =
 			bHasAcceleration
