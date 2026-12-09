@@ -10,6 +10,12 @@
 #include "Camera/CameraComponent.h"
 #include "DrawDebugHelpers.h"
 #include "RecoilModel.h"
+#include "ImpactEffectsData.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
+#include "Kismet/GameplayStatics.h"
+#include "Components/DecalComponent.h"
+#include "Sound/SoundBase.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
@@ -62,6 +68,7 @@ void UPlayerWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 		TryFire();
 	}
 	TickRecoil(DeltaTime);
+	TickShake(DeltaTime);
 }
 
 void UPlayerWeaponComponent::SetAimState(EAimState NewState)
@@ -316,9 +323,16 @@ void UPlayerWeaponComponent::TryFire()
 	{
 		// 빈 소리만. 자동 재장전은 하지 않는다.
 		bFireHeld = false;
-		if (!bReloading && !bSwitching && GEngine)
+		if (!bReloading && !bSwitching)
 		{
-			GEngine->AddOnScreenDebugMessage(7, 0.5f, FColor::Yellow, TEXT("*딸깍* 탄 없음"));
+			if (GEngine)
+			{
+				GEngine->AddOnScreenDebugMessage(7, 0.5f, FColor::Yellow, TEXT("*딸깍* 탄 없음"));
+			}
+			if (Data->DryFireSound)
+			{
+				UGameplayStatics::PlaySound2D(this, Data->DryFireSound);
+			}
 		}
 		return;
 	}
@@ -353,6 +367,8 @@ void UPlayerWeaponComponent::TryFire()
 	DrawDebugLine(GetWorld(), MuzzleLoc, Result.TraceEnd, Result.bHit ? FColor::Red : FColor::Yellow, false, 1.0f, 0, 0.5f);
 
 	Weapon->PlayFireEffects();
+	PlayFireFeedback(Weapon, Data);
+	SpawnImpact(Result);
 	OnShotFired.Broadcast(Result);
 
 	// 반동은 트레이스 뒤에 적용한다 (이번 발은 조준점 그대로 나가고, 다음 발부터 튄다)
@@ -367,4 +383,87 @@ void UPlayerWeaponComponent::TryFire()
 		bHasLastRot = true;
 	}
 	RecoilAccum += Kick;
+}
+
+void UPlayerWeaponComponent::PlayFireFeedback(AWeapon* Weapon, const UWeaponData* Data)
+{
+	const FTransform Muzzle = Weapon->GetMuzzleTransform();
+	if (Data->MuzzleFlash)
+	{
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(GetWorld(), Data->MuzzleFlash, Muzzle.GetLocation(), Muzzle.Rotator());
+	}
+	if (Data->FireSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Data->FireSound, Muzzle.GetLocation());
+	}
+
+	// 조준 단계별 셰이크 배율: 지향 1, 견착 0.7, 정조준 0.5 (반동 배율과 같은 값)
+	float Scale = 1.f;
+	if (AimState == EAimState::Shoulder)
+	{
+		Scale = Data->Recoil.ShoulderMultiplier;
+	}
+	else if (AimState == EAimState::ADS)
+	{
+		Scale = Data->Recoil.ADSMultiplier;
+	}
+	ShakeAmount = FMath::Min(ShakeAmount + Data->FireShake * Scale, 3.f);
+}
+
+void UPlayerWeaponComponent::TickShake(float DeltaTime)
+{
+	UCameraComponent* Camera = Me ? Me->GetCamera() : nullptr;
+	if (!Camera)
+	{
+		return;
+	}
+	if (!bHasCameraBase)
+	{
+		CameraBaseRot = Camera->GetRelativeRotation();
+		bHasCameraBase = true;
+	}
+	if (ShakeAmount <= KINDA_SMALL_NUMBER)
+	{
+		if (ShakeAmount != 0.f)
+		{
+			ShakeAmount = 0.f;
+			Camera->SetRelativeRotation(CameraBaseRot);
+		}
+		return;
+	}
+	ShakeAmount *= FMath::Exp(-18.f * DeltaTime);
+	const FRotator Jitter(RecoilRandom.FRandRange(-1.f, 1.f) * ShakeAmount, 0.f, RecoilRandom.FRandRange(-1.f, 1.f) * ShakeAmount);
+	Camera->SetRelativeRotation(CameraBaseRot + Jitter);
+}
+
+void UPlayerWeaponComponent::SpawnImpact(const FHitscanResult& Result)
+{
+	if (!Result.bHit || !ImpactEffects)
+	{
+		return;
+	}
+	const EPhysicalSurface Surface = Result.Hit.PhysMaterial.IsValid()
+		? Result.Hit.PhysMaterial->SurfaceType.GetValue()
+		: SurfaceType_Default;
+	const FImpactEffect& Effect = ImpactEffects->Find(Surface);
+	const FVector Location = Result.Hit.ImpactPoint;
+	const FVector Normal = Result.Hit.ImpactNormal;
+
+	if (Effect.Decal)
+	{
+		FRotator Rot = FRotationMatrix::MakeFromX(-Normal).Rotator();
+		Rot.Roll = RecoilRandom.FRandRange(0.f, 360.f);
+		if (UDecalComponent* Decal = UGameplayStatics::SpawnDecalAtLocation(GetWorld(), Effect.Decal, Effect.DecalSize, Location, Rot, 0.f))
+		{
+			Decal->SetFadeOut(8.f, 2.f, true); // 10초 뒤 사라짐
+		}
+	}
+	if (Effect.Particles)
+	{
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(GetWorld(), Effect.Particles, Location, Normal.Rotation());
+	}
+	if (Effect.Sound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Effect.Sound, Location);
+	}
 }

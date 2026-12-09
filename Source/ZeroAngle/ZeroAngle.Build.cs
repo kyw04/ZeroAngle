@@ -17,7 +17,9 @@ public class ZeroAngle : ModuleRules
 			"EnhancedInput",
 			"PoseSearch",
 			"AnimGraphRuntime",
-			"Chooser"
+			"Chooser",
+			"Niagara",
+			"PhysicsCore"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] {  });

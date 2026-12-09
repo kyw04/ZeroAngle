@@ -51,6 +51,20 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	float ADSFOV = 55.f;
 
+	// 발사 연출 (비워 두면 해당 연출 없음)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Effects)
+	TObjectPtr<class UNiagaraSystem> MuzzleFlash;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Effects)
+	TObjectPtr<class USoundBase> FireSound;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Effects)
+	TObjectPtr<class USoundBase> DryFireSound;
+
+	// 발사 때 카메라가 흔들리는 세기(도). 견착·정조준에서는 반동 배율을 따라 줄어든다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Effects)
+	float FireShake = 0.4f;
+
 	// 장착하지 않았을 때 붙는 소켓
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FName HolsterSocket = TEXT("back_weapon");

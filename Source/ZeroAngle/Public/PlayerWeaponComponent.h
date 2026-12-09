@@ -10,6 +10,8 @@
 
 class AWeapon;
 class UWeaponData;
+class UImpactEffectsData;
+struct FHitscanResult;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnAimStateChanged, EAimState, NewState);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnWeaponChanged, AWeapon*, NewWeapon);
@@ -76,6 +78,10 @@ public:
 	void OnSprintStarted();
 
 protected:
+	// 표면별 탄착 효과
+	UPROPERTY(EditAnywhere, Category = Effects)
+	TObjectPtr<UImpactEffectsData> ImpactEffects;
+
 	UPROPERTY(EditAnywhere, Category = Input)
 	TObjectPtr<class UInputAction> AimAction;
 
@@ -109,6 +115,9 @@ private:
 	void TryFire();
 	void CancelSprint();
 	void TickRecoil(float DeltaTime);
+	void TickShake(float DeltaTime);
+	void PlayFireFeedback(AWeapon* Weapon, const UWeaponData* Data);
+	void SpawnImpact(const FHitscanResult& Result);
 
 	UPROPERTY()
 	TArray<TObjectPtr<AWeapon>> Weapons;
@@ -130,6 +139,10 @@ private:
 	float Bloom = 0.f;
 	FRotator LastControlRot = FRotator::ZeroRotator;
 	bool bHasLastRot = false;
+
+	float ShakeAmount = 0.f;
+	FRotator CameraBaseRot = FRotator::ZeroRotator;
+	bool bHasCameraBase = false;
 
 	EAimState AimState = EAimState::None;
 	FAimInputResolver AimResolver;
