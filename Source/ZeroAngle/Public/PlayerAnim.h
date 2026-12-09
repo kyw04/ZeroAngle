@@ -108,6 +108,15 @@ public:
 	int32 AimDirectionIndex = 0;
 	UPROPERTY(EditDefaultsOnly, Category = Aim)
 	float AimDirectionHysteresis = 12.0f;
+	// 조준 이동 DB를 쓰는 중인지. 입력을 놓아 감속하는 동안에도 달리기 정지 클립 대신 이 DB를 유지한다
+	bool bInAimLocomotion = false;
+	bool bWasAimLocomotion = false;
+	bool bAimStopHold = false;
+	// 조준 이동 후 멈출 때 쓰는 대기 DB (달리기·걷기 정지 클립의 숙이는 동작을 피한다)
+	UPROPERTY(Transient)
+	TObjectPtr<class UPoseSearchDatabase> AimIdleStandDatabase;
+	UPROPERTY(Transient)
+	TObjectPtr<class UPoseSearchDatabase> AimIdleCrouchDatabase;
 
 	UFUNCTION(BlueprintCallable, Category = MotionMatching, meta = (BlueprintThreadSafe))
 	void UpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);

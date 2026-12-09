@@ -32,6 +32,8 @@ void UPlayerAnim::NativeInitializeAnimation()
 
 	// 방향별 조준 이동 데이터베이스
 	static const TCHAR* DirNames[8] = { TEXT("F"), TEXT("FR"), TEXT("R"), TEXT("BR"), TEXT("B"), TEXT("BL"), TEXT("L"), TEXT("FL") };
+	AimIdleStandDatabase = LoadObject<UPoseSearchDatabase>(nullptr, TEXT("/Game/Animation/MotionMatching/PSD_Aim_Idle_Stand.PSD_Aim_Idle_Stand"));
+	AimIdleCrouchDatabase = LoadObject<UPoseSearchDatabase>(nullptr, TEXT("/Game/Animation/MotionMatching/PSD_Aim_Idle_Crouch.PSD_Aim_Idle_Crouch"));
 	AimStandDatabases.Reset();
 	AimCrouchDatabases.Reset();
 	for (const TCHAR* Dir : DirNames)
@@ -162,10 +164,34 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 
 	// 조준 중 이동은 입력(가속) 방향에 맞는 스트레이프 클립 데이터베이스로 바꾼다.
 	// 정지·전환·공중은 기존 Chooser 결과를 쓴다.
-	if (bIsAiming && !bIsStopped && !bIsFalling && !bIsChangingStance && bHasAcceleration)
+	const bool bAimMoveEnter = bHasAcceleration && !bIsStopped;
+	const bool bAimMoveStay = bHasAcceleration || Speed > 5.0f;
+	bInAimLocomotion = bIsAiming && !bIsFalling && !bIsChangingStance && (bInAimLocomotion ? bAimMoveStay : bAimMoveEnter);
+	if (bWasAimLocomotion && !bInAimLocomotion && bIsAiming && !bIsFalling && !bIsChangingStance)
+	{
+		// 조준 이동에서 멈출 때는 정지 클립(숙이는 동작) 대신 바로 대기 DB로 간다
+		UPoseSearchDatabase* IdleDb = bIsCrouching ? AimIdleCrouchDatabase.Get() : AimIdleStandDatabase.Get();
+		if (IdleDb)
+			CurrentDatabase = IdleDb;
+		bAimStopHold = true;
+	}
+	else if (bAimStopHold && bIsAiming && !bInAimLocomotion && !bIsFalling && !bIsChangingStance && bIsStopped)
+	{
+		UPoseSearchDatabase* IdleDb = bIsCrouching ? AimIdleCrouchDatabase.Get() : AimIdleStandDatabase.Get();
+		if (IdleDb)
+			CurrentDatabase = IdleDb;
+	}
+	else
+	{
+		bAimStopHold = false;
+	}
+	bWasAimLocomotion = bInAimLocomotion;
+
+	if (bInAimLocomotion)
 	{
 		const FRotator Facing(0.0f, Character->GetActorRotation().Yaw, 0.0f);
-		const FVector Local = Facing.UnrotateVector(Acceleration.GetSafeNormal2D());
+		const FVector Dir = bHasAcceleration ? Acceleration.GetSafeNormal2D() : FVector(CharMove->Velocity.X, CharMove->Velocity.Y, 0.0f).GetSafeNormal();
+		const FVector Local = Facing.UnrotateVector(Dir);
 		const float Angle = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X));	// 0=정면, +90=오른쪽, 180=뒤
 		const float Sector = FMath::Fmod(Angle + 360.0f, 360.0f) / 45.0f;
 		const int32 Wanted = FMath::RoundToInt(Sector) % 8;
