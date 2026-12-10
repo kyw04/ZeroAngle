@@ -15,6 +15,10 @@ ULocomotionSettings::ULocomotionSettings()
 	AimWalk.RotationRate = 720.0f;
 	AimRun.RotationRate = 720.0f;
 	AimCrouch.RotationRate = 720.0f;
+	// 조준 정지 클립은 약 0.2초에 걸쳐 멈춘다(초속 180cm 기준). 마찰 없이 이 감속으로 멈추면 클립과 맞는다.
+	AimWalk.BrakingDeceleration = 900.0f;
+	AimRun.BrakingDeceleration = 900.0f;
+	AimCrouch.BrakingDeceleration = 900.0f;
 }
 
 const FGaitSettings& ULocomotionSettings::GetGaitSettings(EGait Gait, bool bIsCrouched, bool bIsAiming) const

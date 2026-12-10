@@ -64,6 +64,15 @@ public:
 	
 	FTransformTrajectory TrajectoryState;
 	float DesiredControllerYawLastUpdate = 0.0f;
+	// Offset Root Bone이 남긴 루트 본 Yaw 지연(캡슐 대비, 지난 프레임). 음수면 몸이 캡슐보다 덜 돌았다.
+	float RootBoneYawOffset = 0.0f;
+	// 조준 중 제자리(입력 없음)인지. 이때 경로의 과거·현재 방향을 보이는 몸 방향으로 바꿔 제자리 회전을 고르게 한다.
+	bool bAimTurnInPlace = false;
+	// 제자리 회전 클립을 쓰는 중인지. 몸이 AimTurnStartYaw 이상 뒤처지면 켜고, 거의 따라오면(3° 미만) 끈다.
+	// 꺼져 있으면 경로 방향을 지금 몸 방향으로 고정해 대기 클립을 유지한다 (천천히 돌릴 때 돌기 클립이 계속 다시 시작하는 것 방지).
+	bool bAimTurnActive = false;
+	UPROPERTY(EditDefaultsOnly, Category = Aim)
+	float AimTurnStartYaw = 25.0f;
 	
 	UPROPERTY()
 	TObjectPtr<class ACharacter> Character;
@@ -108,11 +117,34 @@ public:
 	int32 AimDirectionIndex = 0;
 	UPROPERTY(EditDefaultsOnly, Category = Aim)
 	float AimDirectionHysteresis = 12.0f;
-	// 조준 이동 DB를 쓰는 중인지. 입력을 놓아 감속하는 동안에도 달리기 정지 클립 대신 이 DB를 유지한다
+	// 입력 방향이 이 시간(초) 넘게 다른 구간에 머물러야 방향 구간을 바꾼다.
+	// 대각선 이동을 멈출 때 두 키를 동시에 떼지 못해 잠깐 한 방향만 눌린 경우를 무시하기 위함.
+	UPROPERTY(EditDefaultsOnly, Category = Aim)
+	float AimDirectionChangeDelay = 0.12f;
+	float AimDirectionPendingTime = 0.0f;
+
+	// 조준 중 입력을 놓은 뒤 지난 시간. AimStopHoldTime 동안은 정지 클립을 바꾸지 않는다(발을 디딜 때까지).
+	float AimStopElapsed = 0.0f;
+	UPROPERTY(EditDefaultsOnly, Category = Aim)
+	float AimStopHoldTime = 0.35f;
+	// 정지 클립을 다 디딘 뒤 카메라가 돌면 돌기 전용 DB로 바꾸고, 다시 움직일 때까지 그 DB(대기 루프 포함)를 쓴다.
+	// 정지 DB에는 정지 클립과 돌기 클립이 섞여 있어 이동하며 돌다 멈추면 둘 사이를 오가며 튄다.
+	bool bAimTurnDbLatched = false;
+	// 돌기 DB는 방향별로 나뉜다([0]=왼쪽, [1]=오른쪽). 한 DB에 섞여 있으면 오른쪽으로 돌아야 할 때도
+	// 자세가 비슷한 왼쪽 돌기 클립이 골라져 다리가 이리저리 딛는다.
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class UPoseSearchDatabase>> AimTurnStandDatabases;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class UPoseSearchDatabase>> AimTurnCrouchDatabases;
+	int32 AimTurnSide = 1;
+	// 조준 이동(방향별 스트레이프) DB를 쓰는 중인지. 입력이 있을 때만 true
 	bool bInAimLocomotion = false;
-	bool bWasAimLocomotion = false;
-	bool bAimStopHold = false;
-	// 조준 이동 후 멈출 때 쓰는 대기 DB (달리기·걷기 정지 클립의 숙이는 동작을 피한다)
+	// 조준 중 입력이 없을 때 쓰는 방향별 정지 DB (대기 루프 + 그 방향 정지 클립). 순서는 위와 같다.
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class UPoseSearchDatabase>> AimStopStandDatabases;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class UPoseSearchDatabase>> AimStopCrouchDatabases;
+	// 정지 DB를 못 찾았을 때 쓰는 조준 대기 DB
 	UPROPERTY(Transient)
 	TObjectPtr<class UPoseSearchDatabase> AimIdleStandDatabase;
 	UPROPERTY(Transient)
@@ -141,6 +173,10 @@ public:
 	TObjectPtr<const UPoseSearchDatabase> DebugSelectedDatabase;
 
 private:
+	// 발이 땅에 닿은 횟수(들려 있던 발이 내려와 두 발 높이가 같아질 때마다 1씩 는다). [Loco] 로그용.
+	int32 FootPlantCount = 0;
+	bool bFeetApart = false;
+	float FootHeightGap = 0.0f;
 	void UpdateLocomotionDebug();
 	const FStructProperty* MotionMatchingNodeProperty = nullptr;
 };

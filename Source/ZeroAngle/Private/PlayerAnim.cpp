@@ -22,9 +22,164 @@ static TAutoConsoleVariable<float> CVarLocomotionLogInterval(
 	0.0f,
 	TEXT("bLogLocomotion이 켜져 있을 때, 0보다 크면 클립이 바뀌지 않아도 이 간격(초)마다 [Loco] 로그를 남긴다."));
 
+static TAutoConsoleVariable<float> CVarAimTurnSearchThrottle(
+	TEXT("za.AimTurnThrottle"),
+	0.8f,
+	TEXT("조준 중 카메라를 계속 돌려 제자리 회전 클립을 재생하는 동안 모션 매칭 재검색 간격(초). 돌기 클립 한 걸음이 끝나는 길이."));
+
+static TAutoConsoleVariable<float> CVarAimTurnUpgradeMargin(
+	TEXT("za.AimTurnUpgradeMargin"),
+	5.0f,
+	TEXT("조준 중 제자리 회전에서 몸 지연이 (재생 중인 돌기 클립의 남은 회전량 + 이 값)을 넘으면 재검색 간격을 무시하고 큰 돌기 클립으로 넘어간다."));
+
+namespace
+{
+	// ABP의 Offset Root Bone 노드는 회전 모드가 핀으로 노출되지 않은 접힌(Fold) 상수라, 클래스 상수 데이터에서 직접 바꾼다.
+	// 접힌 상수는 이름 없는 속성(__EnumProperty_N)에 들어가고 값이 같은 상수끼리 하나로 합쳐진다.
+	// 그래서 EOffsetRootBoneMode 타입 속성을 찾아 바꾸며, 이동 모드(TranslationMode)도 같은 값을 공유해 함께 바뀐다
+	// (제자리 회전 중엔 이동량이 거의 없어 영향 없음). 플레이어 ABP 하나만 쓰므로 클래스 공유 데이터를 바꿔도 된다.
+	// 값: Accumulate=0, Interpolate=1, LockOffsetIncreaseAndConsumeAnimation=3
+	uint8* FindOffsetRootRotationMode(UClass* AnimClass)
+	{
+		const UScriptStruct* SparseStruct = AnimClass ? AnimClass->GetSparseClassDataStruct() : nullptr;
+		const void* SparseData = AnimClass ? AnimClass->GetSparseClassData(EGetSparseClassDataMethod::ReturnIfNull) : nullptr;
+		if (!SparseStruct || !SparseData)
+			return nullptr;
+		for (TFieldIterator<FEnumProperty> It(SparseStruct); It; ++It)
+		{
+			if (It->GetEnum() && It->GetEnum()->GetFName() == TEXT("EOffsetRootBoneMode") && It->GetSize() == 1)
+				return It->ContainerPtrToValuePtr<uint8>(const_cast<void*>(SparseData));
+		}
+		return nullptr;
+	}
+
+	// Offset Root Bone 노드의 MaxRotationError(보이는 몸이 캡슐보다 늦을 수 있는 최대 각도)도 접힌 상수다.
+	// ABP에 넣은 값(70)을 가진 float 상수를 처음 한 번 찾아 이름을 기억해 두고, 그 뒤엔 이름으로 찾는다
+	// (값을 바꾼 뒤엔 값으로 다시 찾을 수 없으므로).
+	float* FindOffsetRootMaxRotationError(UClass* AnimClass, float AuthoredValue)
+	{
+		static FName CachedName;
+		const UScriptStruct* SparseStruct = AnimClass ? AnimClass->GetSparseClassDataStruct() : nullptr;
+		const void* SparseData = AnimClass ? AnimClass->GetSparseClassData(EGetSparseClassDataMethod::ReturnIfNull) : nullptr;
+		if (!SparseStruct || !SparseData)
+			return nullptr;
+		for (TFieldIterator<FFloatProperty> It(SparseStruct); It; ++It)
+		{
+			float* Value = It->ContainerPtrToValuePtr<float>(const_cast<void*>(SparseData));
+			if (CachedName.IsNone() ? FMath::IsNearlyEqual(*Value, AuthoredValue) : It->GetFName() == CachedName)
+			{
+				CachedName = It->GetFName();
+				return Value;
+			}
+		}
+		return nullptr;
+	}
+
+	// za.DumpAnimConstants <ABP 클래스 경로>: ABP의 접힌 상수(클래스 상수 데이터)를 이름과 값으로 로그에 남긴다
+	FAutoConsoleCommand GDumpAnimConstants(
+		TEXT("za.DumpAnimConstants"),
+		TEXT("ABP의 접힌 상수를 로그로 남긴다"),
+		FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+		{
+			UClass* AnimClass = Args.Num() > 0 ? LoadObject<UClass>(nullptr, *Args[0]) : nullptr;
+			const UScriptStruct* SparseStruct = AnimClass ? AnimClass->GetSparseClassDataStruct() : nullptr;
+			const void* SparseData = AnimClass ? AnimClass->GetSparseClassData(EGetSparseClassDataMethod::ReturnIfNull) : nullptr;
+			if (!SparseStruct || !SparseData)
+				return;
+			for (TFieldIterator<FProperty> It(SparseStruct); It; ++It)
+			{
+				FString Value;
+				It->ExportTextItem_Direct(Value, It->ContainerPtrToValuePtr<void>(SparseData), nullptr, nullptr, PPF_None);
+				UE_LOG(LogTemp, Display, TEXT("[AnimConst] %s (%s) = %s"), *It->GetName(), *It->GetCPPType(), *Value.Left(120));
+			}
+		}));
+}
+
+static TAutoConsoleVariable<int32> CVarAimTurnLockRoot(
+	TEXT("za.AimTurnLockRoot"),
+	1,
+	TEXT("1이면 조준 중 제자리 회전 클립 재생 동안 Offset Root Bone 회전을 애니메이션으로만 따라가게 한다 (발 미끄러짐 방지)."));
+
+static TAutoConsoleVariable<float> CVarAimStopSearchThrottle(
+	TEXT("za.AimStopThrottle"),
+	0.4f,
+	TEXT("조준 중 정지 클립을 재생하는 동안 모션 매칭 재검색 간격(초). 왼발/오른발 정지 클립끼리 갈아타는 것을 막는다."));
+static TAutoConsoleVariable<float> CVarAimTurnLatchYawRate(
+	TEXT("za.AimTurnLatchYawRate"),
+	30.0f,
+	TEXT("조준 중 멈춘 뒤 카메라가 이 속도(도/초)보다 빠르게 돌 때만 제자리 돌기 DB로 넘어간다."));
+static TAutoConsoleVariable<float> CVarAimTurnStillMargin(
+	TEXT("za.AimTurnStillMargin"),
+	20.0f,
+	TEXT("카메라가 멈춘 상태에서 몸 지연이 재생 중인 돌기 클립의 남은 회전보다 이만큼(도) 넘게 클 때만 더 큰 클립으로 바꾼다."));
+static TAutoConsoleVariable<float> CVarAimTurnUpgradeInterval(
+	TEXT("za.AimTurnUpgradeInterval"),
+	0.25f,
+	TEXT("돌기 클립을 고른 뒤 이 시간(초)이 지나야 더 큰 돌기 클립으로 바꿀 수 있다."));
+static TAutoConsoleVariable<float> CVarAimTurnMaxFutureYaw(
+	TEXT("za.AimTurnMaxFutureYaw"),
+	150.0f,
+	TEXT("제자리 돌기 중 경로의 미래 방향을 보이는 몸 기준 이 각도(도) 안으로 묶는다. 180°를 넘으면 반대 방향 돌기가 골라진다."));
+static TAutoConsoleVariable<float> CVarAimStopBlendTime(
+	TEXT("za.AimStopBlendTime"),
+	0.4f,
+	TEXT("조준 중 멈출 때 정지 클립으로 넘어가는 블렌드 시간(초)."));
+static float DefaultMotionMatchingBlendTime = -1.0f;
+static TAutoConsoleVariable<float> CVarAimStopPlayRate(
+	TEXT("za.AimStopPlayRate"),
+	2.0f,
+	TEXT("조준 중 멈출 때 정지 클립 재생 배속. 캡슐은 0.2초 만에 서는데 정지 클립은 그 뒤 발을 0.7초 더 고쳐 디뎌 투둑거린다."));
+static TAutoConsoleVariable<float> CVarAimStopPlayRateTime(
+	TEXT("za.AimStopPlayRateTime"),
+	0.6f,
+	TEXT("입력을 놓은 뒤 이 시간(초) 동안만 za.AimStopPlayRate를 쓴다. 그 뒤 대기 구간은 원래 속도로 재생한다."));
+static TAutoConsoleVariable<float> CVarMaxRotationError(
+	TEXT("za.MaxRotationError"),
+	70.0f,
+	TEXT("보이는 몸이 캡슐보다 늦을 수 있는 최대 각도(도). ABP의 Offset Root Bone 값과 같아야 한다."));
+static TAutoConsoleVariable<float> CVarAimMoveMaxRotationError(
+	TEXT("za.AimMoveMaxRotationError"),
+	30.0f,
+	TEXT("조준 이동 중 몸 지연 최대 각도(도). 몸이 크게 늦으면 이동 방향이 보이는 몸 기준으로 대각선이 되어 정지 클립이 맞지 않아 다리가 튄다. ")
+	TEXT("AimTurnStartYaw(25)보다 커야 멈춘 뒤 남은 지연을 제자리 돌기가 메운다(같으면 몸이 비틀린 채 남는다)."));
+static TAutoConsoleVariable<float> CVarAimMoveRotationErrorRate(
+	TEXT("za.AimMoveRotationErrorRate"),
+	180.0f,
+	TEXT("조준 이동을 시작했을 때 몸 지연 한도를 줄이는 속도(도/초). 한 번에 줄이면 몸이 툭 돈다."));
+static TAutoConsoleVariable<float> CVarAimStopAlignRate(
+	TEXT("za.AimStopAlignRate"),
+	150.0f,
+	TEXT("조준 중 멈추는 걸음 동안 몸을 카메라 방향으로 돌리는 속도(도/초). 0이면 돌리지 않고 멈춘 뒤 돌기 클립이 메운다."));
+static TAutoConsoleVariable<float> CVarFootPlantApart(
+	TEXT("za.FootPlantApart"),
+	4.0f,
+	TEXT("두 발 높이 차가 이 값(cm)보다 커지면 한 발이 들린 것으로 본다."));
+static TAutoConsoleVariable<float> CVarFootPlantTogether(
+	TEXT("za.FootPlantTogether"),
+	2.0f,
+	TEXT("들린 발이 내려와 두 발 높이 차가 이 값(cm)보다 작아지면 발이 땅에 닿은 것으로 본다."));
+static TAutoConsoleVariable<float> CVarAimStopSettleTime(
+	TEXT("za.AimStopSettleTime"),
+	0.6f,
+	TEXT("조준 중 입력을 놓고 이 시간(초)이 지나면 정지 걸음이 끝난 것으로 보고, 남은 몸 지연이 크면 제자리 돌기 클립으로 메운다."));
+
+static TAutoConsoleVariable<float> CVarAimTurnMaxAccumLag(
+	TEXT("za.AimTurnMaxAccumLag"),
+	60.0f,
+	TEXT("조준 중 제자리 회전에서 몸 지연이 이 각도를 넘으면 애니메이션만으로 돌지 않고 Interpolate로 따라잡는다."));
+
+static TAutoConsoleVariable<float> CVarAimTurnUpgradeMinLag(
+	TEXT("za.AimTurnUpgradeMinLag"),
+	35.0f,
+	TEXT("조준 중 제자리 회전에서 재검색 간격을 무시하고 큰 돌기 클립으로 넘어가려면 몸 지연이 최소 이 각도는 넘어야 한다."));
+
 void UPlayerAnim::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
+
+	// 지난 PIE가 돌기 도중 끝났으면 클래스 상수의 회전 모드가 Accumulate로 남아 있을 수 있어 기본값(Interpolate)으로 되돌린다.
+	if (uint8* RotationMode = FindOffsetRootRotationMode(GetClass()))
+		*RotationMode = 1;
 
 	Character = Cast<ACharacter>(TryGetPawnOwner());
 	PlayerMove = Character ? Character->FindComponentByClass<UPlayerMoveComponent>() : nullptr;
@@ -34,10 +189,23 @@ void UPlayerAnim::NativeInitializeAnimation()
 	static const TCHAR* DirNames[8] = { TEXT("F"), TEXT("FR"), TEXT("R"), TEXT("BR"), TEXT("B"), TEXT("BL"), TEXT("L"), TEXT("FL") };
 	AimIdleStandDatabase = LoadObject<UPoseSearchDatabase>(nullptr, TEXT("/Game/Animation/MotionMatching/PSD_Aim_Idle_Stand.PSD_Aim_Idle_Stand"));
 	AimIdleCrouchDatabase = LoadObject<UPoseSearchDatabase>(nullptr, TEXT("/Game/Animation/MotionMatching/PSD_Aim_Idle_Crouch.PSD_Aim_Idle_Crouch"));
+	AimTurnStandDatabases.Reset();
+	AimTurnCrouchDatabases.Reset();
+	for (const TCHAR* Side : { TEXT("L"), TEXT("R") })
+	{
+		const FString Stand = FString::Printf(TEXT("PSD_Aim_Turn_Stand_%s"), Side);
+		const FString Crouch = FString::Printf(TEXT("PSD_Aim_Turn_Crouch_%s"), Side);
+		AimTurnStandDatabases.Add(LoadObject<UPoseSearchDatabase>(nullptr, *FString::Printf(TEXT("/Game/Animation/MotionMatching/%s.%s"), *Stand, *Stand)));
+		AimTurnCrouchDatabases.Add(LoadObject<UPoseSearchDatabase>(nullptr, *FString::Printf(TEXT("/Game/Animation/MotionMatching/%s.%s"), *Crouch, *Crouch)));
+	}
 	AimStandDatabases.Reset();
 	AimCrouchDatabases.Reset();
+	AimStopStandDatabases.Reset();
+	AimStopCrouchDatabases.Reset();
 	for (const TCHAR* Dir : DirNames)
 	{
+		AimStopStandDatabases.Add(LoadObject<UPoseSearchDatabase>(nullptr, *FString::Printf(TEXT("/Game/Animation/MotionMatching/PSD_Aim_Stop_Stand_%s.PSD_Aim_Stop_Stand_%s"), Dir, Dir)));
+		AimStopCrouchDatabases.Add(LoadObject<UPoseSearchDatabase>(nullptr, *FString::Printf(TEXT("/Game/Animation/MotionMatching/PSD_Aim_Stop_Crouch_%s.PSD_Aim_Stop_Crouch_%s"), Dir, Dir)));
 		AimStandDatabases.Add(LoadObject<UPoseSearchDatabase>(nullptr, *FString::Printf(TEXT("/Game/Animation/MotionMatching/PSD_Aim_Stand_%s.PSD_Aim_Stand_%s"), Dir, Dir)));
 		AimCrouchDatabases.Add(LoadObject<UPoseSearchDatabase>(nullptr, *FString::Printf(TEXT("/Game/Animation/MotionMatching/PSD_Aim_Crouch_%s.PSD_Aim_Crouch_%s"), Dir, Dir)));
 	}
@@ -66,6 +234,124 @@ void UPlayerAnim::UpdateMotionMatching(const FAnimUpdateContext& Context, const 
 	// 기본값(DoNotInterrupt)이면 DB가 바뀌어도 이전 DB의 클립(예: 끝난 Stop 클립)을 계속 이어 간다.
 	UMotionMatchingAnimNodeLibrary::SetDatabaseToSearch(
 		MotionMatchingNode, CurrentDatabase, EPoseSearchInterruptMode::InterruptOnDatabaseChange);
+
+	// 제자리 회전 중 카메라를 같은 방향으로 계속 돌리면, 돌기 클립(45~180°)의 첫 걸음끼리만 계속 갈아타 움찔거린다.
+	// 회전 중엔 재검색 간격을 둬서 한 걸음이 끝까지 재생되게 한다. 이동을 시작하면 DB가 바뀌어 바로 다시 검색한다.
+	// 돌기 클립이 이미 골라진 뒤에만 적용한다 (대기 클립 중에 걸면 돌기 시작이 늦어진다).
+	if (MotionMatchingNodeProperty)
+	{
+		// SearchThrottleTime은 private UPROPERTY라 리플렉션으로 쓴다.
+		static const FFloatProperty* ThrottleProperty = CastField<FFloatProperty>(
+			MotionMatchingNodeProperty->Struct->FindPropertyByName(TEXT("SearchThrottleTime")));
+		if (ThrottleProperty)
+		{
+			FAnimNode_MotionMatching* MMNode = MotionMatchingNodeProperty->ContainerPtrToValuePtr<FAnimNode_MotionMatching>(this);
+			// 재생 중인 돌기 클립이 지금부터 끝까지 더 돌 수 있는 각도 (루트 모션 기준).
+			const FPoseSearchBlueprintResult& MMResult = MMNode->GetMotionMatchingState().SearchResult;
+			const UAnimSequenceBase* SelectedSequence = Cast<UAnimSequenceBase>(MMResult.SelectedAnim);
+			const bool bPlayingTurnClip = SelectedSequence && SelectedSequence->GetName().Contains(TEXT("Turn"));
+			float ClipRemainingYaw = 0.0f;
+			if (bPlayingTurnClip)
+			{
+				const FTransform Remaining = SelectedSequence->ExtractRootMotionFromRange(
+					MMResult.SelectedTime, SelectedSequence->GetPlayLength(), FAnimExtractContext());
+				ClipRemainingYaw = FMath::Abs(Remaining.Rotator().Yaw);
+			}
+
+			// 몸 지연이 지금 클립이 남은 동안 돌 수 있는 각도를 넘으면 바로 재검색해 더 큰 돌기 클립으로 넘어간다.
+			// (작은 클립으로 끝까지 가면 모자란 회전을 Offset Root Bone이 메워 발이 미끄러지고, 다 돈 뒤에도 클립의 남은 걸음이 재생된다.)
+			// 그 외엔 간격을 둬 한 걸음을 끝까지 딛게 한다 (매 프레임 검색하면 클립끼리 갈아타며 움찔거린다).
+			// 지연이 작을 땐(계속 돌 때 20° 안팎) 다시 고르지 않는다. 클립 중간에서 시작하면 남은 회전이 작아 매번 "모자람"이 되어 갈아타기 때문.
+			// 카메라가 멈췄으면 지연이 더 늘지 않으니, 조금 모자란 정도(< AimTurnStillMargin)는 클립을 바꾸지 않고 끝에 Interpolate로 메운다.
+			bool bCameraTurning = false;
+			const FTransformTrajectorySample* FirstFuture = Trajectory.Samples.FindByPredicate([](const FTransformTrajectorySample& Sample)
+			{
+				return Sample.TimeInSeconds > 0.0f;
+			});
+			if (FirstFuture)
+				bCameraTurning = FMath::RadiansToDegrees(FirstFuture->Facing.AngularDistance(Trajectory.Samples.Last().Facing)) > 5.0f;
+			const float UpgradeMargin = bCameraTurning ? CVarAimTurnUpgradeMargin.GetValueOnAnyThread() : CVarAimTurnStillMargin.GetValueOnAnyThread();
+			// 돌기 클립은 회전이 앞 0.3초에 몰려 있어 남은 회전이 금방 줄어든다. 카메라가 계속 돌면 지연은 그대로라
+			// 고르자마자 "모자람"이 되어 045→090→135로 매 프레임 갈아탄다(다리가 이리저리 딛는다).
+			// 마지막 검색 뒤 AimTurnUpgradeInterval 동안은 바꾸지 않고 한 걸음은 딛게 한다.
+			const bool bClipTooSmall = FMath::Abs(RootBoneYawOffset) > FMath::Max(
+				ClipRemainingYaw + UpgradeMargin, CVarAimTurnUpgradeMinLag.GetValueOnAnyThread())
+				&& MMNode->GetMotionMatchingState().ElapsedPoseSearchTime >= CVarAimTurnUpgradeInterval.GetValueOnAnyThread();
+			float Throttle = (bAimTurnActive && bPlayingTurnClip && !bClipTooSmall) ? CVarAimTurnSearchThrottle.GetValueOnAnyThread() : 0.0f;
+
+			// 조준 중 정지 클립이 골라졌으면 한동안 다시 고르지 않는다. 멈추는 도중 왼발/오른발 정지 클립끼리 갈아타면
+			// 발이 순간이동하듯 튄다. 다시 입력하면 DB가 바뀌어(InterruptOnDatabaseChange) 바로 이동 클립을 고른다.
+			const bool bPlayingStopClip = SelectedSequence && SelectedSequence->GetName().Contains(TEXT("_Stop_"));
+			// 입력을 놓은 직후(AimStopHoldTime 안)엔 카메라를 돌리고 있어도 정지 클립을 유지해 발을 다 디디게 한다.
+			// 돌기 DB로 넘어가기 전(정지 DB)에는 정지 클립을 계속 유지한다.
+			// 정지 걸음을 다 디딜 때까지(AimStopSettleTime)는 아예 다시 고르지 않는다. 몸 지연이 크면 정지 DB 안의
+			// 돌기 클립이 중간부터 골라져 정지 걸음과 돌기 걸음이 뒤섞인다. 그 뒤 돌기가 필요하면 돌기 DB로 넘어가며 새로 고른다.
+			if (bIsAiming && !bHasAcceleration && bPlayingStopClip && !bAimTurnDbLatched)
+				Throttle = FMath::Max(Throttle, AimStopElapsed < CVarAimStopSettleTime.GetValueOnAnyThread()
+					? 10.0f : CVarAimStopSearchThrottle.GetValueOnAnyThread());
+			ThrottleProperty->SetPropertyValue_InContainer(MMNode, Throttle);
+
+			// 조준 중 멈출 때(정지 DB)는 블렌드를 길게 해, 걷던 다리가 정지 클립 자세로 "탁" 붙지 않고 넘어가게 한다.
+			// 돌기 DB와 이동은 ABP에 넣은 값(처음 읽은 값)을 쓴다.
+			static const FFloatProperty* BlendTimeProperty = CastField<FFloatProperty>(
+				MotionMatchingNodeProperty->Struct->FindPropertyByName(TEXT("BlendTime")));
+			if (BlendTimeProperty)
+			{
+				if (DefaultMotionMatchingBlendTime < 0.0f)
+					DefaultMotionMatchingBlendTime = BlendTimeProperty->GetPropertyValue_InContainer(MMNode);
+				const bool bAimStopping = bIsAiming && !bHasAcceleration && !bAimTurnDbLatched;
+				BlendTimeProperty->SetPropertyValue_InContainer(MMNode,
+					bAimStopping ? CVarAimStopBlendTime.GetValueOnAnyThread() : DefaultMotionMatchingBlendTime);
+			}
+			static const FFloatProperty* PlayRateMultiplierProperty = CastField<FFloatProperty>(
+				MotionMatchingNodeProperty->Struct->FindPropertyByName(TEXT("PlayRateMultiplier")));
+			if (PlayRateMultiplierProperty)
+			{
+				const bool bFastStop = bIsAiming && !bHasAcceleration && !bAimTurnDbLatched
+					&& AimStopElapsed < CVarAimStopPlayRateTime.GetValueOnAnyThread();
+				PlayRateMultiplierProperty->SetPropertyValue_InContainer(MMNode,
+					bFastStop ? CVarAimStopPlayRate.GetValueOnAnyThread() : 1.0f);
+			}
+			// 돌기 클립 재생 중엔 Offset Root Bone이 몸을 캡슐 쪽으로 스스로 되돌리지 않게 한다 (기본 Interpolate는 반감기 0.2초로
+			// 애니메이션과 상관없이 몸을 돌려 발이 미끄러진다). 몸은 클립의 루트 회전만큼만 돈다.
+			// 몸이 다 돌았고 카메라도 멈췄으면, 클립이 남은 회전을 더 하지 않도록 지연이 줄어드는 회전만 받는다.
+			// ABP를 다시 컴파일하면 상수 데이터가 새로 만들어지니 캐시하지 않고 매번 찾는다.
+			uint8* RotationMode = FindOffsetRootRotationMode(GetClass());
+			if (RotationMode)
+			{
+				uint8 Mode = 1; // Interpolate
+				if (bAimTurnInPlace && bPlayingTurnClip && CVarAimTurnLockRoot.GetValueOnAnyThread())
+				{
+					const bool bTurnRight = SelectedSequence->GetName().Contains(TEXT("_R_"));
+					const float NeededYaw = bTurnRight ? -RootBoneYawOffset : RootBoneYawOffset;
+
+
+					// 돌기 클립의 회전은 앞 0.3~0.5초에 몰려 있고 나머지는 발 정리 동작이다.
+					// 회전이 끝났으면(남은 회전 < 1°) 남은 작은 지연은 Interpolate로 부드럽게 메운다.
+					// 지연이 너무 커지거나(빠르게 크게 돌 때) 반대 방향 클립이면 Interpolate로 지연을 줄인다.
+					// (지연이 90°를 넘어가면 검색이 반대 방향 클립을 고르기 시작한다.)
+					if (ClipRemainingYaw < 1.0f
+						|| FMath::Abs(RootBoneYawOffset) > CVarAimTurnMaxAccumLag.GetValueOnAnyThread()
+						|| NeededYaw < -5.0f)
+						Mode = 1; // Interpolate
+					else if (NeededYaw > 1.0f || bCameraTurning)
+						Mode = 0; // Accumulate: 몸은 클립 회전만큼만 돈다
+					else
+						Mode = 3; // LockOffsetIncreaseAndConsumeAnimation: 다 돌았으니 클립이 더 돌아도 넘치지 않게
+
+				}
+				// 조준 중 정지 클립을 디디는 동안엔 몸을 캡슐 쪽으로 돌리지 않는다. Interpolate로 돌리면 딛은 발 위에서
+				// 몸이 돌아 다리가 비틀리고 미끄러진다(이동하며 돌다 멈출 때 지연 30° 안팎). 남은 지연은 정지 걸음을 다 디딘 뒤
+				// 제자리 돌기 클립으로 메운다(돌기 DB 전환). 지연이 너무 크면 예전처럼 Interpolate로 줄인다.
+				else if (bAimTurnInPlace && bPlayingStopClip && !bAimTurnDbLatched
+					&& FMath::Abs(RootBoneYawOffset) < CVarAimTurnMaxAccumLag.GetValueOnAnyThread())
+				{
+					Mode = 0; // Accumulate
+				}
+				*RotationMode = Mode;
+			}
+		}
+	}
 }
 
 void UPlayerAnim::UpdateLocomotionDebug()
@@ -106,18 +392,37 @@ void UPlayerAnim::UpdateLocomotionDebug()
 	const float ActorYaw = Character->GetActorRotation().Yaw;
 	const float VelocityYaw = Velocity2D.IsNearlyZero() ? ActorYaw : Velocity2D.Rotation().Yaw;
 
-	UE_LOG(LogTemp, Log, TEXT("[Loco] t=%.2f%s Speed=%.0f Accel=%d Stopped=%d Crouch=%d Gait=%s Aim=%d ActorYaw=%.0f VelYaw=%.0f RootOffsetYaw=%.0f Chooser=%s MM_DB=%s Anim=%s AnimTime=%.2f/%.2f Cost=%.3f"),
+	// 경로 예측의 방향(facing): 현재(0초)와 0.35초·0.7초 뒤 Yaw (제자리 회전 검색 확인용)
+	float TrajYaw[3] = { 0.0f, 0.0f, 0.0f };
+	{
+		const float Times[3] = { 0.0f, 0.35f, 0.7f };
+		for (int32 k = 0; k < 3; ++k)
+		{
+			float Best = TNumericLimits<float>::Max();
+			for (const FTransformTrajectorySample& Sample : Trajectory.Samples)
+			{
+				const float Diff = FMath::Abs(Sample.TimeInSeconds - Times[k]);
+				if (Diff < Best)
+				{
+					Best = Diff;
+					TrajYaw[k] = Sample.Facing.Rotator().Yaw;
+				}
+			}
+		}
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[Loco] t=%.2f%s Speed=%.0f Accel=%d Stopped=%d Crouch=%d Gait=%s Aim=%d ActorYaw=%.0f VelYaw=%.0f RootOffsetYaw=%.0f RM=%d Warp=%.0f Traj=%.0f/%.0f/%.0f Chooser=%s MM_DB=%s Anim=%s AnimTime=%.2f/%.2f Cost=%.3f FootGap=%.1f Plant=%d"),
 		Now,
 		bChanged ? TEXT(" *") : TEXT(""),
 		Speed, bHasAcceleration, bIsStopped, bIsCrouching,
 		*UEnum::GetValueAsString(Gait), bIsAiming,
-		ActorYaw, VelocityYaw, RootOffsetYaw,
+		ActorYaw, VelocityYaw, RootOffsetYaw, FindOffsetRootRotationMode(GetClass()) ? (int32)*FindOffsetRootRotationMode(GetClass()) : -1, LocalVelocityDirectionAngle, TrajYaw[0], TrajYaw[1], TrajYaw[2],
 		*GetNameSafe(CurrentDatabase),
 		*GetNameSafe(DebugSelectedDatabase),
 		*GetNameSafe(DebugSelectedAnim),
 		Result.SelectedTime,
 		Cast<UAnimSequenceBase>(Result.SelectedAnim) ? Cast<UAnimSequenceBase>(Result.SelectedAnim)->GetPlayLength() : 0.0f,
-		Result.SearchCost);
+		Result.SearchCost, FootHeightGap, FootPlantCount);
 }
 
 void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
@@ -139,6 +444,12 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 		TimeSinceStanceChange += DeltaSeconds;
 	// 전환 클립은 제자리용이다. 움직이는 중에 자세를 바꾸거나 전환 도중 움직이면 전환 구간을 끝낸다.
 	if (!bIsStopped)
+		TimeSinceStanceChange = StanceTransitionTime;
+	// 조준 중 전환 도중 카메라를 돌리면 캡슐만 돌고 전환 클립엔 회전 동작이 없어 몸이 미끄러진다.
+	// 몸(루트 본)이 캡슐보다 충분히 뒤처지면 전환을 끝내고 정지 DB의 제자리 회전 클립을 쓰게 한다.
+	// (RootBoneYawOffset은 지난 프레임 값)
+	constexpr float StanceTurnBreakYaw = 15.0f;
+	if (bIsAiming && FMath::Abs(RootBoneYawOffset) > StanceTurnBreakYaw)
 		TimeSinceStanceChange = StanceTransitionTime;
 	bWasCrouching = bIsCrouching;
 	bIsChangingStance = TimeSinceStanceChange < StanceTransitionTime;
@@ -163,43 +474,87 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	}
 
 	// 조준 중 이동은 입력(가속) 방향에 맞는 스트레이프 클립 데이터베이스로 바꾼다.
-	// 정지·전환·공중은 기존 Chooser 결과를 쓴다.
-	const bool bAimMoveEnter = bHasAcceleration && !bIsStopped;
-	const bool bAimMoveStay = bHasAcceleration || Speed > 5.0f;
-	bInAimLocomotion = bIsAiming && !bIsFalling && !bIsChangingStance && (bInAimLocomotion ? bAimMoveStay : bAimMoveEnter);
-	if (bWasAimLocomotion && !bInAimLocomotion && bIsAiming && !bIsFalling && !bIsChangingStance)
+	// 입력을 놓으면 감속 중에도 바로 마지막 이동 방향의 정지 DB(대기 루프 + 그 방향 정지 클립)로 넘겨,
+	// 걷기 루프가 감속 내내 발을 내딛다가 멈춘 뒤 대기 자세로 튀는 것을 막는다.
+	// 정지 클립을 한 DB에 섞으면 다른 방향 정지(예: 오른쪽 이동 후 BR)가 골라져 발이 튀므로 방향별로 나눈다.
+	// 공중·자세 전환은 기존 Chooser 결과를 쓴다.
+	const bool bWasInAimLocomotion = bInAimLocomotion;
+	bInAimLocomotion = bIsAiming && !bIsFalling && !bIsChangingStance && bHasAcceleration;
+	if (bIsAiming && !bInAimLocomotion && !bIsFalling && !bIsChangingStance)
 	{
-		// 조준 이동에서 멈출 때는 정지 클립(숙이는 동작) 대신 바로 대기 DB로 간다
-		UPoseSearchDatabase* IdleDb = bIsCrouching ? AimIdleCrouchDatabase.Get() : AimIdleStandDatabase.Get();
-		if (IdleDb)
-			CurrentDatabase = IdleDb;
-		bAimStopHold = true;
-	}
-	else if (bAimStopHold && bIsAiming && !bInAimLocomotion && !bIsFalling && !bIsChangingStance && bIsStopped)
-	{
-		UPoseSearchDatabase* IdleDb = bIsCrouching ? AimIdleCrouchDatabase.Get() : AimIdleStandDatabase.Get();
-		if (IdleDb)
-			CurrentDatabase = IdleDb;
+		// 정지 방향은 보통 걷던 방향(걷기 DB 방향)을 그대로 쓴다. 재생 중이던 걷기 클립과 같은 방향의 정지 클립이어야
+		// 다리 자세가 이어진다. 속도 방향으로 다시 재면 카메라를 돌리던 중엔 몸 기준 각도에 워핑이 섞여 대각선(옆인데 FL)이 된다.
+		// 방향을 바꾸던 중(대각선 이동 중 한 키를 늦게 뗌 등)이었을 때만 실제 속도 방향으로 정한다.
+		const FVector Velocity2DNow(CharMove->Velocity.X, CharMove->Velocity.Y, 0.0f);
+		if (bWasInAimLocomotion && AimDirectionPendingTime > 0.0f && Velocity2DNow.SizeSquared() > FMath::Square(50.0f))
+		{
+			const FVector LocalVel = FRotator(0.0f, Character->GetActorRotation().Yaw, 0.0f).UnrotateVector(Velocity2DNow.GetSafeNormal());
+			const float VelAngle = FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(LocalVel.Y, LocalVel.X)) + 360.0f, 360.0f);
+			AimDirectionIndex = FMath::RoundToInt(VelAngle / 45.0f) % 8;
+		}
+		AimDirectionPendingTime = 0.0f;
+		AimStopElapsed = bWasInAimLocomotion ? 0.0f : AimStopElapsed + DeltaSeconds;
+		if (bWasInAimLocomotion)
+			bAimTurnDbLatched = false;
+
+		const TArray<TObjectPtr<UPoseSearchDatabase>>& StopDbs = bIsCrouching ? AimStopCrouchDatabases : AimStopStandDatabases;
+		UPoseSearchDatabase* StopDb = StopDbs.IsValidIndex(AimDirectionIndex) ? StopDbs[AimDirectionIndex].Get() : nullptr;
+		if (!StopDb)
+			StopDb = bIsCrouching ? AimIdleCrouchDatabase.Get() : AimIdleStandDatabase.Get();
+
+		// 정지 클립을 다 디딘 뒤 카메라가 돌고 있으면 돌기 전용 DB로 바꾼다 (bAimTurnActive는 지난 프레임 값).
+		// 몸이 캡슐보다 왼쪽으로 뒤처졌으면(지연 음수) 오른쪽으로 돈다. 작은 지연에선 방향을 바꾸지 않는다.
+		if (RootBoneYawOffset < -10.0f)
+			AimTurnSide = 1;
+		else if (RootBoneYawOffset > 10.0f)
+			AimTurnSide = 0;
+		const TArray<TObjectPtr<UPoseSearchDatabase>>& TurnDbs = bIsCrouching ? AimTurnCrouchDatabases : AimTurnStandDatabases;
+		UPoseSearchDatabase* TurnDb = TurnDbs.IsValidIndex(AimTurnSide) ? TurnDbs[AimTurnSide].Get() : nullptr;
+		// 이동과 카메라를 함께 멈췄으면(카메라가 안 돌면) 남은 지연은 정지 클립 동안 Interpolate로 메운다.
+		// 이때 돌기 클립으로 넘어가면 정지 걸음 뒤에 돌기 걸음이 또 나와 발이 투둑거린다.
+		const float ControlYawRate = DeltaSeconds > 0.0f
+			? FMath::Abs(FMath::FindDeltaAngleDegrees(DesiredControllerYawLastUpdate, Character->GetControlRotation().Yaw)) / DeltaSeconds
+			: 0.0f;
+		// 카메라가 멈췄어도 정지 걸음을 다 디딘 뒤(AimStopSettleTime) 지연이 크면 돌기 클립을 처음부터 재생해 한 번에 돈다.
+		const bool bCameraTurningNow = ControlYawRate > CVarAimTurnLatchYawRate.GetValueOnGameThread();
+		if (TurnDb && bAimTurnActive
+			&& ((AimStopElapsed >= AimStopHoldTime && bCameraTurningNow) || AimStopElapsed >= CVarAimStopSettleTime.GetValueOnGameThread()))
+			bAimTurnDbLatched = true;
+		if (TurnDb && bAimTurnDbLatched)
+			StopDb = TurnDb;
+
+		if (StopDb)
+			CurrentDatabase = StopDb;
 	}
 	else
 	{
-		bAimStopHold = false;
+		bAimTurnDbLatched = false;
 	}
-	bWasAimLocomotion = bInAimLocomotion;
 
 	if (bInAimLocomotion)
 	{
 		const FRotator Facing(0.0f, Character->GetActorRotation().Yaw, 0.0f);
-		const FVector Dir = bHasAcceleration ? Acceleration.GetSafeNormal2D() : FVector(CharMove->Velocity.X, CharMove->Velocity.Y, 0.0f).GetSafeNormal();
-		const FVector Local = Facing.UnrotateVector(Dir);
+		const FVector Local = Facing.UnrotateVector(Acceleration.GetSafeNormal2D());
 		const float Angle = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X));	// 0=정면, +90=오른쪽, 180=뒤
 		const float Sector = FMath::Fmod(Angle + 360.0f, 360.0f) / 45.0f;
 		const int32 Wanted = FMath::RoundToInt(Sector) % 8;
-		// 현재 구간 중심에서 충분히 벗어났을 때만 구간을 바꾼다
+		// 현재 구간 중심에서 충분히 벗어난 상태가 AimDirectionChangeDelay 넘게 이어질 때만 구간을 바꾼다
 		const float CurrentCenter = AimDirectionIndex * 45.0f;
 		const float Away = FMath::Abs(FMath::FindDeltaAngleDegrees(CurrentCenter, FMath::Fmod(Angle + 360.0f, 360.0f)));
 		if (Wanted != AimDirectionIndex && Away > 22.5f + AimDirectionHysteresis)
-			AimDirectionIndex = Wanted;
+		{
+			// 출발 첫 프레임(정지 상태에서 입력)은 바로 바꾼다
+			AimDirectionPendingTime += bWasInAimLocomotion ? DeltaSeconds : AimDirectionChangeDelay;
+			if (AimDirectionPendingTime >= AimDirectionChangeDelay)
+			{
+				AimDirectionIndex = Wanted;
+				AimDirectionPendingTime = 0.0f;
+			}
+		}
+		else
+		{
+			AimDirectionPendingTime = 0.0f;
+		}
 
 		const TArray<TObjectPtr<UPoseSearchDatabase>>& Dbs = bIsCrouching ? AimCrouchDatabases : AimStandDatabases;
 		if (Dbs.IsValidIndex(AimDirectionIndex) && Dbs[AimDirectionIndex])
@@ -210,6 +565,21 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	{
 		DebugFootL = FootMesh->GetSocketLocation(TEXT("foot_l"));
 		DebugFootR = FootMesh->GetSocketLocation(TEXT("foot_r"));
+
+		// 발 디딤 감지: 걸을 땐 한 발이 들려 두 발 높이가 벌어졌다가, 그 발이 땅에 닿으면 다시 같아진다.
+		// 컴포넌트 공간 높이를 써서 캡슐이 오르내려도 영향이 없게 한다.
+		const float ZL = FootMesh->GetSocketTransform(TEXT("foot_l"), RTS_Component).GetLocation().Z;
+		const float ZR = FootMesh->GetSocketTransform(TEXT("foot_r"), RTS_Component).GetLocation().Z;
+		FootHeightGap = FMath::Abs(ZL - ZR);
+		if (FootHeightGap > CVarFootPlantApart.GetValueOnGameThread())
+		{
+			bFeetApart = true;
+		}
+		else if (bFeetApart && FootHeightGap < CVarFootPlantTogether.GetValueOnGameThread())
+		{
+			bFeetApart = false;
+			++FootPlantCount;
+		}
 	}
 
 	Velocity2D = FVector(CharMove->Velocity.X, CharMove->Velocity.Y, 0.0f);
@@ -220,16 +590,73 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	// 몸을 캡슐 쪽으로 끌어당기지 않도록, 지난 프레임의 루트 본 Yaw 오프셋을 더한 방향을 기준으로 삼는다.
 	FRotator VisualRotation(0.0f, Character->GetActorRotation().Yaw, 0.0f);
 	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
-	if (Mesh && Mesh->GetComponentSpaceTransforms().Num() > 0)
-		VisualRotation.Yaw += Mesh->GetComponentSpaceTransforms()[0].Rotator().Yaw;
+	RootBoneYawOffset = (Mesh && Mesh->GetComponentSpaceTransforms().Num() > 0) ? Mesh->GetComponentSpaceTransforms()[0].Rotator().Yaw : 0.0f;
+	VisualRotation.Yaw += RootBoneYawOffset;
+
+	// 조준 중 움직이는 동안엔 몸 지연 한도를 줄인다(현재 지연에서 서서히). 멈추면 원래 한도로 돌려 제자리 돌기가 지연을 메우게 한다.
+	if (float* MaxRotationError = FindOffsetRootMaxRotationError(GetClass(), CVarMaxRotationError.GetValueOnGameThread()))
+	{
+		const float From = FMath::Min(*MaxRotationError, FMath::Abs(RootBoneYawOffset));
+		if (bIsAiming && bHasAcceleration)
+		{
+			*MaxRotationError = FMath::Max(CVarAimMoveMaxRotationError.GetValueOnGameThread(),
+				From - CVarAimMoveRotationErrorRate.GetValueOnGameThread() * DeltaSeconds);
+		}
+		else if (bIsAiming && !bAimTurnDbLatched && AimStopElapsed < CVarAimStopSettleTime.GetValueOnGameThread())
+		{
+			// 멈추는 걸음을 딛는 동안 몸을 카메라 방향으로 마저 돌린다. 남은 지연을 멈춘 뒤 돌기 클립으로 메우면
+			// 정지 걸음 뒤에 돌기 걸음이 또 나와 발이 투둑거린다. 이렇게 하면 정지 한 걸음에 방향까지 맞춰 "탁" 선다.
+			// 지금 한도에서 줄인다. 루트 각도(RootBoneYawOffset)에는 워핑이 루트를 돌린 몫(이동하며 돌 때 7° 안팎)이 섞여 있어
+			// 그 값에서 시작하면 실제 몸 지연(예: 21°)보다 한도가 작아져 첫 프레임에 몸이 7~8°씩 당겨져 몸 전체가 툭 돈다.
+			*MaxRotationError = FMath::Max(0.0f, *MaxRotationError - CVarAimStopAlignRate.GetValueOnGameThread() * DeltaSeconds);
+		}
+		else
+		{
+			*MaxRotationError = CVarMaxRotationError.GetValueOnGameThread();
+		}
+	}
+	bAimTurnInPlace = bIsAiming && !bHasAcceleration && !bIsFalling && !bIsChangingStance;
+	if (!bAimTurnInPlace)
+		bAimTurnActive = false;
+	else if (FMath::Abs(RootBoneYawOffset) > AimTurnStartYaw)
+		bAimTurnActive = true;
+	else if (FMath::Abs(RootBoneYawOffset) < 3.0f)
+		bAimTurnActive = false;
 	LocalVelocity2D = VisualRotation.UnrotateVector(Velocity2D);
-	LocalVelocityDirectionAngle = bIsStopped
-		? 0.0f
-		: FMath::RadiansToDegrees(FMath::Atan2(LocalVelocity2D.Y, LocalVelocity2D.X));
+	// 조준 중 멈추면 마지막 이동 방향을 유지한다. 방향별 정지 클립(예: 오른쪽 정지)이 아직 루트 모션을
+	// 내는 동안 각도를 0(앞)으로 바꾸면, Graph 모드 워핑이 그 차이(90°)만큼 하체를 한 번에 돌려 발이 튄다.
+	if (!bIsStopped)
+	{
+		const float VelocityAngle = FMath::RadiansToDegrees(FMath::Atan2(LocalVelocity2D.Y, LocalVelocity2D.X));
+		// 조준 이동 중엔 입력 방향으로 워핑하다(아래), 키를 떼면 속도 방향으로 바뀐다. 카메라를 돌리며 옆으로 가면
+		// 둘이 30° 가까이 달라 한 프레임에 하체가 그만큼 꺾인다(키를 떼는 순간 툭). 멈추는 동안엔 서서히 따라가게 한다.
+		if (bIsAiming && !bHasAcceleration)
+		{
+			const float Delta = FMath::FindDeltaAngleDegrees(LocalVelocityDirectionAngle, VelocityAngle);
+			LocalVelocityDirectionAngle = FRotator::NormalizeAxis(LocalVelocityDirectionAngle + FMath::FInterpTo(0.0f, Delta, DeltaSeconds, 8.0f));
+		}
+		else
+		{
+			LocalVelocityDirectionAngle = VelocityAngle;
+		}
+	}
+	else if (!bIsAiming)
+		LocalVelocityDirectionAngle = 0.0f;
+	else
+	{
+		// 다만 마지막 속도 방향에는 몸 지연·캡슐 회전 때문에 생긴 어긋남(이동하며 돌다 멈추면 13~17°)이 섞여 있다.
+		// 그대로 두면 정지·돌기·대기 클립 내내 하체가 그만큼 비틀린 채 남으니, 고른 정지 클립 방향(45° 단위)으로 서서히 돌린다.
+		// 돌기 DB로 넘어간 뒤엔 정지 클립이 끝났으니 정면(0)으로 돌린다 (돌기 클립에 45° 같은 워핑이 걸리면 다리가 비틀린다).
+		const float ClipAngle = bAimTurnDbLatched ? 0.0f : FRotator::NormalizeAxis(AimDirectionIndex * 45.0f);
+		const float Delta = FMath::FindDeltaAngleDegrees(LocalVelocityDirectionAngle, ClipAngle);
+		LocalVelocityDirectionAngle = FRotator::NormalizeAxis(LocalVelocityDirectionAngle + FMath::FInterpTo(0.0f, Delta, DeltaSeconds, 6.0f));
+	}
 
 	// 조준 이동은 방향별 클립을 쓰므로, 방향을 바꾸는 동안 속도 방향이 서서히 휘는 것을
 	// 워핑이 따라가면 하체가 떨린다. 입력(가속) 방향을 기준으로 삼아 바로 목표 각도로 둔다.
-	if (bIsAiming && bHasAcceleration && !bIsFalling)
+	// 단, 입력 방향이 바뀌었는데 아직 구간을 바꾸지 않은 동안(AimDirectionPendingTime > 0)은 클립이 이전 방향이므로
+	// 실제 속도 방향(위에서 계산)을 그대로 쓴다.
+	if (bIsAiming && bHasAcceleration && !bIsFalling && AimDirectionPendingTime <= 0.0f)
 	{
 		const FVector LocalAccel = VisualRotation.UnrotateVector(Acceleration.GetSafeNormal2D());
 		LocalVelocityDirectionAngle = FMath::RadiansToDegrees(FMath::Atan2(LocalAccel.Y, LocalAccel.X));
@@ -278,7 +705,48 @@ void UPlayerAnim::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 		DesiredControllerYawLastUpdate,
 		Trajectory
 	);
-	
+
+	// 조준 중 제자리에서 카메라를 돌리면 캡슐은 곧바로 따라 돌고, 보이는 몸은 Offset Root Bone 때문에 뒤처진다.
+	// 경로는 캡슐 기준이라 캡슐이 다 돌면 "더 돌 필요 없음"이 되어 제자리 회전 클립이 골라지지 않는다.
+	// 과거·현재 방향을 보이는 몸 방향(캡슐 + 루트 본 지연)으로 바꿔, 몸이 캡슐 방향까지 돌아야 함을 경로에 담는다.
+	if (bAimTurnInPlace)
+	{
+		const FQuat Lag(FVector::UpVector, FMath::DegreesToRadians(RootBoneYawOffset));
+		const FTransformTrajectorySample* Current = Trajectory.Samples.FindByPredicate([](const FTransformTrajectorySample& Sample)
+		{
+			return Sample.TimeInSeconds >= 0.0f;
+		});
+		const FQuat VisualFacing = Lag * (Current ? Current->Facing : FQuat::Identity);
+		for (FTransformTrajectorySample& Sample : Trajectory.Samples)
+		{
+			// 돌기 전(지연이 작을 때)엔 모든 방향을 지금 몸 방향으로 고정해 대기 클립을 유지한다.
+			// 돌기 DB로 넘어가기 전(정지 DB에서 멈추는 중)도 마찬가지: 정지 DB 안의 돌기 클립이 골라지지 않게 한다.
+			if (!bAimTurnActive || !bAimTurnDbLatched)
+				Sample.Facing = VisualFacing;
+			else if (Sample.TimeInSeconds <= 0.0f)
+				Sample.Facing = Lag * Sample.Facing;
+		}
+
+		// 몸이 크게 뒤처진 채 카메라가 계속 돌면 먼 미래 방향이 몸 기준 180°를 넘어가 반대쪽 돌기가 더 가까워 보인다
+		// (오른쪽으로 도는데 135_L·180_L이 골라진다). 미래 방향을 시간 순으로 이어 붙여 몸 기준 ±AimTurnMaxFutureYaw로 묶는다.
+		if (bAimTurnActive && bAimTurnDbLatched)
+		{
+			const float VisualYaw = VisualFacing.Rotator().Yaw;
+			const float MaxRel = CVarAimTurnMaxFutureYaw.GetValueOnAnyThread();
+			float PrevYaw = VisualYaw;
+			float Rel = 0.0f;
+			for (FTransformTrajectorySample& Sample : Trajectory.Samples)
+			{
+				if (Sample.TimeInSeconds <= 0.0f)
+					continue;
+				const float Yaw = Sample.Facing.Rotator().Yaw;
+				Rel += FMath::FindDeltaAngleDegrees(PrevYaw, Yaw);
+				PrevYaw = Yaw;
+				Sample.Facing = FRotator(0.0f, VisualYaw + FMath::Clamp(Rel, -MaxRel, MaxRel), 0.0f).Quaternion();
+			}
+		}
+	}
+
 	if (bIsBlocked)
 	{
 		TArray<FTransformTrajectorySample>& Samples = Trajectory.Samples;

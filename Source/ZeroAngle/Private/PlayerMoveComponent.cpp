@@ -219,6 +219,11 @@ void UPlayerMoveComponent::ApplyGaitSettings()
 	CharMove->GroundFriction = Settings.GroundFriction;
 	CharMove->RotationRate = FRotator(0.0f, Settings.RotationRate, 0.0f);
 
+	// 조준 중엔 제동 때 마찰을 빼고 일정한 감속(BrakingDeceleration)으로만 멈춘다. 마찰이 들어가면 0.1초 만에 멈춰
+	// 마지막 걸음을 딛는 정지 클립(약 0.2초에 걸쳐 멈춤)보다 빨라 발이 미끄러진다. 가속 중 방향 전환엔 GroundFriction을 그대로 쓴다.
+	CharMove->bUseSeparateBrakingFriction = bStrafing;
+	CharMove->BrakingFriction = 0.0f;
+
 	// 조준 이동: 이동 방향(정면/옆/뒤)에 따라 최대 속도를 클립 속도에 맞춘다
 	if (bStrafing)
 	{
