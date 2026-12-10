@@ -1,0 +1,454 @@
+// PIE에서 이동 애니메이션을 사람 입력 없이 재현하는 디버그 콘솔 명령.
+// za.TestAimMove <각도> <이동 초> [웅크림 0/1] : 견착 후 카메라 기준 각도(0=앞, 90=오른쪽, 180=뒤)로 이동하다 멈춘다.
+// za.TestAimTurn <각도> [초] [웅크림 0/1]     : 견착 후 제자리에서 카메라 Yaw를 각도만큼 돌린다.
+#include "CoreMinimal.h"
+#include "HAL/IConsoleManager.h"
+#include "Containers/Ticker.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "TPSPlayer.h"
+#include "PlayerWeaponComponent.h"
+#include "WeaponTypes.h"
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "Animation/AnimSequence.h"
+#include "Modules/ModuleManager.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Animation/AnimInstance.h"
+
+namespace
+{
+	// 에디터 콘솔에서 실행하면 에디터 월드가 넘어올 수 있어, PIE/게임 월드를 우선 찾는다.
+	UWorld* ResolveGameWorld(UWorld* World)
+	{
+		if (World && World->IsGameWorld())
+			return World;
+		if (GEngine)
+		{
+			for (const FWorldContext& Context : GEngine->GetWorldContexts())
+			{
+				if (Context.World() && Context.World()->IsGameWorld())
+					return Context.World();
+			}
+		}
+		return World;
+	}
+
+	ATPSPlayer* FindPlayer(UWorld*& World)
+	{
+		World = ResolveGameWorld(World);
+		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		return PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+	}
+
+	void StartAim(ATPSPlayer* Player, bool bCrouch)
+	{
+		if (UPlayerWeaponComponent* Weapon = Player->GetWeaponComp())
+			Weapon->SetAimState(EAimState::Shoulder);
+		if (bCrouch)
+			Player->Crouch();
+		else
+			Player->UnCrouch();
+	}
+
+	// 디딘 발 미끄러짐 측정: 발(ball_l/r)이 서 있을 때 높이 + 2cm 안에 있으면 디딘 것으로 보고 수평 속도를 모은다.
+	// 구간: 0=출발(입력 후 1초), 1=정속(그 뒤 입력 끝까지), 2=정지(입력 끝 후 1.2초). 결과는 구간별 중앙값(cm/s).
+	struct FFootSlideSampler
+	{
+		static constexpr int32 NumFeet = 2;
+		const FName Bones[NumFeet] = { TEXT("ball_l"), TEXT("ball_r") };
+		float RestHeight[NumFeet] = { TNumericLimits<float>::Max(), TNumericLimits<float>::Max() };
+		FVector LastPos[NumFeet];
+		FVector LastLocalPos[NumFeet];
+		bool bHasLast = false;
+		TArray<float> Speeds[3];
+		bool bInputEndLogged = false;
+
+		void Sample(const ATPSPlayer* Player, float DeltaTime, int32 Phase)
+		{
+			const USkeletalMeshComponent* Mesh = Player->GetMesh();
+			if (!Mesh || DeltaTime <= 0.0f)
+				return;
+			const float FloorZ = Player->GetActorLocation().Z - Player->GetSimpleCollisionHalfHeight();
+			for (int32 i = 0; i < NumFeet; ++i)
+			{
+				const FVector Pos = Mesh->GetSocketLocation(Bones[i]);
+				const float Height = Pos.Z - FloorZ;
+				if (Phase == INDEX_NONE)
+					RestHeight[i] = FMath::Min(RestHeight[i], Height);
+				else if (bHasLast && Height < RestHeight[i] + 2.0f)
+					Speeds[Phase].Add(FVector::Dist2D(Pos, LastPos[i]) / DeltaTime);
+				// 정지 구간: 발이 마지막으로 움직인 시각(정착 시간)과 발을 든 횟수
+				// 몸(루트 본) 기준 발 위치로 잰다: 카메라·몸이 돌아 발이 월드에서 움직이는 것은 빼고 발을 고쳐 딛는 것만 본다.
+				const FTransform RootT = Mesh->GetSocketTransform(Mesh->GetBoneName(0), RTS_Component);
+				const FVector LocalPos = RootT.InverseTransformPosition(Mesh->GetSocketTransform(Bones[i], RTS_Component).GetLocation());
+				if (Phase == 2 && bHasLast)
+				{
+					const float FootSpeed = FVector::Dist(LocalPos, LastLocalPos[i]) / DeltaTime;
+					if (FootSpeed > 5.0f)
+						SettleTime = StopElapsed;
+					const int32 Bucket = FMath::Min(FMath::FloorToInt(StopElapsed / 0.1f), 19);
+					Travel[Bucket] += FVector::Dist(LocalPos, LastLocalPos[i]);
+					const bool bLifted = Height > RestHeight[i] + 3.0f;
+					if (bLifted && !bWasLifted[i])
+						++StopLifts;
+					bWasLifted[i] = bLifted;
+				}
+				LastPos[i] = Pos;
+				LastLocalPos[i] = LocalPos;
+			}
+			if (Phase != INDEX_NONE)
+				for (FBoneTrack& Track : BoneTracks)
+					Track.Sample(Mesh, DeltaTime, Phase, StopElapsed);
+			if (Phase == 2)
+				StopElapsed += DeltaTime;
+			bHasLast = true;
+		}
+
+		// 몸 튐 측정: 뼈의 (부모 기준) 각가속도·선가속도 최대값. 튀는 순간은 속도가 한 프레임에 크게 바뀌어 가속도가 솟는다.
+		// 루트=몸 전체 회전(Offset Root Bone), 골반=루트 기준, 가슴=골반 기준(상체만), 머리=가슴 기준.
+		struct FBoneTrack
+		{
+			const TCHAR* Label;
+			FName Bone;
+			FName Parent;	// None이면 컴포넌트 기준
+			FVector LastP = FVector::ZeroVector, LastV = FVector::ZeroVector, LastW = FVector::ZeroVector;
+			FQuat LastQ = FQuat::Identity;
+			int32 N = 0;
+			float MaxAng[3] = {}, MaxLin[3] = {};
+			float MaxAngT = 0.0f, MaxLinT = 0.0f;
+
+			void Sample(const USkeletalMeshComponent* Mesh, float Dt, int32 Phase, float StopT)
+			{
+				if (Mesh->GetBoneIndex(Bone) == INDEX_NONE)
+					return;
+				FTransform T = Mesh->GetSocketTransform(Bone, RTS_Component);
+				if (!Parent.IsNone())
+					T = T.GetRelativeTransform(Mesh->GetSocketTransform(Parent, RTS_Component));
+				const FVector P = T.GetLocation();
+				const FQuat Q = T.GetRotation();
+				FVector Axis; float Angle;
+				FQuat Delta = Q * LastQ.Inverse();
+				Delta.EnforceShortestArcWith(FQuat::Identity);
+				Delta.ToAxisAndAngle(Axis, Angle);
+				const FVector W = Axis * FMath::RadiansToDegrees(Angle) / Dt;
+				const FVector V = (P - LastP) / Dt;
+				if (N >= 2)
+				{
+					const float Ang = (W - LastW).Size() / Dt;
+					const float Lin = (V - LastV).Size() / Dt;
+					if (Ang > MaxAng[Phase]) { MaxAng[Phase] = Ang; if (Phase == 2) MaxAngT = StopT; }
+					if (Lin > MaxLin[Phase]) { MaxLin[Phase] = Lin; if (Phase == 2) MaxLinT = StopT; }
+				}
+				LastP = P; LastQ = Q; LastV = V; LastW = W;
+				++N;
+			}
+		};
+		FBoneTrack BoneTracks[4] = {
+			{ TEXT("루트"), TEXT("root"), NAME_None },
+			{ TEXT("골반"), TEXT("pelvis"), TEXT("root") },
+			{ TEXT("가슴"), TEXT("spine_05"), TEXT("pelvis") },
+			{ TEXT("머리"), TEXT("head"), TEXT("spine_05") },
+		};
+		float StopElapsed = 0.0f;
+		float SettleTime = 0.0f;
+		int32 StopLifts = 0;
+		float Travel[20] = {};
+		bool bWasLifted[NumFeet] = { false, false };
+
+		static float Median(TArray<float> Values)
+		{
+			if (Values.IsEmpty())
+				return -1.0f;
+			Values.Sort();
+			return Values[Values.Num() / 2];
+		}
+
+		void Report(float Angle) const
+		{
+			UE_LOG(LogTemp, Display, TEXT("[FootSlide] 각도=%.0f 출발=%.0f 정속=%.0f 정지=%.0f (샘플 %d/%d/%d, cm/s) 정착=%.2fs 발듦=%d"),
+				Angle, Median(Speeds[0]), Median(Speeds[1]), Median(Speeds[2]), Speeds[0].Num(), Speeds[1].Num(), Speeds[2].Num(), SettleTime, StopLifts);
+			FString Line;
+			for (float V : Travel)
+				Line += FString::Printf(TEXT("%.0f "), V);
+			UE_LOG(LogTemp, Display, TEXT("[FootTravel] 0.1초별 두 발 이동(cm, 몸 기준): %s"), *Line);
+			for (const FBoneTrack& Track : BoneTracks)
+				UE_LOG(LogTemp, Display, TEXT("[BodyPop] %s 각가속 걷기=%.0f 정지=%.0f@%.2fs | 선가속 걷기=%.0f 정지=%.0f@%.2fs"),
+					Track.Label, Track.MaxAng[1], Track.MaxAng[2], Track.MaxAngT, Track.MaxLin[1], Track.MaxLin[2], Track.MaxLinT);
+		}
+	};
+
+	void TestAimMove(const TArray<FString>& Args, UWorld* World)
+	{
+		ATPSPlayer* Player = FindPlayer(World);
+		if (!Player || Args.Num() < 2)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("사용법(PIE 중): za.TestAimMove <각도> <이동 초> [웅크림 0/1] [늦은 각도] [늦은 초]"));
+			return;
+		}
+		const float Angle = FCString::Atof(*Args[0]);
+		const float MainTime = FCString::Atof(*Args[1]);
+		const bool bCrouch = Args.Num() > 2 && FCString::Atoi(*Args[2]) != 0;
+		// 한 키를 늦게 떼는 경우: 이동 끝에 <늦은 각도>로 <늦은 초>만큼 더 누른다 (예: 45로 가다 0으로 0.05초).
+		const bool bLate = Args.Num() > 4;
+		const float LateAngle = bLate ? FCString::Atof(*Args[3]) : Angle;
+		const float LateTime = bLate ? FCString::Atof(*Args[4]) : 0.0f;
+		const float MoveTime = MainTime + LateTime;
+		StartAim(Player, bCrouch);
+		UE_LOG(LogTemp, Display, TEXT("[Test] AimMove 시작 각도=%.0f 이동=%.2fs 웅크림=%d 늦은각도=%.0f 늦은시간=%.2f"), Angle, MainTime, bCrouch, LateAngle, LateTime);
+
+		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		// 견착 전환이 끝나도록 0.3초 기다린 뒤 이동. 입력이 끝난 뒤에도 정지 구간 측정을 위해 1.2초 더 돈다.
+		TSharedRef<FFootSlideSampler> Sampler = MakeShared<FFootSlideSampler>();
+		TSharedRef<float> Elapsed = MakeShared<float>(-0.3f);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, Angle, MoveTime, MainTime, LateAngle, Elapsed, Sampler](float DeltaTime)
+		{
+			ATPSPlayer* P = WeakPlayer.Get();
+			if (!P)
+				return false;
+			*Elapsed += DeltaTime;
+			const float T = *Elapsed;
+			if (T < 0.0f)
+			{
+				Sampler->Sample(P, DeltaTime, INDEX_NONE); // 서 있는 동안 발 높이 기준만 잡는다
+				return true;
+			}
+			if (T < MoveTime)
+			{
+				const float Yaw = P->GetControlRotation().Yaw + (T < MainTime ? Angle : LateAngle);
+				P->AddMovementInput(FRotator(0.0f, Yaw, 0.0f).Vector(), 1.0f);
+				Sampler->Sample(P, DeltaTime, T < 1.0f ? 0 : 1);
+				return true;
+			}
+			if (!Sampler->bInputEndLogged)
+			{
+				Sampler->bInputEndLogged = true;
+				UE_LOG(LogTemp, Display, TEXT("[Test] AimMove 입력 끝"));
+			}
+			if (T < MoveTime + 2.0f)
+			{
+				Sampler->Sample(P, DeltaTime, 2);
+				return true;
+			}
+			Sampler->Report(Angle);
+			return false;
+		}));
+	}
+
+	void TestAimTurn(const TArray<FString>& Args, UWorld* World)
+	{
+		ATPSPlayer* Player = FindPlayer(World);
+		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		if (!Player || !PC || Args.Num() < 1)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("사용법(PIE 중): za.TestAimTurn <각도> [초] [웅크림 0/1]"));
+			return;
+		}
+		const float Angle = FCString::Atof(*Args[0]);
+		const float Duration = Args.Num() > 1 ? FMath::Max(FCString::Atof(*Args[1]), 0.01f) : 0.3f;
+		const bool bCrouch = Args.Num() > 2 && FCString::Atoi(*Args[2]) != 0;
+		StartAim(Player, bCrouch);
+		UE_LOG(LogTemp, Display, TEXT("[Test] AimTurn 시작 각도=%.0f 시간=%.2fs"), Angle, Duration);
+
+		TWeakObjectPtr<APlayerController> WeakPC(PC);
+		TSharedRef<float> Elapsed = MakeShared<float>(-0.3f);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPC, Angle, Duration, Elapsed](float DeltaTime)
+		{
+			APlayerController* C = WeakPC.Get();
+			if (!C)
+				return false;
+			const float Prev = FMath::Clamp(*Elapsed / Duration, 0.0f, 1.0f);
+			*Elapsed += DeltaTime;
+			if (*Elapsed < 0.0f)
+				return true;
+			const float Now = FMath::Clamp(*Elapsed / Duration, 0.0f, 1.0f);
+			FRotator Rot = C->GetControlRotation();
+			Rot.Yaw += Angle * (Now - Prev);
+			C->SetControlRotation(Rot);
+			if (Now >= 1.0f)
+			{
+				UE_LOG(LogTemp, Display, TEXT("[Test] AimTurn 끝"));
+				return false;
+			}
+			return true;
+		}));
+	}
+
+	// 애님 블루프린트 클래스의 접힌(Fold) 노드 상수 중 이름에 필터가 들어간 것을 텍스트로 로그에 남긴다.
+	void DumpAnimConstants(const TArray<FString>& Args)
+	{
+		const FString Filter = Args.Num() > 0 ? Args[0] : FString();
+		UClass* AnimClass = LoadObject<UClass>(nullptr, TEXT("/Game/Blueprint/ABP_TPSPlayer.ABP_TPSPlayer_C"));
+		if (!AnimClass)
+			return;
+		const UScriptStruct* SparseStruct = AnimClass->GetSparseClassDataStruct();
+		const void* SparseData = AnimClass->GetSparseClassData(EGetSparseClassDataMethod::ReturnIfNull);
+		if (!SparseStruct || !SparseData)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[Dump] 스파스 데이터 없음"));
+			return;
+		}
+		for (TFieldIterator<FProperty> It(SparseStruct); It; ++It)
+		{
+			if (!Filter.IsEmpty() && !It->GetName().Contains(Filter))
+				continue;
+			FString Text;
+			It->ExportTextItem_Direct(Text, It->ContainerPtrToValuePtr<void>(SparseData), nullptr, nullptr, PPF_None);
+			UE_LOG(LogTemp, Display, TEXT("[Dump] %s (%s) = %s"), *It->GetName(), *It->GetCPPType(), *Text.Left(3000));
+			if (const FStructProperty* StructProp = CastField<FStructProperty>(*It))
+			{
+				FString Fields;
+				for (TFieldIterator<FProperty> Inner(StructProp->Struct); Inner; ++Inner)
+					Fields += Inner->GetName() + TEXT(" ");
+				UE_LOG(LogTemp, Display, TEXT("[Dump]   필드: %s"), *Fields.Left(3000));
+			}
+		}
+	}
+
+	// 이름에 <필터>가 들어간 애니메이션 시퀀스의 루트 회전(Yaw)을 0.1초 간격 누적값으로 로그에 남긴다.
+	void MeasureRootYaw(const TArray<FString>& Args)
+	{
+		const FString Filter = Args.Num() > 0 ? Args[0] : FString(TEXT("Turn"));
+		IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+		TArray<FAssetData> Assets;
+		Registry.GetAssetsByClass(UAnimSequence::StaticClass()->GetClassPathName(), Assets, true);
+		for (const FAssetData& Asset : Assets)
+		{
+			if (!Asset.AssetName.ToString().Contains(Filter))
+				continue;
+			const UAnimSequenceBase* Seq = Cast<UAnimSequenceBase>(Asset.GetAsset());
+			if (!Seq)
+				continue;
+			FString Line;
+			const float Length = Seq->GetPlayLength();
+			for (float T = 0.1f; T < Length + 0.05f; T += 0.1f)
+			{
+				const float Yaw = Seq->ExtractRootMotionFromRange(0.0, FMath::Min(T, Length), FAnimExtractContext()).Rotator().Yaw;
+				Line += FString::Printf(TEXT("%.0f "), Yaw);
+			}
+			UE_LOG(LogTemp, Display, TEXT("[RootYaw] %s (%.2fs): %s"), *Asset.AssetName.ToString(), Length, *Line);
+		}
+	}
+
+	FAutoConsoleCommand MeasureRootYawCmd(
+		TEXT("za.MeasureRootYaw"),
+		TEXT("이름에 <필터>가 들어간 애니메이션의 누적 루트 Yaw를 0.1초 간격으로 로그에 남긴다."),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&MeasureRootYaw));
+
+	FAutoConsoleCommand DumpAnimConstantsCmd(
+		TEXT("za.DumpAnimConstants"),
+		TEXT("ABP_TPSPlayer의 접힌 노드 상수 중 이름에 <필터>가 들어간 것을 로그에 남긴다."),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&DumpAnimConstants));
+
+	// 8방향(0,45,...,315)을 차례로 za.TestAimMove 한다. 방향 사이에 1초 쉰다.
+	void TestAimMoveAll(const TArray<FString>& Args, UWorld* World)
+	{
+		const FString MoveTime = Args.Num() > 0 ? Args[0] : FString(TEXT("3"));
+		const FString Crouch = Args.Num() > 1 ? Args[1] : FString(TEXT("0"));
+		const float Step = 0.3f + FCString::Atof(*MoveTime) + 1.2f + 1.0f;
+		TWeakObjectPtr<UWorld> WeakWorld(ResolveGameWorld(World));
+		for (int32 i = 0; i < 8; ++i)
+		{
+			const FString Angle = FString::FromInt(i * 45);
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakWorld, Angle, MoveTime, Crouch](float)
+			{
+				if (UWorld* W = WeakWorld.Get())
+					TestAimMove({ Angle, MoveTime, Crouch }, W);
+				return false;
+			}), i * Step);
+		}
+	}
+
+	// PIE: 플레이어 ABP의 애님 노드(구조체 이름에 <노드> 포함) 속성을 읽거나 바꾼다. za.AnimNodeProp <노드> <속성> [값]
+	void AnimNodeProp(const TArray<FString>& Args, UWorld* World)
+	{
+		ATPSPlayer* Player = FindPlayer(World);
+		UAnimInstance* Anim = Player && Player->GetMesh() ? Player->GetMesh()->GetAnimInstance() : nullptr;
+		if (!Anim || Args.Num() < 2)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("사용법(PIE 중): za.AnimNodeProp <노드 구조체 이름 일부> <속성> [값]"));
+			return;
+		}
+		for (TFieldIterator<FStructProperty> It(Anim->GetClass()); It; ++It)
+		{
+			if (!It->Struct->GetName().Contains(Args[0]))
+				continue;
+			const FProperty* Prop = It->Struct->FindPropertyByName(FName(*Args[1]));
+			if (!Prop)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[AnimNodeProp] %s에 %s 없음"), *It->Struct->GetName(), *Args[1]);
+				continue;
+			}
+			void* Node = It->ContainerPtrToValuePtr<void>(Anim);
+			void* Value = Prop->ContainerPtrToValuePtr<void>(Node);
+			if (Args.Num() > 2)
+				Prop->ImportText_Direct(*Args[2], Value, nullptr, PPF_None);
+			FString Text;
+			Prop->ExportTextItem_Direct(Text, Value, nullptr, nullptr, PPF_None);
+			UE_LOG(LogTemp, Display, TEXT("[AnimNodeProp] %s.%s.%s = %s"), *It->GetName(), *It->Struct->GetName(), *Args[1], *Text);
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs AnimNodePropCmd(
+		TEXT("za.AnimNodeProp"),
+		TEXT("PIE: 플레이어 ABP 애님 노드 속성 읽기/쓰기. <노드 구조체 이름 일부> <속성> [값]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&AnimNodeProp));
+
+	// 카메라를 돌리며 이동하다 멈추는 경우들을 <배속>마다 차례로 돌린다 (za.AimStopPlayRate 비교용).
+	void TestAimStopBatch(const TArray<FString>& Args, UWorld* World)
+	{
+		TArray<FString> Rates = Args;
+		if (Rates.IsEmpty())
+			Rates.Add(TEXT("1"));
+		struct FCase { const TCHAR* Angle; const TCHAR* Move; const TCHAR* Turn; const TCHAR* TurnTime; };
+		static const FCase Cases[] = {
+			{ TEXT("90"), TEXT("1.2"), TEXT("90"), TEXT("1.5") },
+			{ TEXT("90"), TEXT("0.8"), TEXT("60"), TEXT("0.8") },
+			{ TEXT("270"), TEXT("1.0"), TEXT("-90"), TEXT("1.3") },
+			{ TEXT("270"), TEXT("0.7"), TEXT("-60"), TEXT("0.7") },
+			{ TEXT("0"), TEXT("1.1"), TEXT("70"), TEXT("1.1") },
+			{ TEXT("180"), TEXT("0.9"), TEXT("-70"), TEXT("0.9") },
+		};
+		TWeakObjectPtr<UWorld> WeakWorld(ResolveGameWorld(World));
+		float Delay = 0.0f;
+		for (const FString& Rate : Rates)
+		{
+			for (const FCase& Case : Cases)
+			{
+				FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakWorld, Rate, Case](float)
+				{
+					UWorld* W = WeakWorld.Get();
+					if (!W)
+						return false;
+					if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("za.AimStopPlayRate")))
+						Var->Set(*Rate, ECVF_SetByConsole);
+					UE_LOG(LogTemp, Display, TEXT("[Batch] 배속=%s"), *Rate);
+					TestAimMove({ Case.Angle, Case.Move }, W);
+					TestAimTurn({ Case.Turn, Case.TurnTime }, W);
+					return false;
+				}), Delay);
+				Delay += 0.3f + FCString::Atof(Case.Move) + 2.0f + 1.0f;
+			}
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs TestAimStopBatchCmd(
+		TEXT("za.TestAimStopBatch"),
+		TEXT("PIE: 카메라를 돌리며 이동하다 멈추는 6가지 경우를 배속마다 돈다. [배속...]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestAimStopBatch));
+
+	FAutoConsoleCommandWithWorldAndArgs TestAimMoveAllCmd(
+		TEXT("za.TestAimMoveAll"),
+		TEXT("PIE: 8방향 견착 이동을 차례로 하며 디딘 발 미끄러짐 중앙값을 로그에 남긴다. [이동 초=3] [웅크림 0/1]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestAimMoveAll));
+
+	FAutoConsoleCommandWithWorldAndArgs TestAimMoveCmd(
+		TEXT("za.TestAimMove"),
+		TEXT("PIE: 견착 후 카메라 기준 각도로 이동하다 멈춘다. <각도> <이동 초> [웅크림 0/1] [늦은 각도] [늦은 초] (한 키를 늦게 떼는 경우)"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestAimMove));
+
+	FAutoConsoleCommandWithWorldAndArgs TestAimTurnCmd(
+		TEXT("za.TestAimTurn"),
+		TEXT("PIE: 견착 후 제자리에서 카메라 Yaw를 돌린다. <각도> [초] [웅크림 0/1]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestAimTurn));
+}
