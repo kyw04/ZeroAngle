@@ -18,6 +18,10 @@
 #include "Animation/AnimSequenceBase.h"
 #include "Camera/CameraComponent.h"
 #include "AnimationRuntime.h"
+#include "BonePose.h"
+#include "Animation/AnimNodeBase.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimationPoseData.h"
 #include "Engine/World.h"
 
 static TAutoConsoleVariable<float> CVarLocomotionLogInterval(
@@ -128,6 +132,10 @@ static TAutoConsoleVariable<float> CVarAimStopBlendTime(
 	0.4f,
 	TEXT("조준 중 멈출 때 정지 클립으로 넘어가는 블렌드 시간(초)."));
 static float DefaultMotionMatchingBlendTime = -1.0f;
+static TAutoConsoleVariable<int32> CVarAimTurnSmoothWhileTurning(
+	TEXT("za.AimTurnSmoothWhileTurning"),
+	1,
+	TEXT("1이면 조준 중 카메라가 도는 동안 돌기 클립 재생 중에도 몸이 캡슐을 부드럽게 따라간다(클립 시작 때 멈칫 방지). 0이면 클립 회전만 받는다."));
 static TAutoConsoleVariable<float> CVarAimStopPlayRate(
 	TEXT("za.AimStopPlayRate"),
 	2.0f,
@@ -149,10 +157,30 @@ static TAutoConsoleVariable<float> CVarAimMoveRotationErrorRate(
 	TEXT("za.AimMoveRotationErrorRate"),
 	180.0f,
 	TEXT("조준 이동을 시작했을 때 몸 지연 한도를 줄이는 속도(도/초). 한 번에 줄이면 몸이 툭 돈다."));
-static TAutoConsoleVariable<float> CVarAimIdleMaxRotationError(
-	TEXT("za.AimIdleMaxRotationError"),
-	15.0f,
-	TEXT("조준 중 제자리에서 몸이 카메라보다 늦을 수 있는 최대 각도(도). 작을수록 몸이 바로 따라 돌아 허리 비틀림이 적다. AimTurnStartYaw(25)보다 작으면 제자리 돌기 스텝은 나오지 않는다(스텝이 골반을 휘둘러 허리가 크게 비틀린다)."));
+static TAutoConsoleVariable<float> CVarAimTurnFastRateLag(
+	TEXT("za.AimTurnFastRateLag"),
+	20.0f,
+	TEXT("조준 중 제자리 돌기 클립 재생 중 몸 지연이 이 각도(도)를 넘으면 클립을 빠르게 재생해 발을 디디며 빨리 따라오게 한다 (허리 비틀림 감소)."));
+static TAutoConsoleVariable<float> CVarAimTurnFastRateMax(
+	TEXT("za.AimTurnFastRateMax"),
+	1.8f,
+	TEXT("제자리 돌기 클립 최대 재생 배속. 지연이 za.AimTurnFastRateLag + 40°일 때 이 값에 닿는다."));
+static TAutoConsoleVariable<float> CVarHipAimTurnRate(
+	TEXT("za.HipAimTurnRate"),
+	2.7f,
+	TEXT("지향 사격 자세로 돌 때 돌기 스텝 최소 재생 배속. 견착보다 빨리 돌아 첫 발이 빨리 나가게 한다."));
+static TAutoConsoleVariable<float> CVarHipAimBlendRate(
+	TEXT("za.HipAimBlendRate"),
+	5.0f,
+	TEXT("지향 사격 자세를 잡을 때 상체 조준 보정이 켜지는 속도(1/초, 일정 속도)."));
+static TAutoConsoleVariable<float> CVarAimBlendTime(
+	TEXT("za.AimBlendTime"),
+	0.2f,
+	TEXT("견착 상체 보정·상체 고정이 켜지고 꺼지는 시간(초). 천천히 시작해 천천히 멈춘다(SmoothStep)."));
+static TAutoConsoleVariable<float> CVarHipAimTurnSpeed(
+	TEXT("za.HipAimTurnSpeed"),
+	600.0f,
+	TEXT("지향 사격 때 상체(총)가 카메라 방향으로 도는 최대 속도(도/초). 작을수록 천천히 돌고 첫 발이 늦게 나간다."));
 static TAutoConsoleVariable<float> CVarAimStopAlignRate(
 	TEXT("za.AimStopAlignRate"),
 	150.0f,
@@ -191,6 +219,9 @@ void UPlayerAnim::NativeInitializeAnimation()
 	Character = Cast<ACharacter>(TryGetPawnOwner());
 	PlayerMove = Character ? Character->FindComponentByClass<UPlayerMoveComponent>() : nullptr;
 	CharMove = Character ? Character->GetCharacterMovement() : nullptr;
+
+	UpperPoseStand = LoadObject<UAnimSequenceBase>(nullptr, TEXT("/Game/Fab/UEFN_Mannequin/Animations/_FixedPistol/Idle/M_Neutral_Stand_Idle_Loop_Pistol.M_Neutral_Stand_Idle_Loop_Pistol"));
+	UpperPoseCrouch = LoadObject<UAnimSequenceBase>(nullptr, TEXT("/Game/Fab/UEFN_Mannequin/Animations/_FixedPistol/Idle/M_Neutral_Crouch_Idle_Loop_Pistol.M_Neutral_Crouch_Idle_Loop_Pistol"));
 
 	// 방향별 조준 이동 데이터베이스
 	static const TCHAR* DirNames[8] = { TEXT("F"), TEXT("FR"), TEXT("R"), TEXT("BR"), TEXT("B"), TEXT("BL"), TEXT("L"), TEXT("FL") };
@@ -316,8 +347,17 @@ void UPlayerAnim::UpdateMotionMatching(const FAnimUpdateContext& Context, const 
 			{
 				const bool bFastStop = bIsAiming && !bHasAcceleration && !bAimTurnDbLatched
 					&& AimStopElapsed < CVarAimStopPlayRateTime.GetValueOnAnyThread();
-				PlayRateMultiplierProperty->SetPropertyValue_InContainer(MMNode,
-					bFastStop ? CVarAimStopPlayRate.GetValueOnAnyThread() : 1.0f);
+				float Rate = bFastStop ? CVarAimStopPlayRate.GetValueOnAnyThread() : 1.0f;
+				// 조준 중 제자리 돌기: 몸이 많이 늦으면 돌기 클립을 빠르게 재생한다. 발을 디디며 빨리 따라오므로
+				// 상체가 덜 비틀려도 총열이 조준선에 맞는다.
+				if (bAimTurnInPlace && bPlayingTurnClip)
+				{
+					const float Over = FMath::Abs(RootBoneYawOffset) - CVarAimTurnFastRateLag.GetValueOnAnyThread();
+					Rate = FMath::Lerp(1.0f, CVarAimTurnFastRateMax.GetValueOnAnyThread(), FMath::Clamp(Over / 40.0f, 0.0f, 1.0f));
+					if (bHipAimAligning)
+						Rate = FMath::Max(Rate, CVarHipAimTurnRate.GetValueOnAnyThread());
+				}
+				PlayRateMultiplierProperty->SetPropertyValue_InContainer(MMNode, Rate);
 			}
 			// 돌기 클립 재생 중엔 Offset Root Bone이 몸을 캡슐 쪽으로 스스로 되돌리지 않게 한다 (기본 Interpolate는 반감기 0.2초로
 			// 애니메이션과 상관없이 몸을 돌려 발이 미끄러진다). 몸은 클립의 루트 회전만큼만 돈다.
@@ -340,6 +380,10 @@ void UPlayerAnim::UpdateMotionMatching(const FAnimUpdateContext& Context, const 
 					if (ClipRemainingYaw < 1.0f
 						|| FMath::Abs(RootBoneYawOffset) > CVarAimTurnMaxAccumLag.GetValueOnAnyThread()
 						|| NeededYaw < -5.0f)
+						Mode = 1; // Interpolate
+					else if (bCameraTurning && CVarAimTurnSmoothWhileTurning.GetValueOnAnyThread())
+						// 카메라가 도는 동안엔 몸이 캡슐을 계속 부드럽게 따라간다. 클립 회전만 받으면(Accumulate) 돌기 클립은
+						// 처음에 천천히 돌기 시작해 클립이 바뀔 때마다 몸과 총이 한 번 멈췄다 이어 간다.
 						Mode = 1; // Interpolate
 					else if (NeededYaw > 1.0f || bCameraTurning)
 						Mode = 0; // Accumulate: 몸은 클립 회전만큼만 돈다
@@ -432,6 +476,11 @@ void UPlayerAnim::UpdateLocomotionDebug()
 		Result.SearchCost, FootHeightGap, FootPlantCount);
 }
 
+static TAutoConsoleVariable<float> CVarAimDepthSmooth(
+	TEXT("za.AimDepthSmooth"),
+	10.0f,
+	TEXT("총이 겨누는 조준점 거리 변화를 부드럽게 따라가는 속도(1/초). 클수록 빨리 바뀐다."));
+
 void UPlayerAnim::UpdateAimSpine(float DeltaSeconds)
 {
 	const ATPSPlayer* Player = Cast<ATPSPlayer>(Character);
@@ -441,16 +490,24 @@ void UPlayerAnim::UpdateAimSpine(float DeltaSeconds)
 	const UCameraComponent* Camera = Player ? Player->GetCamera() : nullptr;
 	const bool bActive = bIsAiming && Weapon && Mesh && Camera && !WeaponComp->IsSwitching();
 
-	AimSpineAlpha = FMath::FInterpTo(AimSpineAlpha, bActive ? 1.0f : 0.0f, DeltaSeconds, AimSpineBlendSpeed);
+	// 지향 사격으로 자세를 잡을 땐 상체가 한 번에 휙 돌지 않도록 일정한 속도로 올린다(za.HipAimBlendRate, 1/초)
+	if (bActive && bHipAimAligning)
+		AimSpineAlpha = FMath::FInterpConstantTo(AimSpineAlpha, 1.0f, DeltaSeconds, CVarHipAimBlendRate.GetValueOnGameThread());
+	else
+		// 일정 속도로 바꾸고 프록시에서 SmoothStep을 건다. 지수 보간(FInterpTo)은 첫 프레임에 가장 크게 움직여
+		// 이동하다 견착하면 손·총이 한 프레임에 20cm 넘게 튄다.
+		AimSpineAlpha = FMath::FInterpConstantTo(AimSpineAlpha, bActive ? 1.0f : 0.0f, DeltaSeconds,
+			1.0f / FMath::Max(0.01f, CVarAimBlendTime.GetValueOnGameThread()));
+	// 척추 보정은 프록시(FPlayerAnimProxy)가 같은 프레임 자세로 직접 건다. 그래프의 Modify Bone 노드엔 0을 넘긴다.
+	AimSpineRotation = FRotator::ZeroRotator;
+	if (!bActive || !bHipAimAligning)
+		bHipAimYawValid = false;
 	if (!bActive)
 	{
-		// 다 풀리면 보정을 지워 다음 조준을 0에서 시작한다
 		if (AimSpineAlpha < 0.01f)
-		{
 			AimSpineAlpha = 0.0f;
-			AimCorrection = FVector2D::ZeroVector;
-			AimSpineRotation = FRotator::ZeroRotator;
-		}
+		// 풀리는 동안엔 마지막 조준점을 그대로 쓴다 (Alpha만 줄어든다)
+		bAimSolveActive = AimSpineAlpha > 0.0f;
 		return;
 	}
 
@@ -483,24 +540,49 @@ void UPlayerAnim::UpdateAimSpine(float DeltaSeconds)
 		FMath::Asin(FMath::Clamp(Desired.Z, -1.0, 1.0)) - FMath::Asin(FMath::Clamp(Barrel.Z, -1.0, 1.0)));
 	DebugAimError = FVector2D(YawError, PitchError);
 
-	// 블렌드 중엔 보정이 AimSpineAlpha만큼만 들어가므로 그만큼 나눠 쌓는다 (안 그러면 블렌드가 끝날 때 넘친다)
-	const float Gain = (1.0f - FMath::Exp(-AimCorrectionSpeed * DeltaSeconds)) / FMath::Max(AimSpineAlpha, 0.25f);
-	AimCorrection.X = FMath::Clamp(AimCorrection.X + YawError * Gain, -AimSpineMaxYaw, AimSpineMaxYaw);
-	AimCorrection.Y = FMath::Clamp(AimCorrection.Y + PitchError * Gain, -AimSpineMaxPitch, AimSpineMaxPitch);
-
-	// 숙이기/젖히기는 각 척추 본의 '옆' 축(본 공간)으로 건다. ABP의 ModifyBone 노드는 본 공간(BoneSpace)이다.
-	// 컴포넌트 공간의 고정 축으로 걸면 화면을 빠르게 돌려 상체가 비틀려 있을 때 그 축이 비스듬해져 허리가 옆으로 꺾인다.
-	// 본 공간 축은 상체와 함께 돌아가므로 어떤 비틀림에서도 앞뒤로만 굽는다.
-	const int32 NumBones = FMath::Max(1, AimSpineBoneCount);
-	// 참조 자세에서 몸 오른쪽 수평축이 척추 본의 어느 로컬 축인지 구한다 (척추 본들은 축 배치가 같다)
+	// 프록시로 넘길 값: 조준점, 총구의 손 기준 위치, 척추 본 로컬 축
+	const int32 HandIndex = Mesh->GetBoneIndex(FName(TEXT("hand_r")));
 	const int32 RefIndex = Mesh->GetBoneIndex(FName(TEXT("spine_03")));
-	if (RefIndex == INDEX_NONE || !Mesh->GetSkinnedAsset())
+	if (HandIndex == INDEX_NONE || RefIndex == INDEX_NONE || !Mesh->GetSkinnedAsset())
+	{
+		bAimSolveActive = false;
 		return;
+	}
+	// 조준점 거리는 부드럽게 바꾼다. 화면 가운데가 가까운 물체 모서리를 넘어 먼 곳으로 가면 조준점이 한 번에 멀어지고,
+	// 총구와 카메라 위치가 달라 총이 한 프레임에 몇 도씩 튄다. (탄 판정은 카메라에서 하므로 명중엔 영향 없다)
+	// 화면을 크게 돌렸으면(이전 조준점이 카메라 정면에서 10° 넘게 벗어남) 이전 거리는 의미가 없으니 바로 맞춘다
+	const bool bViewJumped = FVector::DotProduct((AimPointWorld - CamLoc).GetSafeNormal(), CamDir) < FMath::Cos(FMath::DegreesToRadians(10.0f));
+	if (bAimSolveActive && !bViewJumped)
+	{
+		const float PrevDist = FMath::Max(1.0f, float(FVector::Dist(CamLoc, AimPointWorld)));
+		const float NewDist = FMath::Max(1.0f, float(FVector::Dist(CamLoc, AimPoint)));
+		const float LogDist = FMath::Lerp(FMath::Loge(PrevDist), FMath::Loge(NewDist), 1.0f - FMath::Exp(-CVarAimDepthSmooth.GetValueOnGameThread() * DeltaSeconds));
+		AimPoint = CamLoc + CamDir * FMath::Max(FMath::Exp(LogDist), MinFromCamera);
+	}
+	// 지향 사격: 총이 겨누는 방향을 지금 총열 방향에서 카메라 조준점 쪽으로 일정 속도(za.HipAimTurnSpeed)로 돌린다.
+	// 바로 조준점에 고정하면 상체가 한 프레임에 크게 돌아 순간이동처럼 보인다. 첫 발은 총열이 진짜 조준점에 맞을 때 나간다(DebugAimError).
+	if (bHipAimAligning)
+	{
+		const FVector Pivot = Player->GetActorLocation();
+		const float TargetYaw = (AimPoint - Pivot).Rotation().Yaw;
+		if (!bHipAimYawValid)
+		{
+			HipAimYaw = AimSpineAlpha < 0.9f ? Muzzle.Rotator().Yaw : TargetYaw;
+			bHipAimYawValid = true;
+		}
+		const float MaxStep = CVarHipAimTurnSpeed.GetValueOnGameThread() * DeltaSeconds;
+		HipAimYaw = FRotator::NormalizeAxis(HipAimYaw + FMath::Clamp(FMath::FindDeltaAngleDegrees(HipAimYaw, TargetYaw), -MaxStep, MaxStep));
+		AimPoint = Pivot + FRotator(0.0f, FMath::FindDeltaAngleDegrees(TargetYaw, HipAimYaw), 0.0f).RotateVector(AimPoint - Pivot);
+	}
+	AimPointWorld = AimPoint;
+	MuzzleInHand = Muzzle.GetRelativeTransform(Mesh->GetBoneTransform(HandIndex));
+	MuzzleInHand.SetScale3D(FVector::OneVector);
+
+	// 숙이기/젖히기는 척추 본의 '옆' 축(본 공간), 좌우는 척추 길이 방향 축(몸통 비틀기)으로 돌린다.
+	// 컴포넌트 공간의 고정 축으로 걸면 상체가 비틀려 있을 때 축이 비스듬해져 허리가 옆으로 꺾인다.
 	const FTransform RefTM = FAnimationRuntime::GetComponentSpaceTransformRefPose(Mesh->GetSkinnedAsset()->GetRefSkeleton(), RefIndex);
-	// 컴포넌트 공간에서 캐릭터 정면 (메시는 액터에 붙어 있어 이 관계는 고정이다)
 	const FVector CompForward = CompQuat.UnrotateVector(Player->GetActorForwardVector()).GetSafeNormal2D();
 	const FVector Local = RefTM.GetRotation().UnrotateVector(FVector::CrossProduct(CompForward, FVector::UpVector));
-	// 좌우는 척추 길이 방향 축으로 돌린다(몸통 비틀기). 옆으로 꺾지 않고 총열을 조준선에 맞춘다
 	const FVector LocalUp = RefTM.GetRotation().UnrotateVector(FVector::UpVector);
 	const auto SnapAxis = [](const FVector& V)
 	{
@@ -509,11 +591,196 @@ void UPlayerAnim::UpdateAimSpine(float DeltaSeconds)
 		if (A.Y >= A.Z)					return FVector(0, FMath::Sign(V.Y), 0);
 		return FVector(0, 0, FMath::Sign(V.Z));
 	};
-	const FVector LateralAxis = SnapAxis(Local);
-	const FVector TwistAxis = SnapAxis(LocalUp);
-	const FQuat PitchQuat(LateralAxis, FMath::DegreesToRadians(AimCorrection.Y / NumBones));
-	const FQuat TwistQuat(TwistAxis, FMath::DegreesToRadians(AimCorrection.X / NumBones));
-	AimSpineRotation = (PitchQuat * TwistQuat).Rotator();
+	AimLateralAxis = SnapAxis(Local);
+	AimTwistAxis = SnapAxis(LocalUp);
+	bAimSolveActive = true;
+}
+
+static TAutoConsoleVariable<int32> CVarAimUpperBodyLock(
+	TEXT("za.AimUpperBodyLock"),
+	1,
+	TEXT("1이면 견착 중 상체를 하체 클립 대신 조준 대기 자세로 둔다(하체 돌기 스텝이 상체를 흔들지 않음). 0이면 끈다."));
+
+void UPlayerAnim::UpdateUpperBodyLock(float DeltaSeconds)
+{
+	// 장전·발사 등 몽타주가 재생되는 동안엔 그 상체 동작이 보이도록 고정을 그만큼 푼다
+	float MontageWeight = 0.0f;
+	for (const FAnimMontageInstance* Instance : MontageInstances)
+		if (Instance && Instance->IsActive())
+			MontageWeight = FMath::Max(MontageWeight, Instance->GetWeight());
+	const bool bWant = CVarAimUpperBodyLock.GetValueOnGameThread() != 0 && bIsAiming && bAimSolveActive;
+	const float Target = bWant ? 1.0f - MontageWeight : 0.0f;
+	UpperBodyAlpha = FMath::FInterpConstantTo(UpperBodyAlpha, Target, DeltaSeconds,
+		1.0f / FMath::Max(0.01f, CVarAimBlendTime.GetValueOnGameThread()));
+	if (UpperBodyAlpha < 0.01f && Target <= 0.0f)
+		UpperBodyAlpha = 0.0f;
+	if (const UAnimSequenceBase* Pose = bIsCrouching ? UpperPoseCrouch : UpperPoseStand)
+	{
+		const float Length = Pose->GetPlayLength();
+		UpperPoseTime = Length > 0.0f ? FMath::Fmod(UpperPoseTime + DeltaSeconds, Length) : 0.0f;
+	}
+}
+
+static TAutoConsoleVariable<int32> CVarAimSolvePasses(
+	TEXT("za.AimSolvePasses"),
+	3,
+	TEXT("같은 프레임 척추 보정 반복 횟수. 척추 본마다 남은 오차를 다시 재서 나눠 돌린다."));
+
+void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
+{
+	FAnimInstanceProxy::PreEvaluateAnimation(InAnimInstance);
+	const UPlayerAnim* Anim = Cast<UPlayerAnim>(InAnimInstance);
+	if (!Anim)
+	{
+		bAimActive = false;
+		return;
+	}
+	bAimActive = Anim->bAimSolveActive && Anim->AimSpineAlpha > 0.0f;
+	AimAlpha = FMath::SmoothStep(0.0f, 1.0f, Anim->AimSpineAlpha);
+	AimPointWorld = Anim->AimPointWorld;
+	MuzzleInHand = Anim->MuzzleInHand;
+	LateralAxis = Anim->AimLateralAxis;
+	TwistAxis = Anim->AimTwistAxis;
+	MaxYaw = Anim->AimSpineMaxYaw;
+	MaxPitch = Anim->AimSpineMaxPitch;
+	NumBones = FMath::Clamp(Anim->AimSpineBoneCount, 1, 5);
+	UpperPoseAnim = Anim->bIsCrouching ? Anim->UpperPoseCrouch.Get() : Anim->UpperPoseStand.Get();
+	UpperPoseTime = Anim->UpperPoseTime;
+	UpperAlpha = UpperPoseAnim ? FMath::SmoothStep(0.0f, 1.0f, Anim->UpperBodyAlpha) : 0.0f;
+}
+
+void FPlayerAnimProxy::ApplyUpperBodyPose(FPoseContext& Output)
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	const int32 MeshIndex = Bones.GetReferenceSkeleton().FindBoneIndex(TEXT("spine_02"));
+	if (MeshIndex == INDEX_NONE)
+		return;
+	const FCompactPoseBoneIndex UpperRoot = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshIndex));
+	if (UpperRoot == INDEX_NONE)
+		return;
+
+	FCompactPose UpperPose;
+	UpperPose.SetBoneContainer(&Bones);
+	FBlendedCurve Curve;
+	Curve.InitFrom(Output.Curve);
+	UE::Anim::FStackAttributeContainer Attributes;
+	FAnimationPoseData PoseData(UpperPose, Curve, Attributes);
+	UpperPoseAnim->GetAnimationPose(PoseData, FAnimExtractContext(double(UpperPoseTime), false));
+
+	// spine_02와 그 자식(가슴·팔·머리) 로컬 회전만 바꾼다. 위치는 원래 포즈 그대로 둔다(본 길이 유지).
+	// 컴팩트 포즈는 부모가 자식보다 앞에 있으므로 한 번 훑으며 상체 여부를 물려준다.
+	TArray<bool, TInlineAllocator<128>> bUpper;
+	bUpper.SetNumZeroed(Output.Pose.GetNumBones());
+	for (const FCompactPoseBoneIndex Index : Output.Pose.ForEachBoneIndex())
+	{
+		const FCompactPoseBoneIndex Parent = Bones.GetParentBoneIndex(Index);
+		bUpper[Index.GetInt()] = Index == UpperRoot || (Parent != INDEX_NONE && bUpper[Parent.GetInt()]);
+		if (!bUpper[Index.GetInt()])
+			continue;
+		FTransform& Bone = Output.Pose[Index];
+		Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(), UpperPose[Index].GetRotation(), UpperAlpha).GetNormalized());
+	}
+}
+
+bool FPlayerAnimProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode)
+{
+	if (!Evaluate(Output))
+		EvaluateAnimationNode_WithRoot(Output, InRootNode);
+	if (InRootNode == GetRootNode() && UpperAlpha > 0.0f && UpperPoseAnim)
+		ApplyUpperBodyPose(Output);
+	if (InRootNode == GetRootNode() && bAimActive)
+		SolveAimSpine(Output);
+	return true;
+}
+
+void FPlayerAnimProxy::SolveAimSpine(FPoseContext& Output)
+{
+	static const FName SpineNames[] = { TEXT("spine_01"), TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04"), TEXT("spine_05") };
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	const FReferenceSkeleton& RefSkel = Bones.GetReferenceSkeleton();
+	const auto ToCompact = [&](FName Name)
+	{
+		const int32 MeshIndex = RefSkel.FindBoneIndex(Name);
+		return MeshIndex == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshIndex));
+	};
+	const FCompactPoseBoneIndex Hand = ToCompact(TEXT("hand_r"));
+	if (Hand == INDEX_NONE)
+		return;
+	// 위쪽 척추가 더 많이 맡는다. 고르게 나누면 허리(spine_01)가 크게 비틀려 몸이 허리에서 옆으로 꺾여 보인다.
+	static const float SpineWeights[] = { 0.5f, 0.75f, 1.0f, 1.5f, 2.0f };
+	TArray<FCompactPoseBoneIndex, TInlineAllocator<5>> Spine;
+	TArray<float, TInlineAllocator<5>> Weights;
+	for (int32 i = 5 - NumBones; i < 5; ++i)
+	{
+		const FCompactPoseBoneIndex Index = ToCompact(SpineNames[i]);
+		if (Index != INDEX_NONE)
+		{
+			Spine.Add(Index);
+			Weights.Add(SpineWeights[i]);
+		}
+	}
+	if (Spine.Num() == 0)
+		return;
+
+	// 끝까지 맞춘 자세를 구한 뒤 척추 로컬 회전을 원래 자세와 AimAlpha로 한 번만 섞는다.
+	// 반복마다 AimAlpha를 곱하면 (1-(1-a)^반복)처럼 커져 켜지는 첫 프레임에 상체가 크게 튄다.
+	TArray<FQuat, TInlineAllocator<5>> Original;
+	for (const FCompactPoseBoneIndex Index : Spine)
+		Original.Add(Output.Pose[Index].GetRotation());
+
+	FCSPose<FCompactPose> CSPose;
+	CSPose.InitPose(Output.Pose);
+	const FVector AimCS = GetComponentTransform().InverseTransformPosition(AimPointWorld);
+
+	// 총열(이번 프레임 자세)과 조준점 방향의 차이 (Yaw, Pitch, 도)
+	const auto MeasureError = [&](float& OutCosPitch)
+	{
+		const FTransform MuzzleCS = MuzzleInHand * CSPose.GetComponentSpaceTransform(Hand);
+		const FVector Barrel = MuzzleCS.GetUnitAxis(EAxis::X);
+		const FVector Desired = (AimCS - MuzzleCS.GetLocation()).GetSafeNormal();
+		OutCosPitch = FMath::Max(0.25f, FMath::Sqrt(FMath::Max(0.0, 1.0 - Desired.Z * Desired.Z)));
+		return FVector2D(
+			FMath::FindDeltaAngleDegrees(FMath::RadiansToDegrees(FMath::Atan2(Barrel.Y, Barrel.X)), FMath::RadiansToDegrees(FMath::Atan2(Desired.Y, Desired.X))),
+			FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(Desired.Z, -1.0, 1.0)) - FMath::Asin(FMath::Clamp(Barrel.Z, -1.0, 1.0))));
+	};
+
+	float CosPitch = 1.0f;
+	SolvedError = MeasureError(CosPitch);
+	FVector2D Total = FVector2D::ZeroVector;
+	const int32 Passes = FMath::Clamp(CVarAimSolvePasses.GetValueOnAnyThread(), 1, 8);
+	for (int32 Pass = 0; Pass < Passes; ++Pass)
+	{
+		for (int32 i = 0; i < Spine.Num(); ++i)
+		{
+			const FVector2D Err = MeasureError(CosPitch);
+			// 남은 오차를 남은 본들의 가중치 비율로 나눠 이 본이 맡는다. 좌우는 수직축으로 돌리므로 돌린 만큼 총열 Yaw가 정확히 바뀐다.
+			float RemainingWeight = 0.0f;
+			for (int32 j = i; j < Spine.Num(); ++j)
+				RemainingWeight += Weights[j];
+			const float Share = Weights[i] / RemainingWeight;
+			float YawStep = Err.X * Share;
+			float PitchStep = Err.Y * Share;
+			YawStep = FMath::Clamp(Total.X + YawStep, -MaxYaw, MaxYaw) - Total.X;
+			PitchStep = FMath::Clamp(Total.Y + PitchStep, -MaxPitch, MaxPitch) - Total.Y;
+			Total += FVector2D(YawStep, PitchStep);
+			if (FMath::IsNearlyZero(YawStep, 1.e-3f) && FMath::IsNearlyZero(PitchStep, 1.e-3f))
+				continue;
+			// 좌우: 컴포넌트 수직축으로 돌린다. 척추 길이 축으로 비틀면 앞으로 기운 조준 자세에선 비튼 만큼 Yaw가 안 바뀌고 몸이 구른다.
+			// 숙이기/젖히기: 본의 옆 축(본 공간)으로 건다. 고정 축으로 걸면 상체가 돌아 있을 때 허리가 옆으로 꺾인다.
+			FTransform BoneCS = CSPose.GetComponentSpaceTransform(Spine[i]);
+			const FQuat YawQuat(FVector::UpVector, FMath::DegreesToRadians(YawStep));
+			const FQuat PitchQuat(LateralAxis, FMath::DegreesToRadians(PitchStep));
+			BoneCS.SetRotation((YawQuat * BoneCS.GetRotation() * PitchQuat).GetNormalized());
+			TArray<FBoneTransform> One;
+			One.Emplace(Spine[i], BoneCS);
+			CSPose.SafeSetCSBoneTransforms(One);
+		}
+	}
+	SolvedTotal = Total;
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(CSPose), Output.Pose);
+	if (AimAlpha < 1.0f)
+		for (int32 i = 0; i < Spine.Num(); ++i)
+			Output.Pose[Spine[i]].SetRotation(FQuat::Slerp(Original[i], Output.Pose[Spine[i]].GetRotation(), AimAlpha).GetNormalized());
 }
 
 void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
@@ -549,6 +816,13 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 		Gait = PlayerMove->GetGait();
 
 	bIsAiming = PlayerMove && PlayerMove->IsAiming();
+	// 조준하지 않는 동안엔 "조준 이동을 멈춘 직후"가 아니다. 이 값이 0으로 남아 있으면 제자리에서 조준을 시작할 때
+	// 정지 걸음 처리(몸을 카메라 쪽으로 빠르게 당김)가 잘못 켜져 몸이 툭 돌고 총이 멈칫한다.
+	if (!bIsAiming)
+		AimStopElapsed = 100.0f;
+	// 지향 사격 자세: 몸은 견착과 같이 돌기 스텝으로 돌되 스텝을 더 빠르게 재생한다(za.HipAimTurnRate). 첫 발은 총열이 맞을 때 나간다.
+	const UPlayerWeaponComponent* AimWeaponComp = Cast<ATPSPlayer>(Character) ? Cast<ATPSPlayer>(Character)->GetWeaponComp() : nullptr;
+	bHipAimAligning = bIsAiming && AimWeaponComp && AimWeaponComp->IsHipAiming();
 	if (const ATPSPlayer* Player = Cast<ATPSPlayer>(Character))
 	{
 		const UPlayerWeaponComponent* WeaponComp = Player->GetWeaponComp();
@@ -557,6 +831,7 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 			WeaponAnimSet = Weapon->GetData()->AnimSet;
 	}
 	UpdateAimSpine(DeltaSeconds);
+	UpdateUpperBodyLock(DeltaSeconds);
 
 	if (LocomotionChooser)
 	{
@@ -701,12 +976,6 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 			// 지금 한도에서 줄인다. 루트 각도(RootBoneYawOffset)에는 워핑이 루트를 돌린 몫(이동하며 돌 때 7° 안팎)이 섞여 있어
 			// 그 값에서 시작하면 실제 몸 지연(예: 21°)보다 한도가 작아져 첫 프레임에 몸이 7~8°씩 당겨져 몸 전체가 툭 돈다.
 			*MaxRotationError = FMath::Max(0.0f, *MaxRotationError - CVarAimStopAlignRate.GetValueOnGameThread() * DeltaSeconds);
-		}
-		else if (bIsAiming)
-		{
-			// 제자리 조준: 몸 지연을 줄여 상체 보정만으로 총열을 조준선에 맞출 수 있게 한다 (지금 지연에서 서서히)
-			*MaxRotationError = FMath::Max(CVarAimIdleMaxRotationError.GetValueOnGameThread(),
-				From - CVarAimMoveRotationErrorRate.GetValueOnGameThread() * DeltaSeconds);
 		}
 		else
 		{

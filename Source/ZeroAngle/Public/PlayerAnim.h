@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "PoseSearch/PoseSearchTrajectoryLibrary.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimInstanceProxy.h"
 #include "Animation/TrajectoryTypes.h"
 #include "Animation/AnimExecutionContext.h"
 #include "Animation/AnimNodeReference.h"
@@ -12,13 +13,45 @@
 #include "WeaponTypes.h"
 #include "PlayerAnim.generated.h"
 
-/**
- * 
- */
+// 그래프 평가 직후, 같은 프레임 자세에서 척추를 돌려 총열을 조준점에 맞춘다.
+// 지난 프레임 자세로 보정하면 클립이 바뀌거나 블렌드로 자세가 튈 때 한 프레임 늦어 총이 멈칫한다.
+struct FPlayerAnimProxy : public FAnimInstanceProxy
+{
+	FPlayerAnimProxy() = default;
+	explicit FPlayerAnimProxy(UAnimInstance* InAnimInstance) : FAnimInstanceProxy(InAnimInstance) {}
+
+	// 게임 스레드에서 UPlayerAnim이 채운다 (PreEvaluateAnimation)
+	bool bAimActive = false;
+	float AimAlpha = 0.0f;
+	FVector AimPointWorld = FVector::ZeroVector;
+	FTransform MuzzleInHand = FTransform::Identity;	// 총구의 hand_r 기준 상대 변환
+	FVector LateralAxis = FVector::YAxisVector;		// 척추 본 로컬: 숙이기/젖히기 축
+	FVector TwistAxis = FVector::ZAxisVector;		// 척추 본 로컬: 비틀기 축
+	float MaxYaw = 45.0f;
+	float MaxPitch = 75.0f;
+	int32 NumBones = 4;
+	// 견착 중 상체(spine_02부터 위)를 하체 클립 대신 이 조준 대기 자세로 둔다. 하체 돌기 스텝이 상체를 흔들지 않게 한다.
+	const class UAnimSequenceBase* UpperPoseAnim = nullptr;
+	float UpperPoseTime = 0.0f;
+	float UpperAlpha = 0.0f;
+	// 디버그: 이번 프레임 보정 전 오차와 보정 후 남은 오차 (도)
+	FVector2D SolvedError = FVector2D::ZeroVector;
+	FVector2D SolvedTotal = FVector2D::ZeroVector;
+
+protected:
+	virtual void PreEvaluateAnimation(UAnimInstance* InAnimInstance) override;
+	virtual bool Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode) override;
+
+private:
+	void SolveAimSpine(FPoseContext& Output);
+	void ApplyUpperBodyPose(FPoseContext& Output);
+};
+
 UCLASS()
 class ZEROANGLE_API UPlayerAnim : public UAnimInstance
 {
 	GENERATED_BODY()
+	friend struct FPlayerAnimProxy;
 	
 public:
 	virtual void NativeInitializeAnimation() override;
@@ -208,7 +241,24 @@ private:
 	float FootHeightGap = 0.0f;
 	void UpdateLocomotionDebug();
 	void UpdateAimSpine(float DeltaSeconds);
-	// 누적 보정량 (X=Yaw, Y=Pitch, 도). 본마다 1/AimSpineBoneCount씩 나눠 적용한다.
-	FVector2D AimCorrection = FVector2D::ZeroVector;
+	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override { return new FPlayerAnimProxy(this); }
+	// 프록시로 넘기는 이번 프레임 조준 값 (UpdateAimSpine이 채운다)
+	bool bAimSolveActive = false;
+	FVector AimPointWorld = FVector::ZeroVector;
+	FTransform MuzzleInHand = FTransform::Identity;
+	FVector AimLateralAxis = FVector::YAxisVector;
+	FVector AimTwistAxis = FVector::ZAxisVector;
+	// 지향 사격: 상체가 카메라 쪽으로 도는 중인 방향(월드 Yaw). 한 번에 휙 돌지 않게 일정 속도로 따라간다.
+	bool bHipAimAligning = false;
+	bool bHipAimYawValid = false;
+	float HipAimYaw = 0.0f;
+	// 견착 상체 고정 (FPlayerAnimProxy::ApplyUpperBodyPose)
+	void UpdateUpperBodyLock(float DeltaSeconds);
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequenceBase> UpperPoseStand;
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequenceBase> UpperPoseCrouch;
+	float UpperPoseTime = 0.0f;
+	float UpperBodyAlpha = 0.0f;
 	const FStructProperty* MotionMatchingNodeProperty = nullptr;
 };
