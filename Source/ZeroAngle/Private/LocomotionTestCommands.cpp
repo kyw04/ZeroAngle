@@ -17,6 +17,7 @@
 #include "Animation/AnimInstance.h"
 #include "PlayerAnim.h"
 #include "Weapon.h"
+#include "Camera/CameraComponent.h"
 
 namespace
 {
@@ -463,6 +464,20 @@ namespace
 					UE_LOG(LogTemp, Display, TEXT("[AimPitch] 목표=%.0f t=%.2f 오차 Yaw=%.2f Pitch=%.2f 알파=%.2f 본회전=%s"),
 						Pitch, i * 0.25f, Anim->DebugAimError.X, Anim->DebugAimError.Y, Anim->AimSpineAlpha,
 						*Anim->AimSpineRotation.ToCompactString());
+					// 카메라가 총열 연장선(조준선)에서 얼마나 벗어나 있는지: 총구→카메라 벡터를 카메라 좌우·위 축에 투영
+					const UPlayerWeaponComponent* WComp = P->GetWeaponComp();
+					const AWeapon* Gun = WComp ? WComp->GetCurrentWeapon() : nullptr;
+					if (Gun && P->GetCamera())
+					{
+						const FTransform Mz = Gun->GetMuzzleTransform();
+						const UCameraComponent* Cam = P->GetCamera();
+						const FVector ToCam = Cam->GetComponentLocation() - Mz.GetLocation();
+						const FVector Bore = Mz.GetUnitAxis(EAxis::X);
+						const float Behind = -FVector::DotProduct(ToCam, Bore);
+						const FVector Perp = ToCam + Bore * Behind;
+						UE_LOG(LogTemp, Display, TEXT("[AimCam] 총구 뒤로 %.1fcm, 조준선에서 벗어남 좌우=%.1f 위아래=%.1f (카메라 기준), FOV=%.0f"),
+							Behind, FVector::DotProduct(Perp, Cam->GetRightVector()), FVector::DotProduct(Perp, Cam->GetUpVector()), Cam->FieldOfView);
+					}
 				}
 				return false;
 			}), i * 0.25f);
@@ -579,6 +594,69 @@ namespace
 			return true;
 		}));
 	}
+
+	// 견착 이동(za.TestAimMove와 같은 인자)을 하며 이동 시작 0.8초부터 0.5초 간격으로 3발 쏜다. 발 미끄러짐 요약이 사격 영향을 포함한다.
+	void TestMoveFire(const TArray<FString>& Args, UWorld* World)
+	{
+		TestAimMove(Args, World);
+		ATPSPlayer* Player = FindPlayer(World);
+		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
+		if (!Weapon)
+			return;
+		TWeakObjectPtr<UPlayerWeaponComponent> WeakWeapon(Weapon);
+		for (int32 i = 0; i < 3; ++i)
+		{
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakWeapon](float)
+			{
+				if (UPlayerWeaponComponent* W = WeakWeapon.Get())
+				{
+					W->StartFire();
+					W->StopFire();
+					UE_LOG(LogTemp, Display, TEXT("[Test] MoveFire 발사"));
+				}
+				return false;
+			}), 1.1f + i * 0.5f);
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs TestMoveFireCmd(
+		TEXT("za.TestMoveFire"),
+		TEXT("PIE: 견착 이동(za.TestAimMove 인자)을 하며 3발 쏜다. <각도> <이동 초> [웅크림 0/1]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestMoveFire));
+
+	// 탄을 <탄 수>(기본 1)로 줄이고 한 발 쏜 뒤, 총 슬라이드 본의 위치(총 컴포넌트 공간)와 현재 재생 클립을 0.1초마다 1.5초간 로그에 남긴다.
+	void TestSlide(const TArray<FString>& Args, UWorld* World)
+	{
+		ATPSPlayer* Player = FindPlayer(World);
+		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
+		if (!Weapon || !Weapon->GetCurrentWeapon())
+			return;
+		AWeapon* Gun = Weapon->GetCurrentWeapon();
+		Gun->AmmoInMag = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 1;
+		Gun->RefreshAmmoVisuals();
+		Weapon->StartFire();
+		Weapon->StopFire();
+		TWeakObjectPtr<AWeapon> WeakGun(Gun);
+		TSharedRef<float> Elapsed = MakeShared<float>(0.f);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakGun, Elapsed](float Dt)
+		{
+			const AWeapon* G = WeakGun.Get();
+			const USkeletalMeshComponent* M = G ? G->FindComponentByClass<USkeletalMeshComponent>() : nullptr;
+			if (!M)
+				return false;
+			*Elapsed += Dt;
+			const int32 SlideIdx = M->GetBoneIndex(TEXT("slide"));
+			const FVector Loc = SlideIdx != INDEX_NONE ? M->GetComponentSpaceTransforms()[SlideIdx].GetLocation() : FVector::ZeroVector;
+			UE_LOG(LogTemp, Display, TEXT("[Slide] t=%.2f 탄=%d 클립=%s 재생=%.2f 슬라이드본=(%.2f,%.2f,%.2f)"),
+				*Elapsed, G->AmmoInMag, *GetNameSafe(M->AnimationData.AnimToPlay), M->GetPosition(), Loc.X, Loc.Y, Loc.Z);
+			return *Elapsed < 1.5f;
+		}), 0.1f);
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs TestSlideCmd(
+		TEXT("za.TestSlide"),
+		TEXT("PIE: 탄을 <수>(기본 1)로 줄이고 한 발 쏜 뒤 총 슬라이드 본 위치와 재생 클립을 로그에 남긴다."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestSlide));
 
 	FAutoConsoleCommandWithWorldAndArgs TestReloadCmd(
 		TEXT("za.TestReload"),
