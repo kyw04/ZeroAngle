@@ -49,6 +49,8 @@ private:
 	float HipArmLength = 250.f;
 	FVector HipOffset = FVector::ZeroVector;
 	float HipFOV = 90.f;
+	// 스프링암 축 위치(카메라 Yaw 기준). 캡슐 기준으로 두면 몸이 돌 때 축이 원을 그리며 옮겨져 화면과 조준점이 흔들린다.
+	FVector CurrentOffset = FVector::ZeroVector;
 	bool bInitialized = false;
 	bool bHeadHidden = false;
 };

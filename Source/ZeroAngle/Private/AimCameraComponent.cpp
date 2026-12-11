@@ -7,6 +7,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 
 UAimCameraComponent::UAimCameraComponent()
 {
@@ -23,7 +24,12 @@ void UAimCameraComponent::BeginPlay()
 		HipArmLength = Me->GetSpringArm()->TargetArmLength;
 		HipOffset = Me->GetSpringArm()->GetRelativeLocation();
 		HipFOV = Me->GetCamera()->FieldOfView;
+		CurrentOffset = HipOffset;
 		bInitialized = true;
+		// 캡슐 회전이 정해진 뒤 카메라 축을 옮기고, 그 뒤에 애니메이션이 카메라 위치로 조준점을 잡는다
+		if (Me->GetCharacterMovement())
+			AddTickPrerequisiteComponent(Me->GetCharacterMovement());
+		Me->GetMesh()->AddTickPrerequisiteComponent(this);
 	}
 }
 
@@ -60,7 +66,11 @@ void UAimCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	const float Alpha = 1.f - FMath::Exp(-BlendSpeed * DeltaTime);
 	USpringArmComponent* Arm = Me->GetSpringArm();
 	Arm->TargetArmLength = FMath::Lerp(Arm->TargetArmLength, TargetArm, Alpha);
-	Arm->SetRelativeLocation(FMath::Lerp(Arm->GetRelativeLocation(), TargetOffset, Alpha));
+	// 축 오프셋은 카메라 Yaw 기준으로 둔다. 캡슐 기준이면 몸이 돌 때(지향 사격·이동 방향 전환) 축이 캡슐 둘레를 돌며
+	// 카메라가 옆으로 밀려 화면이 흔들리고 조준점이 바뀐다. 조준 중엔 캡슐이 카메라 Yaw를 따르므로 결과가 같다.
+	CurrentOffset = FMath::Lerp(CurrentOffset, TargetOffset, Alpha);
+	const FRotator ViewYaw(0.f, Me->GetControlRotation().Yaw, 0.f);
+	Arm->SetRelativeLocation(Me->GetActorQuat().UnrotateVector(ViewYaw.RotateVector(CurrentOffset)));
 	UCameraComponent* Camera = Me->GetCamera();
 	Camera->SetFieldOfView(FMath::Lerp(Camera->FieldOfView, TargetFOV, Alpha));
 
