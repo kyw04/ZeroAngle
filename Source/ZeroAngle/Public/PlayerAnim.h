@@ -34,6 +34,7 @@ struct FPlayerAnimProxy : public FAnimInstanceProxy
 	const class UAnimSequenceBase* UpperPoseAnim = nullptr;
 	float UpperPoseTime = 0.0f;
 	float UpperAlpha = 0.0f;
+	bool bCrouching = false;	// 앉은 자세면 척추 좌우 보정을 상체 축으로 건다
 	// 디버그: 이번 프레임 보정 전 오차와 보정 후 남은 오차 (도)
 	FVector2D SolvedError = FVector2D::ZeroVector;
 	FVector2D SolvedTotal = FVector2D::ZeroVector;

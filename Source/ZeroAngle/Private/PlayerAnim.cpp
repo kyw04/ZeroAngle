@@ -621,6 +621,14 @@ void UPlayerAnim::UpdateUpperBodyLock(float DeltaSeconds)
 	}
 }
 
+static TAutoConsoleVariable<int32> CVarAimYawAxisMode(
+	TEXT("za.AimYawAxisMode"),
+	2,
+	TEXT("척추 좌우 보정 축. 0=수직축, 1=상체 축(골반→목), 2=앉았을 때만 상체 축. 서 있을 땐 수직축이, 앉아서(상체를 많이 숙임)는 상체 축이 허리가 덜 옆으로 꺾인다."));
+static TAutoConsoleVariable<int32> CVarAimPitchAxisMode(
+	TEXT("za.AimPitchAxisMode"),
+	2,
+	TEXT("척추 숙이기/젖히기 축. 0=척추 본 옆축(몸통이 비틀리면 옆으로 숙여짐), 1=하체(루트) 기준 옆축, 2=총열 방향에 수직인 수평축."));
 static TAutoConsoleVariable<int32> CVarAimSolvePasses(
 	TEXT("za.AimSolvePasses"),
 	3,
@@ -646,6 +654,7 @@ void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
 	NumBones = FMath::Clamp(Anim->AimSpineBoneCount, 1, 5);
 	UpperPoseAnim = Anim->bIsCrouching ? Anim->UpperPoseCrouch.Get() : Anim->UpperPoseStand.Get();
 	UpperPoseTime = Anim->UpperPoseTime;
+	bCrouching = Anim->bIsCrouching;
 	UpperAlpha = UpperPoseAnim ? FMath::SmoothStep(0.0f, 1.0f, Anim->UpperBodyAlpha) : 0.0f;
 }
 
@@ -682,6 +691,68 @@ void FPlayerAnimProxy::ApplyUpperBodyPose(FPoseContext& Output)
 	}
 }
 
+static TAutoConsoleVariable<float> CVarAimHeadFollow(
+	TEXT("za.AimHeadFollow"),
+	1.0f,
+	TEXT("조준 중 머리(얼굴 정면)가 조준점을 보게 하는 정도(0~1). 0이면 상체 자세 그대로 둔다."));
+static TAutoConsoleVariable<float> CVarAimHeadMaxAngle(
+	TEXT("za.AimHeadMaxAngle"),
+	45.0f,
+	TEXT("머리를 조준점 쪽으로 돌리는 최대 각도(도)."));
+static TAutoConsoleVariable<float> CVarAimHeadPitchOffset(
+	TEXT("za.AimHeadPitchOffset"),
+	-10.0f,
+	TEXT("머리가 조준점보다 아래를 보는 각도(도, 음수=아래)."));
+
+// 척추 보정 뒤 목·머리를 돌려 얼굴 정면이 조준점을 보게 한다. 앉아서 숙여 쏘면 상체 자세의 머리가 조준보다 위를 본다.
+// 얼굴 정면 = 참조 자세에서 캐릭터 앞(+Y)을 보던 머리 축.
+static void AimHeadAtPoint(FCompactPose& Pose, const FVector& AimCS, float Alpha)
+{
+	const float Follow = FMath::Clamp(CVarAimHeadFollow.GetValueOnAnyThread(), 0.0f, 1.0f) * Alpha;
+	if (Follow <= 0.0f)
+		return;
+	const FBoneContainer& Bones = Pose.GetBoneContainer();
+	const FReferenceSkeleton& RefSkel = Bones.GetReferenceSkeleton();
+	const int32 HeadMesh = RefSkel.FindBoneIndex(TEXT("head"));
+	const int32 NeckMesh = RefSkel.FindBoneIndex(TEXT("neck_01"));
+	if (HeadMesh == INDEX_NONE || NeckMesh == INDEX_NONE)
+		return;
+	const FCompactPoseBoneIndex Head = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(HeadMesh));
+	const FCompactPoseBoneIndex Neck = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(NeckMesh));
+	if (Head == INDEX_NONE || Neck == INDEX_NONE)
+		return;
+	const FVector LocalFwd = FAnimationRuntime::GetComponentSpaceTransformRefPose(RefSkel, HeadMesh).GetRotation().UnrotateVector(FVector(0, 1, 0));
+	const float MaxAngle = FMath::DegreesToRadians(CVarAimHeadMaxAngle.GetValueOnAnyThread());
+
+	FCSPose<FCompactPose> CSPose;
+	CSPose.InitPose(Pose);
+	// 목이 40%, 머리가 남은 만큼을 맡는다
+	const FCompactPoseBoneIndex Chain[2] = { Neck, Head };
+	const float Shares[2] = { 0.4f, 1.0f };
+	for (int32 i = 0; i < 2; ++i)
+	{
+		const FTransform HeadCS = CSPose.GetComponentSpaceTransform(Head);
+		const FVector Fwd = HeadCS.GetRotation().RotateVector(LocalFwd).GetSafeNormal();
+		// 조준점보다 조금 아래를 본다(가늠자를 내려다보는 자세). 정확히 조준점을 보면 고개를 든 것처럼 보인다.
+		FRotator WantRot = (AimCS - HeadCS.GetLocation()).Rotation();
+		WantRot.Pitch += CVarAimHeadPitchOffset.GetValueOnAnyThread();
+		const FVector Want = WantRot.Vector();
+		FQuat Delta = FQuat::FindBetweenNormals(Fwd, Want);
+		FVector Axis; float Angle;
+		Delta.ToAxisAndAngle(Axis, Angle);
+		Angle = FMath::Min(Angle, MaxAngle) * Shares[i] * Follow;
+		if (Angle < 1.e-4f)
+			continue;
+		Delta = FQuat(Axis, Angle);
+		FTransform BoneCS = CSPose.GetComponentSpaceTransform(Chain[i]);
+		BoneCS.SetRotation((Delta * BoneCS.GetRotation()).GetNormalized());
+		TArray<FBoneTransform> One;
+		One.Emplace(Chain[i], BoneCS);
+		CSPose.SafeSetCSBoneTransforms(One);
+	}
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(CSPose), Pose);
+}
+
 bool FPlayerAnimProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode)
 {
 	if (!Evaluate(Output))
@@ -689,7 +760,10 @@ bool FPlayerAnimProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* I
 	if (InRootNode == GetRootNode() && UpperAlpha > 0.0f && UpperPoseAnim)
 		ApplyUpperBodyPose(Output);
 	if (InRootNode == GetRootNode() && bAimActive)
+	{
 		SolveAimSpine(Output);
+		AimHeadAtPoint(Output.Pose, GetComponentTransform().InverseTransformPosition(AimPointWorld), AimAlpha);
+	}
 	return true;
 }
 
@@ -730,6 +804,28 @@ void FPlayerAnimProxy::SolveAimSpine(FPoseContext& Output)
 
 	FCSPose<FCompactPose> CSPose;
 	CSPose.InitPose(Output.Pose);
+	// 좌우 보정 축: 상체 축(골반→목). 수직축으로 돌리면 앞으로 숙인 상체(특히 앉은 자세)가 골반 위에서 옆으로 휘어
+	// 허리가 옆으로 꺾여 보인다. 상체 축으로 돌리면 목이 골반 위 제자리에서 몸통만 돈다.
+	FVector YawAxis = FVector::UpVector;
+	{
+		const FCompactPoseBoneIndex Pelvis = ToCompact(TEXT("pelvis"));
+		const FCompactPoseBoneIndex Neck = ToCompact(TEXT("neck_01"));
+		const int32 YawMode = CVarAimYawAxisMode.GetValueOnAnyThread();
+		if ((YawMode == 1 || (YawMode == 2 && bCrouching)) && Pelvis != INDEX_NONE && Neck != INDEX_NONE)
+		{
+			const FVector Torso = CSPose.GetComponentSpaceTransform(Neck).GetLocation() - CSPose.GetComponentSpaceTransform(Pelvis).GetLocation();
+			if (Torso.Z > 1.0f)
+				YawAxis = Torso.GetSafeNormal();
+		}
+	}
+	// 숙이기/젖히기 축: 하체(루트 본) 기준 옆축(컴포넌트 공간). 비틀린 몸통의 옆축으로 숙이면 다리 기준으로는 옆으로 숙여
+	// 허리가 옆으로 꺾인다(앉은 자세처럼 많이 숙일수록 심하다).
+	FVector PitchAxisCS = FVector::ZeroVector;
+	if (CVarAimPitchAxisMode.GetValueOnAnyThread() == 1)
+	{
+		const FVector RootFwd = CSPose.GetComponentSpaceTransform(FCompactPoseBoneIndex(0)).GetRotation().RotateVector(FVector(0, 1, 0)).GetSafeNormal2D();
+		PitchAxisCS = FVector::CrossProduct(RootFwd, FVector::UpVector).GetSafeNormal();
+	}
 	const FVector AimCS = GetComponentTransform().InverseTransformPosition(AimPointWorld);
 
 	// 총열(이번 프레임 자세)과 조준점 방향의 차이 (Yaw, Pitch, 도)
@@ -768,9 +864,24 @@ void FPlayerAnimProxy::SolveAimSpine(FPoseContext& Output)
 			// 좌우: 컴포넌트 수직축으로 돌린다. 척추 길이 축으로 비틀면 앞으로 기운 조준 자세에선 비튼 만큼 Yaw가 안 바뀌고 몸이 구른다.
 			// 숙이기/젖히기: 본의 옆 축(본 공간)으로 건다. 고정 축으로 걸면 상체가 돌아 있을 때 허리가 옆으로 꺾인다.
 			FTransform BoneCS = CSPose.GetComponentSpaceTransform(Spine[i]);
-			const FQuat YawQuat(FVector::UpVector, FMath::DegreesToRadians(YawStep));
-			const FQuat PitchQuat(LateralAxis, FMath::DegreesToRadians(PitchStep));
-			BoneCS.SetRotation((YawQuat * BoneCS.GetRotation() * PitchQuat).GetNormalized());
+			const FQuat YawQuat(YawAxis, FMath::DegreesToRadians(YawStep / FMath::Max(0.5f, float(YawAxis.Z))));
+			if (CVarAimPitchAxisMode.GetValueOnAnyThread() == 2)
+			{
+				// 총열 방향에 수직인 수평축: 숙이면 총열이 위아래로만 움직이고 좌우는 그대로다
+				const FVector Heading = (MuzzleInHand * CSPose.GetComponentSpaceTransform(Hand)).GetUnitAxis(EAxis::X).GetSafeNormal2D();
+				const FQuat PitchCS(FVector::CrossProduct(Heading, FVector::UpVector).GetSafeNormal(), FMath::DegreesToRadians(PitchStep));
+				BoneCS.SetRotation((PitchCS * YawQuat * BoneCS.GetRotation()).GetNormalized());
+			}
+			else if (!PitchAxisCS.IsZero())
+			{
+				const FQuat PitchCS(PitchAxisCS, FMath::DegreesToRadians(PitchStep));
+				BoneCS.SetRotation((PitchCS * YawQuat * BoneCS.GetRotation()).GetNormalized());
+			}
+			else
+			{
+				const FQuat PitchQuat(LateralAxis, FMath::DegreesToRadians(PitchStep));
+				BoneCS.SetRotation((YawQuat * BoneCS.GetRotation() * PitchQuat).GetNormalized());
+			}
 			TArray<FBoneTransform> One;
 			One.Emplace(Spine[i], BoneCS);
 			CSPose.SafeSetCSBoneTransforms(One);
