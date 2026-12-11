@@ -18,6 +18,8 @@
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 #include "Kismet/GameplayStatics.h"
+#include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/DecalComponent.h"
 #include "Sound/SoundBase.h"
 #include "GameFramework/PlayerController.h"
@@ -82,6 +84,46 @@ void UPlayerWeaponComponent::SetupPlayerInputBinding(UEnhancedInputComponent* Pl
 	}
 }
 
+// 견착·정조준 중 카메라 위아래 한도. 이 범위를 넘으면 상체 보정이 한도에 걸려 총열이 조준선에서 벗어나고,
+// 아래로 -83° 아래에서는 보정이 매 프레임 크게 바뀌어 애니메이션이 떨린다 (za.TestPitchSweep으로 측정: 정렬 유지 -75°~71°).
+static TAutoConsoleVariable<float> CVarAimPitchMin(
+	TEXT("za.AimPitchMin"),
+	-74.0f,
+	TEXT("조준 중 카메라가 내려갈 수 있는 최저 Pitch(도)."));
+static TAutoConsoleVariable<float> CVarAimPitchMax(
+	TEXT("za.AimPitchMax"),
+	70.0f,
+	TEXT("조준 중 카메라가 올라갈 수 있는 최고 Pitch(도)."));
+static TAutoConsoleVariable<float> CVarAimPitchLimitSpeed(
+	TEXT("za.AimPitchLimitSpeed"),
+	120.0f,
+	TEXT("조준을 시작할 때 한도 밖에 있던 카메라를 한도 안으로 끌어오는 속도(도/초). 한 번에 바꾸면 화면이 튄다."));
+
+// 조준 중이면 카메라 매니저의 Pitch 한도를 조준 범위로 서서히 좁히고, 아니면 기본값으로 되돌린다.
+static void UpdateAimPitchLimit(const ACharacter* Owner, bool bAiming, float DeltaTime)
+{
+	const APlayerController* PC = Owner ? Cast<APlayerController>(Owner->GetController()) : nullptr;
+	APlayerCameraManager* PCM = PC ? PC->PlayerCameraManager.Get() : nullptr;
+	if (!PCM)
+		return;
+	const APlayerCameraManager* DefaultPCM = GetDefault<APlayerCameraManager>();
+	const float TargetMin = bAiming ? CVarAimPitchMin.GetValueOnGameThread() : DefaultPCM->ViewPitchMin;
+	const float TargetMax = bAiming ? CVarAimPitchMax.GetValueOnGameThread() : DefaultPCM->ViewPitchMax;
+	if (!bAiming)
+	{
+		PCM->ViewPitchMin = TargetMin;
+		PCM->ViewPitchMax = TargetMax;
+		return;
+	}
+	// 지금 카메라 각도보다 느슨한 한도에서 시작해 목표까지 좁힌다 (카메라가 한도 밖이면 그 속도로 끌려온다)
+	const float Pitch = FRotator::NormalizeAxis(PC->GetControlRotation().Pitch);
+	const float Speed = CVarAimPitchLimitSpeed.GetValueOnGameThread();
+	const float StartMin = FMath::Min(PCM->ViewPitchMin, Pitch);
+	const float StartMax = FMath::Max(PCM->ViewPitchMax, Pitch);
+	PCM->ViewPitchMin = FMath::FInterpConstantTo(FMath::Max(StartMin, DefaultPCM->ViewPitchMin), TargetMin, DeltaTime, Speed);
+	PCM->ViewPitchMax = FMath::FInterpConstantTo(FMath::Min(StartMax, DefaultPCM->ViewPitchMax), TargetMax, DeltaTime, Speed);
+}
+
 void UPlayerWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
                                            FActorComponentTickFunction* ThisTickFunction)
 {
@@ -109,6 +151,7 @@ void UPlayerWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	{
 		TryFire();
 	}
+	UpdateAimPitchLimit(Cast<ACharacter>(GetOwner()), AimState != EAimState::None, DeltaTime);
 	TickRecoil(DeltaTime);
 	TickShake(DeltaTime);
 }
