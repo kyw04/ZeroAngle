@@ -78,6 +78,24 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Animation)
 	TObjectPtr<class UAnimSequence> WeaponReloadAnim;
 
+	// 총 스켈레탈 메시의 기본 자세. 탄이 있으면 Idle, 탄이 0이면 Empty(슬라이드 락). 첫 프레임을 고정해서 쓴다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Animation)
+	TObjectPtr<class UAnimSequence> WeaponIdleAnim;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Animation)
+	TObjectPtr<class UAnimSequence> WeaponEmptyAnim;
+
+	// 발사할 때 총이 재생하는 슬라이드 후퇴. 마지막 탄을 쏘면 FireLast(뒤에서 멈춤)를 쓴다. 끝나면 기본 자세로 돌아간다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Animation)
+	TObjectPtr<class UAnimSequence> WeaponFireAnim;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Animation)
+	TObjectPtr<class UAnimSequence> WeaponFireLastAnim;
+
+	// 탄이 0인 상태(슬라이드 락)에서 재장전을 마쳤을 때 슬라이드가 닫히는 연출. 비워 두면 생략한다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Animation)
+	TObjectPtr<class UAnimSequence> WeaponSlideReleaseAnim;
+
 	// 재장전 몽타주. ReloadTime에 맞춰 재생 속도를 바꾼다.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Animation)
 	TObjectPtr<class UAnimMontage> ReloadMontage;

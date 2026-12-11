@@ -103,7 +103,15 @@ private:
 	void UpdateTickEnabled();
 	bool UsesSkelReload(float Duration) const;
 	void ResetSkelPose();
+	// 탄 수에 맞는 기본 자세(Idle/Empty). 없으면 재장전 애니메이션 첫 프레임.
+	class UAnimSequence* GetRestAnim() const;
+	// 한 번 재생하고 끝나면 기본 자세로 돌아가는 클립 (발사, 슬라이드 릴리스)
+	void PlaySkelOneShot(class UAnimSequence* Anim);
+	void EndSkelOneShot();
 	bool bSkelReloading = false;
+	bool bSkelOneShot = false;
+	bool bReloadStartedEmpty = false;
+	FTimerHandle SkelOneShotTimer;
 	void SetSlideTarget(float NewTarget, float TravelTime);
 
 	FVector MagazineSeatLocation = FVector::ZeroVector;

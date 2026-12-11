@@ -4,6 +4,8 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimSequence.h"
 #include "WeaponData.h"
+#include "TimerManager.h"
+#include "Engine/World.h"
 
 AWeapon::AWeapon()
 {
@@ -82,7 +84,7 @@ void AWeapon::RefreshAmmoVisuals()
 	// 스켈레탈 총: 재장전 애니메이션의 첫 프레임을 기본 자세로 둔다.
 	// 이 애니메이션은 루트 본이 100배로 들어 있어 총 메시 컴포넌트 스케일 0.01과 한 쌍이다(BP에서 설정).
 	// 자세를 애니메이션으로 고정하지 않으면 기본 자세(스케일 1)에서 재생 중에만 100배로 커진다.
-	if (!bSkelReloading && UsesSkelReload(1.f) && SkelMesh->AnimationData.AnimToPlay != Data->WeaponReloadAnim)
+	if (!bSkelReloading && !bSkelOneShot && UsesSkelReload(1.f) && SkelMesh->AnimationData.AnimToPlay != GetRestAnim())
 	{
 		ResetSkelPose();
 	}
@@ -100,6 +102,22 @@ void AWeapon::RefreshAmmoVisuals()
 
 void AWeapon::PlayFireEffects()
 {
+	// 스켈레탈 총: 마지막 탄이면 FireLast(뒤에서 멈춤), 아니면 Fire. 끝나면 기본 자세(Idle/Empty)로 돌아간다.
+	if (SkelMesh && SkelMesh->GetSkeletalMeshAsset() && Data && !bSkelReloading)
+	{
+		UAnimSequence* FireClip = (AmmoInMag <= 0 && Data->WeaponFireLastAnim) ? Data->WeaponFireLastAnim.Get() : Data->WeaponFireAnim.Get();
+		if (FireClip)
+		{
+			PlaySkelOneShot(FireClip);
+			TopRound->SetVisibility(AmmoInMag > 0);
+			return;
+		}
+		// 발사 클립이 없어도 탄 수에 맞는 기본 자세(마지막 탄이면 Empty = 슬라이드 뒤)로 바꾼다
+		if (!bSkelOneShot && SkelMesh->AnimationData.AnimToPlay != GetRestAnim())
+		{
+			ResetSkelPose();
+		}
+	}
 	if (!Slide->GetStaticMesh())
 	{
 		return;
@@ -116,19 +134,45 @@ bool AWeapon::UsesSkelReload(float Duration) const
 		&& Data && Data->WeaponReloadAnim;
 }
 
+UAnimSequence* AWeapon::GetRestAnim() const
+{
+	if (!Data)
+		return nullptr;
+	UAnimSequence* Rest = AmmoInMag > 0 ? Data->WeaponIdleAnim.Get() : Data->WeaponEmptyAnim.Get();
+	return Rest ? Rest : Data->WeaponReloadAnim.Get();
+}
+
 void AWeapon::ResetSkelPose()
 {
 	if (SkelMesh && SkelMesh->GetSkeletalMeshAsset())
 	{
-		// 재생을 멈추고 첫 프레임(탄창이 꽂힌 기본 자세)으로 되돌린다
-		if (Data && Data->WeaponReloadAnim)
+		// 재생을 멈추고 기본 자세(탄이 있으면 Idle, 없으면 Empty)의 첫 프레임으로 되돌린다
+		if (UAnimSequence* Rest = GetRestAnim())
 		{
 			SkelMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
-			SkelMesh->SetAnimation(Data->WeaponReloadAnim);
+			SkelMesh->SetAnimation(Rest);
 		}
 		SkelMesh->Stop();
 		SkelMesh->SetPosition(0.f, false);
 	}
+}
+
+void AWeapon::PlaySkelOneShot(UAnimSequence* Anim)
+{
+	if (!Anim || !SkelMesh || !SkelMesh->GetSkeletalMeshAsset() || !GetWorld())
+		return;
+	bSkelOneShot = true;
+	SkelMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+	SkelMesh->PlayAnimation(Anim, false);
+	SkelMesh->SetPlayRate(1.f);
+	GetWorldTimerManager().SetTimer(SkelOneShotTimer, this, &AWeapon::EndSkelOneShot, FMath::Max(Anim->GetPlayLength(), 0.02f), false);
+}
+
+void AWeapon::EndSkelOneShot()
+{
+	bSkelOneShot = false;
+	if (!bSkelReloading)
+		ResetSkelPose();
 }
 
 void AWeapon::PlayReloadAnimation(float Duration)
@@ -136,6 +180,9 @@ void AWeapon::PlayReloadAnimation(float Duration)
 	if (UsesSkelReload(Duration))
 	{
 		bSkelReloading = true;
+		bSkelOneShot = false;
+		GetWorldTimerManager().ClearTimer(SkelOneShotTimer);
+		bReloadStartedEmpty = AmmoInMag <= 0;
 		SkelMesh->PlayAnimation(Data->WeaponReloadAnim, false);
 		SkelMesh->SetPlayRate(Data->WeaponReloadAnim->GetPlayLength() / Duration);
 		return;
@@ -157,6 +204,12 @@ void AWeapon::StopReloadAnimation()
 	{
 		bSkelReloading = false;
 		ResetSkelPose();
+		// 슬라이드 락 상태에서 장전했다면 슬라이드가 닫히는 연출을 한 번 보여 준다
+		if (bReloadStartedEmpty && Data && Data->WeaponSlideReleaseAnim && AmmoInMag > 0)
+		{
+			PlaySkelOneShot(Data->WeaponSlideReleaseAnim);
+		}
+		bReloadStartedEmpty = false;
 	}
 	bReloadAnimating = false;
 	Magazine->SetVisibility(true);
