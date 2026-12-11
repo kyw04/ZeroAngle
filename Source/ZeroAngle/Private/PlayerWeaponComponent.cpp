@@ -22,6 +22,32 @@
 #include "Sound/SoundBase.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+
+namespace
+{
+	// 캐릭터 메시에서 몽타주를 재생한다. Duration이 0보다 크면 그 시간에 끝나도록 재생 속도를 맞춘다.
+	void PlayCharacterMontage(const ACharacter* Character, UAnimMontage* Montage, float Duration = 0.f)
+	{
+		UAnimInstance* Anim = Character && Character->GetMesh() ? Character->GetMesh()->GetAnimInstance() : nullptr;
+		if (!Anim || !Montage)
+		{
+			return;
+		}
+		const float Rate = Duration > 0.f ? Montage->GetPlayLength() / Duration : 1.f;
+		Anim->Montage_Play(Montage, Rate);
+	}
+
+	void StopCharacterMontage(const ACharacter* Character, UAnimMontage* Montage)
+	{
+		UAnimInstance* Anim = Character && Character->GetMesh() ? Character->GetMesh()->GetAnimInstance() : nullptr;
+		if (Anim && Montage)
+		{
+			Anim->Montage_Stop(0.2f, Montage);
+		}
+	}
+}
 
 UPlayerWeaponComponent::UPlayerWeaponComponent()
 {
@@ -175,6 +201,10 @@ void UPlayerWeaponComponent::EquipSlot(int32 Index)
 
 	bSwitching = true;
 	GetWorld()->GetTimerManager().SetTimer(SwitchTimer, this, &UPlayerWeaponComponent::EndSwitch, SwitchLockTime, false);
+	if (New->GetData())
+	{
+		PlayCharacterMontage(Me, New->GetData()->EquipMontage, SwitchLockTime);
+	}
 
 	OnWeaponChanged.Broadcast(New);
 }
@@ -202,6 +232,7 @@ void UPlayerWeaponComponent::Reload()
 	StopFire();
 	bReloading = true;
 	Weapon->PlayReloadAnimation(Data->ReloadTime);
+	PlayCharacterMontage(Me, Data->ReloadMontage, Data->ReloadTime);
 	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &UPlayerWeaponComponent::FinishReload, Data->ReloadTime, false);
 }
 
@@ -230,6 +261,10 @@ void UPlayerWeaponComponent::CancelReload()
 	if (AWeapon* Weapon = GetCurrentWeapon())
 	{
 		Weapon->StopReloadAnimation();
+		if (Weapon->GetData())
+		{
+			StopCharacterMontage(Me, Weapon->GetData()->ReloadMontage);
+		}
 	}
 }
 
@@ -446,6 +481,7 @@ void UPlayerWeaponComponent::PlayFireFeedback(AWeapon* Weapon, const UWeaponData
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, Data->FireSound, Muzzle.GetLocation());
 	}
+	PlayCharacterMontage(Me, (Me->bIsCrouched && Data->CrouchFireMontage) ? Data->CrouchFireMontage.Get() : Data->FireMontage.Get());
 
 	// 조준 단계별 셰이크 배율: 지향 1, 견착 0.7, 정조준 0.5 (반동 배율과 같은 값)
 	float Scale = 1.f;

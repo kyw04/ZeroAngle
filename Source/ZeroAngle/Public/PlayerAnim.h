@@ -153,6 +153,35 @@ public:
 	UFUNCTION(BlueprintCallable, Category = MotionMatching, meta = (BlueprintThreadSafe))
 	void UpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
 
+	// 상체 조준: 총구가 조준점을 가리키도록 척추 본들을 돌린다. 애님 그래프의 Transform(Modify) Bone 노드들이
+	// 척추 본마다 이 회전(컴포넌트 공간, 기존 회전에 더함)을 AimSpineAlpha만큼 적용한다.
+	// 매 프레임 지난 포즈의 총구 방향과 조준점 방향의 차이를 재서 보정량을 조금씩 고치므로,
+	// 몸 지연(Offset Root Bone)·워핑·클립 흔들림이 있어도 총구가 조준점에 맞는다.
+	UPROPERTY(BlueprintReadOnly, Category = AimSpine)
+	FRotator AimSpineRotation = FRotator::ZeroRotator;
+	UPROPERTY(BlueprintReadOnly, Category = AimSpine)
+	float AimSpineAlpha = 0.0f;
+	// 보정을 나눠 받는 척추 본 수 (그래프의 Modify Bone 노드 수와 같아야 한다)
+	UPROPERTY(EditDefaultsOnly, Category = AimSpine)
+	int32 AimSpineBoneCount = 4;
+	// 오차를 줄이는 속도(1/초). 클수록 빨리 맞지만 클립의 흔들림까지 따라가 떨릴 수 있다.
+	UPROPERTY(EditDefaultsOnly, Category = AimSpine)
+	float AimCorrectionSpeed = 20.0f;
+	UPROPERTY(EditDefaultsOnly, Category = AimSpine)
+	// 좌우 보정 한도(도). 척추를 길이 방향 축으로 비틀어 총열을 조준선에 맞춘다 (옆으로 꺾지는 않는다).
+	float AimSpineMaxYaw = 30.0f;
+	UPROPERTY(EditDefaultsOnly, Category = AimSpine)
+	float AimSpineMaxPitch = 75.0f;
+	// 조준 시작·해제 때 상체 보정이 켜지고 꺼지는 속도(1/초)
+	UPROPERTY(EditDefaultsOnly, Category = AimSpine)
+	float AimSpineBlendSpeed = 10.0f;
+	// 조준점이 총구에서 이보다 가까우면(벽에 붙음) 이 거리로 밀어 두어 상체가 심하게 꺾이지 않게 한다(cm)
+	UPROPERTY(EditDefaultsOnly, Category = AimSpine)
+	float AimMinDistance = 200.0f;
+	// 지난 프레임 총구 방향과 조준점 방향의 차이 (Yaw, Pitch, 도)
+	UPROPERTY(VisibleAnywhere, Transient, Category = Debug)
+	FVector2D DebugAimError = FVector2D::ZeroVector;
+
 	UPROPERTY(EditAnywhere, Category = Debug)
 	bool bLogLocomotion = false;
 
@@ -178,5 +207,8 @@ private:
 	bool bFeetApart = false;
 	float FootHeightGap = 0.0f;
 	void UpdateLocomotionDebug();
+	void UpdateAimSpine(float DeltaSeconds);
+	// 누적 보정량 (X=Yaw, Y=Pitch, 도). 본마다 1/AimSpineBoneCount씩 나눠 적용한다.
+	FVector2D AimCorrection = FVector2D::ZeroVector;
 	const FStructProperty* MotionMatchingNodeProperty = nullptr;
 };

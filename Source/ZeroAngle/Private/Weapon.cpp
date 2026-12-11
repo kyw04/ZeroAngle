@@ -1,6 +1,8 @@
 #include "Weapon.h"
 
 #include "Components/StaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Animation/AnimSequence.h"
 #include "WeaponData.h"
 
 AWeapon::AWeapon()
@@ -18,6 +20,11 @@ AWeapon::AWeapon()
 		Mesh->SetStaticMesh(Cube.Object);
 		Mesh->SetRelativeScale3D(FVector(0.5f, 0.08f, 0.18f));
 	}
+
+	SkelMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("SkelMesh"));
+	SkelMesh->SetupAttachment(Mesh);
+	SkelMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SkelMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 
 	Slide = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Slide"));
 	Slide->SetupAttachment(Mesh);
@@ -72,6 +79,13 @@ void AWeapon::SetSlideTarget(float NewTarget, float TravelTime)
 
 void AWeapon::RefreshAmmoVisuals()
 {
+	// 스켈레탈 총: 재장전 애니메이션의 첫 프레임을 기본 자세로 둔다.
+	// 이 애니메이션은 루트 본이 100배로 들어 있어 총 메시 컴포넌트 스케일 0.01과 한 쌍이다(BP에서 설정).
+	// 자세를 애니메이션으로 고정하지 않으면 기본 자세(스케일 1)에서 재생 중에만 100배로 커진다.
+	if (!bSkelReloading && UsesSkelReload(1.f) && SkelMesh->AnimationData.AnimToPlay != Data->WeaponReloadAnim)
+	{
+		ResetSkelPose();
+	}
 	if (!bReloadAnimating)
 	{
 		TopRound->SetVisibility(AmmoInMag > 0);
@@ -96,8 +110,36 @@ void AWeapon::PlayFireEffects()
 	TopRound->SetVisibility(AmmoInMag > 0);
 }
 
+bool AWeapon::UsesSkelReload(float Duration) const
+{
+	return Duration > KINDA_SMALL_NUMBER && SkelMesh && SkelMesh->GetSkeletalMeshAsset()
+		&& Data && Data->WeaponReloadAnim;
+}
+
+void AWeapon::ResetSkelPose()
+{
+	if (SkelMesh && SkelMesh->GetSkeletalMeshAsset())
+	{
+		// 재생을 멈추고 첫 프레임(탄창이 꽂힌 기본 자세)으로 되돌린다
+		if (Data && Data->WeaponReloadAnim)
+		{
+			SkelMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+			SkelMesh->SetAnimation(Data->WeaponReloadAnim);
+		}
+		SkelMesh->Stop();
+		SkelMesh->SetPosition(0.f, false);
+	}
+}
+
 void AWeapon::PlayReloadAnimation(float Duration)
 {
+	if (UsesSkelReload(Duration))
+	{
+		bSkelReloading = true;
+		SkelMesh->PlayAnimation(Data->WeaponReloadAnim, false);
+		SkelMesh->SetPlayRate(Data->WeaponReloadAnim->GetPlayLength() / Duration);
+		return;
+	}
 	if (!Magazine->GetStaticMesh() || Duration <= KINDA_SMALL_NUMBER)
 	{
 		return;
@@ -111,6 +153,11 @@ void AWeapon::PlayReloadAnimation(float Duration)
 
 void AWeapon::StopReloadAnimation()
 {
+	if (bSkelReloading)
+	{
+		bSkelReloading = false;
+		ResetSkelPose();
+	}
 	bReloadAnimating = false;
 	Magazine->SetVisibility(true);
 	Magazine->SetRelativeLocation(MagazineSeatLocation);

@@ -65,6 +65,26 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Effects)
 	float FireShake = 0.4f;
 
+	// 캐릭터 애니메이션 (비워 두면 재생하지 않는다). 발사 몽타주는 가산(additive)으로 상체 반동만 얹는다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Animation)
+	TObjectPtr<class UAnimMontage> FireMontage;
+
+	// 앉아서 쏠 때의 발사 몽타주. 비어 있으면 FireMontage를 쓴다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Animation)
+	TObjectPtr<class UAnimMontage> CrouchFireMontage;
+
+	// 총 자체(스켈레탈 메시)가 재생하는 재장전 애니메이션. 총 스켈레톤용이다.
+	// 비워 두면 코드로 탄창을 움직이는 기존 연출을 쓴다. ReloadTime에 맞춰 재생 속도를 바꾼다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Animation)
+	TObjectPtr<class UAnimSequence> WeaponReloadAnim;
+
+	// 재장전 몽타주. ReloadTime에 맞춰 재생 속도를 바꾼다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Animation)
+	TObjectPtr<class UAnimMontage> ReloadMontage;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Animation)
+	TObjectPtr<class UAnimMontage> EquipMontage;
+
 	// 장착하지 않았을 때 붙는 소켓
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FName HolsterSocket = TEXT("back_weapon");

@@ -15,6 +15,8 @@
 #include "Modules/ModuleManager.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimInstance.h"
+#include "PlayerAnim.h"
+#include "Weapon.h"
 
 namespace
 {
@@ -431,6 +433,162 @@ namespace
 			}
 		}
 	}
+
+	// 견착 후 카메라 Pitch를 <각도>로 맞추고, 1.5초 동안 0.25초마다 총구-조준점 오차와 상체 보정을 로그에 남긴다.
+	// za.TestAimPitch <Pitch> [모드: 0=견착, 1=정조준, 2=해제] [웅크림 0/1]
+	void TestAimPitch(const TArray<FString>& Args, UWorld* World)
+	{
+		ATPSPlayer* Player = FindPlayer(World);
+		APlayerController* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
+		if (!PC)
+			return;
+		const float Pitch = Args.Num() > 0 ? FCString::Atof(*Args[0]) : 0.0f;
+		const int32 Mode = Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 0;
+		const bool bCrouch = Args.Num() > 2 && FCString::Atoi(*Args[2]) != 0;
+		StartAim(Player, bCrouch);
+		if (UPlayerWeaponComponent* Weapon = Player->GetWeaponComp())
+			Weapon->SetAimState(Mode == 1 ? EAimState::ADS : Mode == 2 ? EAimState::None : EAimState::Shoulder);
+		FRotator Rot = PC->GetControlRotation();
+		Rot.Pitch = Pitch;
+		PC->SetControlRotation(Rot);
+		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		for (int32 i = 1; i <= 6; ++i)
+		{
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, Pitch, i](float)
+			{
+				const ATPSPlayer* P = WeakPlayer.Get();
+				const UPlayerAnim* Anim = P && P->GetMesh() ? Cast<UPlayerAnim>(P->GetMesh()->GetAnimInstance()) : nullptr;
+				if (Anim)
+				{
+					UE_LOG(LogTemp, Display, TEXT("[AimPitch] 목표=%.0f t=%.2f 오차 Yaw=%.2f Pitch=%.2f 알파=%.2f 본회전=%s"),
+						Pitch, i * 0.25f, Anim->DebugAimError.X, Anim->DebugAimError.Y, Anim->AimSpineAlpha,
+						*Anim->AimSpineRotation.ToCompactString());
+				}
+				return false;
+			}), i * 0.25f);
+		}
+	}
+
+	// 이동하며 카메라를 돌릴 때 허리 비틀림을 0.1초마다 로그에 남긴다.
+	// 골반→가슴(spine_05), 가슴→머리의 Yaw 차이(도, 컴포넌트 공간)와 척추 보정값. 비틀림이 크면 허리가 꺾여 보인다.
+	// za.TestAimTwist <이동 각도> <이동 초> <카메라 회전 각도> <회전 초> [pitch]
+	void TestAimTwist(const TArray<FString>& Args, UWorld* World)
+	{
+		ATPSPlayer* Player = FindPlayer(World);
+		APlayerController* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
+		if (!PC || Args.Num() < 4)
+			return;
+		if (Args.Num() > 4)
+		{
+			FRotator Rot = PC->GetControlRotation();
+			Rot.Pitch = FCString::Atof(*Args[4]);
+			PC->SetControlRotation(Rot);
+		}
+		// 출발 전 정지 자세에서 골반→가슴 상대 회전을 기준으로 잡고, 이후 그 기준에서 벗어난 각도(허리가 비틀린 양)를 잰다
+		const USkeletalMeshComponent* Mesh0 = Player->GetMesh();
+		auto Rel = [](const USkeletalMeshComponent* Mesh)
+		{
+			return Mesh->GetSocketTransform(TEXT("pelvis"), RTS_Component).GetRotation().Inverse()
+				* Mesh->GetSocketTransform(TEXT("spine_05"), RTS_Component).GetRotation();
+		};
+		const FQuat Base = Rel(Mesh0);
+		TestAimMove({ Args[0], Args[1] }, World);
+		TestAimTurn({ Args[2], Args[3] }, World);
+		const float Duration = FCString::Atof(*Args[1]) + 1.0f;
+		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		auto Elapsed = MakeShared<float>(0.0f);
+		auto Next = MakeShared<float>(0.0f);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, Elapsed, Next, Duration, Base, Rel](float Dt)
+		{
+			const ATPSPlayer* P = WeakPlayer.Get();
+			const USkeletalMeshComponent* Mesh = P ? P->GetMesh() : nullptr;
+			const UPlayerAnim* Anim = Mesh ? Cast<UPlayerAnim>(Mesh->GetAnimInstance()) : nullptr;
+			if (!Anim)
+				return false;
+			*Elapsed += Dt;
+			if (*Elapsed >= *Next)
+			{
+				*Next += 0.1f;
+				const FQuat Delta = Base.Inverse() * Rel(Mesh);
+				FVector Axis; float Angle;
+				Delta.ToAxisAndAngle(Axis, Angle);
+				const float Deg = FMath::RadiansToDegrees(FMath::UnwindRadians(Angle));
+				// 골반 본 기준 회전 성분: X=척추 길이 방향 축 돌림(비틀림), Y·Z=앞뒤·옆 꺾임
+				const FRotator R = Delta.Rotator();
+				UE_LOG(LogTemp, Display, TEXT("[Twist] t=%.1f 전체=%.1f 축돌림(X)=%.1f Y꺾임=%.1f Z꺾임=%.1f 루트지연=%.1f 보정=%s 총구오차 Yaw=%.1f Pitch=%.1f"),
+					*Elapsed, Deg, R.Roll, R.Pitch, R.Yaw, Anim->RootBoneYawOffset, *Anim->AimSpineRotation.ToCompactString(),
+					Anim->DebugAimError.X, Anim->DebugAimError.Y);
+			}
+			return *Elapsed < Duration;
+		}), 0.0f);
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs TestAimTwistCmd(
+		TEXT("za.TestAimTwist"),
+		TEXT("PIE: 이동하며 카메라를 돌릴 때 골반→가슴→머리 Yaw 비틀림을 기록한다. <이동 각도> <이동 초> <회전 각도> <회전 초> [pitch]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestAimTwist));
+
+	// PIE: 재장전을 시작하고 0.25초마다 총 스켈레탈 메시와 캐릭터 몽타주 상태를 기록한다.
+	void TestReload(const TArray<FString>& Args, UWorld* World)
+	{
+		ATPSPlayer* Player = FindPlayer(World);
+		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
+		if (!Weapon)
+			return;
+		if (AWeapon* Gun = Weapon->GetCurrentWeapon())
+		{
+			Gun->AmmoInMag = FMath::Min(Gun->AmmoInMag, 5); // 가득 차 있으면 재장전이 무시된다
+			Gun->RefreshAmmoVisuals();
+		}
+		Weapon->Reload();
+		TSharedPtr<float> Elapsed = MakeShared<float>(0.f);
+		TWeakObjectPtr<ATPSPlayer> WeakPlayer = Player;
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Elapsed, WeakPlayer](float Dt)
+		{
+			*Elapsed += Dt;
+			static float Next = 0.f;
+			if (*Elapsed < Next)
+				return true;
+			Next = *Elapsed + 0.25f;
+			const ATPSPlayer* P = WeakPlayer.Get();
+			const UPlayerWeaponComponent* W = P ? P->GetWeaponComp() : nullptr;
+			if (!W)
+				return false;
+			UAnimInstance* Anim = P->GetMesh()->GetAnimInstance();
+			UE_LOG(LogTemp, Display, TEXT("[Reload] t=%.2f 재장전중=%d 몽타주=%s"), *Elapsed, W->IsReloading(),
+				Anim && Anim->GetCurrentActiveMontage() ? *Anim->GetCurrentActiveMontage()->GetName() : TEXT("없음"));
+			// 총 스켈레탈 메시: 본별 컴포넌트 공간 스케일과 컴포넌트 스케일 (장전 중 총이 커지는 문제 추적용)
+			if (const AWeapon* Gun = W->GetCurrentWeapon())
+			{
+				if (const USkeletalMeshComponent* GunMesh = Gun->FindComponentByClass<USkeletalMeshComponent>())
+				{
+					FString Scales;
+					const TArray<FTransform>& Bones = GunMesh->GetComponentSpaceTransforms();
+					for (int32 i = 0; i < Bones.Num(); ++i)
+						Scales += FString::Printf(TEXT(" %s=(%.3f,%.3f,%.3f)"), *GunMesh->GetBoneName(i).ToString(),
+							Bones[i].GetScale3D().X, Bones[i].GetScale3D().Y, Bones[i].GetScale3D().Z);
+					UE_LOG(LogTemp, Display, TEXT("[Reload] 총 컴포넌트스케일=%s 본스케일:%s 재생=%.2f"),
+						*GunMesh->GetComponentScale().ToString(), *Scales, GunMesh->GetPosition());
+				}
+			}
+			if (*Elapsed > 3.f)
+			{
+				Next = 0.f;
+				return false;
+			}
+			return true;
+		}));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs TestReloadCmd(
+		TEXT("za.TestReload"),
+		TEXT("PIE: 재장전을 시작하고 상태를 로그에 남긴다."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestReload));
+
+	FAutoConsoleCommandWithWorldAndArgs TestAimPitchCmd(
+		TEXT("za.TestAimPitch"),
+		TEXT("PIE: 견착 후 카메라 Pitch를 맞추고 총구-조준점 오차를 로그에 남긴다. <Pitch> [0=견착 1=정조준 2=해제] [웅크림 0/1]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestAimPitch));
 
 	FAutoConsoleCommandWithWorldAndArgs TestAimStopBatchCmd(
 		TEXT("za.TestAimStopBatch"),

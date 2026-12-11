@@ -16,6 +16,9 @@
 #include "PoseSearch/AnimNode_MotionMatching.h"
 #include "PoseSearch/MotionMatchingAnimNodeLibrary.h"
 #include "Animation/AnimSequenceBase.h"
+#include "Camera/CameraComponent.h"
+#include "AnimationRuntime.h"
+#include "Engine/World.h"
 
 static TAutoConsoleVariable<float> CVarLocomotionLogInterval(
 	TEXT("za.LocoLogInterval"),
@@ -425,6 +428,90 @@ void UPlayerAnim::UpdateLocomotionDebug()
 		Result.SearchCost, FootHeightGap, FootPlantCount);
 }
 
+void UPlayerAnim::UpdateAimSpine(float DeltaSeconds)
+{
+	const ATPSPlayer* Player = Cast<ATPSPlayer>(Character);
+	const UPlayerWeaponComponent* WeaponComp = Player ? Player->GetWeaponComp() : nullptr;
+	const AWeapon* Weapon = WeaponComp ? WeaponComp->GetCurrentWeapon() : nullptr;
+	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
+	const UCameraComponent* Camera = Player ? Player->GetCamera() : nullptr;
+	const bool bActive = bIsAiming && Weapon && Mesh && Camera && !WeaponComp->IsSwitching();
+
+	AimSpineAlpha = FMath::FInterpTo(AimSpineAlpha, bActive ? 1.0f : 0.0f, DeltaSeconds, AimSpineBlendSpeed);
+	if (!bActive)
+	{
+		// 다 풀리면 보정을 지워 다음 조준을 0에서 시작한다
+		if (AimSpineAlpha < 0.01f)
+		{
+			AimSpineAlpha = 0.0f;
+			AimCorrection = FVector2D::ZeroVector;
+			AimSpineRotation = FRotator::ZeroRotator;
+		}
+		return;
+	}
+
+	// 조준점: 카메라에서 정면으로 쏜 트레이스가 닿는 곳 (사격 판정과 같은 기준)
+	const FVector CamLoc = Camera->GetComponentLocation();
+	const FVector CamDir = Camera->GetForwardVector();
+	const float Range = Weapon->GetData() ? Weapon->GetData()->Range : 10000.0f;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(AimSpine), false, Player);
+	Params.AddIgnoredActor(Weapon);
+	FHitResult Hit;
+	FVector AimPoint = CamLoc + CamDir * Range;
+	if (GetWorld()->LineTraceSingleByChannel(Hit, CamLoc, AimPoint, ECC_Visibility, Params))
+		AimPoint = Hit.ImpactPoint;
+
+	const FTransform Muzzle = Weapon->GetMuzzleTransform();
+	const FVector MuzzleLoc = Muzzle.GetLocation();
+	// 벽에 붙어 조준점이 너무 가까우면 상체가 크게 꺾이므로 카메라 정면으로 일정 거리 밀어 둔다
+	const float MinFromCamera = FVector::Dist(CamLoc, MuzzleLoc) + AimMinDistance;
+	if (FVector::Dist(CamLoc, AimPoint) < MinFromCamera)
+		AimPoint = CamLoc + CamDir * MinFromCamera;
+
+	// 컴포넌트 공간에서 총구 방향(지난 포즈)과 원하는 방향을 비교한다
+	const FQuat CompQuat = Mesh->GetComponentQuat();
+	const FVector Barrel = CompQuat.UnrotateVector(Muzzle.GetUnitAxis(EAxis::X));
+	const FVector Desired = CompQuat.UnrotateVector((AimPoint - MuzzleLoc).GetSafeNormal());
+	const float YawError = FMath::FindDeltaAngleDegrees(
+		FMath::RadiansToDegrees(FMath::Atan2(Barrel.Y, Barrel.X)),
+		FMath::RadiansToDegrees(FMath::Atan2(Desired.Y, Desired.X)));
+	const float PitchError = FMath::RadiansToDegrees(
+		FMath::Asin(FMath::Clamp(Desired.Z, -1.0, 1.0)) - FMath::Asin(FMath::Clamp(Barrel.Z, -1.0, 1.0)));
+	DebugAimError = FVector2D(YawError, PitchError);
+
+	// 블렌드 중엔 보정이 AimSpineAlpha만큼만 들어가므로 그만큼 나눠 쌓는다 (안 그러면 블렌드가 끝날 때 넘친다)
+	const float Gain = (1.0f - FMath::Exp(-AimCorrectionSpeed * DeltaSeconds)) / FMath::Max(AimSpineAlpha, 0.25f);
+	AimCorrection.X = FMath::Clamp(AimCorrection.X + YawError * Gain, -AimSpineMaxYaw, AimSpineMaxYaw);
+	AimCorrection.Y = FMath::Clamp(AimCorrection.Y + PitchError * Gain, -AimSpineMaxPitch, AimSpineMaxPitch);
+
+	// 숙이기/젖히기는 각 척추 본의 '옆' 축(본 공간)으로 건다. ABP의 ModifyBone 노드는 본 공간(BoneSpace)이다.
+	// 컴포넌트 공간의 고정 축으로 걸면 화면을 빠르게 돌려 상체가 비틀려 있을 때 그 축이 비스듬해져 허리가 옆으로 꺾인다.
+	// 본 공간 축은 상체와 함께 돌아가므로 어떤 비틀림에서도 앞뒤로만 굽는다.
+	const int32 NumBones = FMath::Max(1, AimSpineBoneCount);
+	// 참조 자세에서 몸 오른쪽 수평축이 척추 본의 어느 로컬 축인지 구한다 (척추 본들은 축 배치가 같다)
+	const int32 RefIndex = Mesh->GetBoneIndex(FName(TEXT("spine_03")));
+	if (RefIndex == INDEX_NONE || !Mesh->GetSkinnedAsset())
+		return;
+	const FTransform RefTM = FAnimationRuntime::GetComponentSpaceTransformRefPose(Mesh->GetSkinnedAsset()->GetRefSkeleton(), RefIndex);
+	// 컴포넌트 공간에서 캐릭터 정면 (메시는 액터에 붙어 있어 이 관계는 고정이다)
+	const FVector CompForward = CompQuat.UnrotateVector(Player->GetActorForwardVector()).GetSafeNormal2D();
+	const FVector Local = RefTM.GetRotation().UnrotateVector(FVector::CrossProduct(CompForward, FVector::UpVector));
+	// 좌우는 척추 길이 방향 축으로 돌린다(몸통 비틀기). 옆으로 꺾지 않고 총열을 조준선에 맞춘다
+	const FVector LocalUp = RefTM.GetRotation().UnrotateVector(FVector::UpVector);
+	const auto SnapAxis = [](const FVector& V)
+	{
+		const FVector A = V.GetAbs();
+		if (A.X >= A.Y && A.X >= A.Z)	return FVector(FMath::Sign(V.X), 0, 0);
+		if (A.Y >= A.Z)					return FVector(0, FMath::Sign(V.Y), 0);
+		return FVector(0, 0, FMath::Sign(V.Z));
+	};
+	const FVector LateralAxis = SnapAxis(Local);
+	const FVector TwistAxis = SnapAxis(LocalUp);
+	const FQuat PitchQuat(LateralAxis, FMath::DegreesToRadians(AimCorrection.Y / NumBones));
+	const FQuat TwistQuat(TwistAxis, FMath::DegreesToRadians(AimCorrection.X / NumBones));
+	AimSpineRotation = (PitchQuat * TwistQuat).Rotator();
+}
+
 void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
@@ -465,6 +552,7 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 		if (Weapon && Weapon->GetData())
 			WeaponAnimSet = Weapon->GetData()->AnimSet;
 	}
+	UpdateAimSpine(DeltaSeconds);
 
 	if (LocomotionChooser)
 	{

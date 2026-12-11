@@ -51,6 +51,11 @@ protected:
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<class UStaticMeshComponent> Slide;
 
+	// 스켈레탈 총 메시(몸체·슬라이드·탄창 본). 메시를 지정하면 재장전 애니메이션을 이것으로 재생한다.
+	// 쓸 때는 위의 스태틱 메시(Mesh·Slide·Magazine·TopRound)를 비운다.
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<class USkeletalMeshComponent> SkelMesh;
+
 	// 분리되는 탄창. 메시와 꽂힌 위치는 블루프린트에서 지정한다.
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<class UStaticMeshComponent> Magazine;
@@ -96,6 +101,9 @@ protected:
 
 private:
 	void UpdateTickEnabled();
+	bool UsesSkelReload(float Duration) const;
+	void ResetSkelPose();
+	bool bSkelReloading = false;
 	void SetSlideTarget(float NewTarget, float TravelTime);
 
 	FVector MagazineSeatLocation = FVector::ZeroVector;
