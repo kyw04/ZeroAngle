@@ -149,6 +149,10 @@ static TAutoConsoleVariable<float> CVarAimMoveRotationErrorRate(
 	TEXT("za.AimMoveRotationErrorRate"),
 	180.0f,
 	TEXT("조준 이동을 시작했을 때 몸 지연 한도를 줄이는 속도(도/초). 한 번에 줄이면 몸이 툭 돈다."));
+static TAutoConsoleVariable<float> CVarAimIdleMaxRotationError(
+	TEXT("za.AimIdleMaxRotationError"),
+	15.0f,
+	TEXT("조준 중 제자리에서 몸이 카메라보다 늦을 수 있는 최대 각도(도). 작을수록 몸이 바로 따라 돌아 허리 비틀림이 적다. AimTurnStartYaw(25)보다 작으면 제자리 돌기 스텝은 나오지 않는다(스텝이 골반을 휘둘러 허리가 크게 비틀린다)."));
 static TAutoConsoleVariable<float> CVarAimStopAlignRate(
 	TEXT("za.AimStopAlignRate"),
 	150.0f,
@@ -697,6 +701,12 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 			// 지금 한도에서 줄인다. 루트 각도(RootBoneYawOffset)에는 워핑이 루트를 돌린 몫(이동하며 돌 때 7° 안팎)이 섞여 있어
 			// 그 값에서 시작하면 실제 몸 지연(예: 21°)보다 한도가 작아져 첫 프레임에 몸이 7~8°씩 당겨져 몸 전체가 툭 돈다.
 			*MaxRotationError = FMath::Max(0.0f, *MaxRotationError - CVarAimStopAlignRate.GetValueOnGameThread() * DeltaSeconds);
+		}
+		else if (bIsAiming)
+		{
+			// 제자리 조준: 몸 지연을 줄여 상체 보정만으로 총열을 조준선에 맞출 수 있게 한다 (지금 지연에서 서서히)
+			*MaxRotationError = FMath::Max(CVarAimIdleMaxRotationError.GetValueOnGameThread(),
+				From - CVarAimMoveRotationErrorRate.GetValueOnGameThread() * DeltaSeconds);
 		}
 		else
 		{
