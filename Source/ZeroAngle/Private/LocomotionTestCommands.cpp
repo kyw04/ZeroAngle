@@ -18,6 +18,8 @@
 #include "PlayerAnim.h"
 #include "Weapon.h"
 #include "Camera/CameraComponent.h"
+#include "PlayerMoveComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 
 namespace
 {
@@ -264,13 +266,22 @@ namespace
 			// 총열이 조준선에서 얼마나 벗어났는지 0.1초마다 남긴다 (돌리는 중 + 끝난 뒤 1초)
 			if (*Elapsed >= *NextLog && *Elapsed < Duration + 2.0f)
 			{
-				*NextLog += 0.1f;
+				*NextLog += 0.05f;
 				const ATPSPlayer* P = Cast<ATPSPlayer>(C->GetPawn());
 				const UPlayerAnim* Anim = P && P->GetMesh() ? Cast<UPlayerAnim>(P->GetMesh()->GetAnimInstance()) : nullptr;
 				if (Anim)
 				{
 					// 보이는 몸 방향: 루트 본 Yaw (메시가 -90 돌아 붙어 있어 +90 보정)
 					const float RootYaw = P->GetMesh()->GetBoneTransform(0).Rotator().Yaw + 90.f;
+					// 총구·카메라 Yaw 변화 속도(도/초): 총구 속도가 0에 가까운데 카메라는 돌고 있으면 총이 멈춘 것
+					const AWeapon* Gun = P->GetWeaponComp() ? P->GetWeaponComp()->GetCurrentWeapon() : nullptr;
+					const float MuzzleYaw = Gun ? Gun->GetMuzzleTransform().Rotator().Yaw : 0.f;
+					const float CamYaw = C->GetControlRotation().Yaw;
+					static float LastMuzzleYaw = 0.f, LastCamYaw = 0.f, LastT = -1.f;
+					const float DtLog = (LastT >= 0.f && *Elapsed > LastT) ? *Elapsed - LastT : 0.f;
+					const float MuzzleRate = DtLog > 0.f ? FMath::FindDeltaAngleDegrees(LastMuzzleYaw, MuzzleYaw) / DtLog : 0.f;
+					const float CamRate = DtLog > 0.f ? FMath::FindDeltaAngleDegrees(LastCamYaw, CamYaw) / DtLog : 0.f;
+					LastMuzzleYaw = MuzzleYaw; LastCamYaw = CamYaw; LastT = *Elapsed;
 					// 허리가 옆으로 기운 각도: 골반→목 벡터가 루트(보이는 몸) 기준 좌우로 기운 정도 (+ = 오른쪽)
 					const FTransform RootTM = P->GetMesh()->GetBoneTransform(0);
 					const FVector Spine = P->GetMesh()->GetBoneLocation(TEXT("neck_01")) - P->GetMesh()->GetBoneLocation(TEXT("pelvis"));
@@ -282,11 +293,11 @@ namespace
 					const float ShoulderRoll = FMath::RadiansToDegrees(FMath::Atan2(-Shoulders.Z, Shoulders.Size2D()));
 					const FVector Hips = P->GetMesh()->GetBoneLocation(TEXT("thigh_r")) - P->GetMesh()->GetBoneLocation(TEXT("thigh_l"));
 					const float ChestTwist = FMath::FindDeltaAngleDegrees(FMath::RadiansToDegrees(FMath::Atan2(Hips.Y, Hips.X)), FMath::RadiansToDegrees(FMath::Atan2(Shoulders.Y, Shoulders.X)));
-					UE_LOG(LogTemp, Display, TEXT("[AimTurn] t=%.2f 오차 Yaw=%.1f Pitch=%.1f 척추총각=%.1f 옆기울기=%.1f 어깨기울기=%.1f 가슴비틀림=%.1f 알파=%.2f 속도=%.0f 한도=%.0f 캡슐-카메라=%.1f 루트-카메라=%.1f"),
+					UE_LOG(LogTemp, Display, TEXT("[AimTurn] t=%.2f 오차 Yaw=%.1f Pitch=%.1f 척추총각=%.1f 옆기울기=%.1f 어깨기울기=%.1f 가슴비틀림=%.1f 알파=%.2f 속도=%.0f 한도=%.0f 캡슐-카메라=%.1f 루트-카메라=%.1f 클립=%s 총구Yaw속도=%.0f 카메라Yaw속도=%.0f"),
 						*Elapsed, Anim->DebugAimError.X, Anim->DebugAimError.Y, FMath::RadiansToDegrees(Anim->AimSpineRotation.Quaternion().GetAngle()) * Anim->AimSpineBoneCount, SideLean, ShoulderRoll, ChestTwist,
 						Anim->AimSpineAlpha, Anim->AimCorrectionSpeed, Anim->AimSpineMaxYaw,
 						FMath::FindDeltaAngleDegrees(C->GetControlRotation().Yaw, P->GetActorRotation().Yaw),
-						FMath::FindDeltaAngleDegrees(C->GetControlRotation().Yaw, RootYaw));
+						FMath::FindDeltaAngleDegrees(C->GetControlRotation().Yaw, RootYaw), *GetNameSafe(Anim->DebugSelectedAnim), MuzzleRate, CamRate);
 				}
 			}
 			const float Prev = FMath::Clamp(*Elapsed / Duration, 0.0f, 1.0f);
@@ -513,6 +524,124 @@ namespace
 		}
 	}
 
+	// 허리 비틀림: 어깨선(clavicle_l→clavicle_r)의 Yaw가 하체(루트) 방향에서 벗어난 각도(도)
+	float WaistTwist(const ATPSPlayer* P)
+	{
+		const USkeletalMeshComponent* M = P->GetMesh();
+		const FVector Shoulders = M->GetBoneLocation(TEXT("clavicle_r")) - M->GetBoneLocation(TEXT("clavicle_l"));
+		const float RootYaw = M->GetBoneTransform(0).Rotator().Yaw + 90.f;
+		return FMath::FindDeltaAngleDegrees(RootYaw + 90.f, Shoulders.Rotation().Yaw);
+	}
+
+	// 견착을 켜는 즉시 카메라를 <도/초>로 <초> 동안 돌리고, 매 프레임 카메라·캡슐·보이는 몸(루트)·총구의 Yaw 회전 속도를 남긴다.
+	// 어느 하나가 잠깐 0 가까이 떨어지면 그 순간 "멈췄다 이어 가는" 것이다. za.TestAimStartTurn <도/초> <초> [조준 0=이미 견착 중 1=지금 켬]
+	void TestAimStartTurn(const TArray<FString>& Args, UWorld* World)
+	{
+		ATPSPlayer* Player = FindPlayer(World);
+		APlayerController* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
+		if (!PC || !Player->GetWeaponComp())
+			return;
+		const float Rate = Args.Num() > 0 ? FCString::Atof(*Args[0]) : 90.f;
+		const float Dur = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 1.f;
+		const bool bStartAimNow = Args.Num() < 3 || FCString::Atoi(*Args[2]) != 0;
+		if (bStartAimNow)
+			Player->GetWeaponComp()->SetAimState(EAimState::Shoulder);
+		struct FPrev { bool bValid = false; float Cam = 0, Cap = 0, Root = 0, Muzzle = 0; float T = 0; FQuat Chest = FQuat::Identity, Head = FQuat::Identity; };
+		TSharedRef<FPrev> Prev = MakeShared<FPrev>();
+		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		UE_LOG(LogTemp, Display, TEXT("[StartTurn] 시작 속도=%.0f 시간=%.2f"), Rate, Dur);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, Prev, Rate, Dur](float Dt)
+		{
+			ATPSPlayer* P = WeakPlayer.Get();
+			APlayerController* C = P ? Cast<APlayerController>(P->GetController()) : nullptr;
+			if (!C)
+				return false;
+			if (Prev->T < Dur)
+			{
+				FRotator R = C->GetControlRotation();
+				R.Yaw += Rate * Dt;
+				C->SetControlRotation(R);
+			}
+			const AWeapon* Gun = P->GetWeaponComp()->GetCurrentWeapon();
+			const float Cam = C->GetControlRotation().Yaw;
+			const float Cap = P->GetActorRotation().Yaw;
+			const float Root = P->GetMesh()->GetBoneTransform(0).Rotator().Yaw + 90.f;
+			const float Muzzle = Gun ? Gun->GetMuzzleTransform().Rotator().Yaw : 0.f;
+			// 가슴·머리의 회전 속도(축 무관, 도/초). 카메라와 같은 속도로 고르면 상체가 흔들리지 않는 것
+			const FQuat Chest = P->GetMesh()->GetBoneQuaternion(TEXT("spine_05"));
+			const FQuat Head = P->GetMesh()->GetBoneQuaternion(TEXT("head"));
+			const UPlayerAnim* Anim = Cast<UPlayerAnim>(P->GetMesh()->GetAnimInstance());
+			const FVector Torso = P->GetMesh()->GetBoneLocation(TEXT("neck_01")) - P->GetMesh()->GetBoneLocation(TEXT("pelvis"));
+			const float SideLean = FMath::RadiansToDegrees(FMath::Atan2(FVector::DotProduct(Torso, FRotator(0.f, Root, 0.f).RotateVector(FVector::RightVector)), Torso.Z));
+			if (Prev->bValid && Dt > 0.f)
+			{
+				auto R = [Dt](float A, float B) { return FMath::FindDeltaAngleDegrees(A, B) / Dt; };
+				UE_LOG(LogTemp, Display, TEXT("[StartTurn] t=%.3f 카메라=%.0f 캡슐=%.0f 몸=%.0f 총구=%.0f 가슴=%.0f 머리=%.0f (도/초) | 총열오차 Yaw=%.1f 알파=%.2f 몸지연=%.1f 옆꺾임=%.1f 비틀림=%.0f 클립=%s"),
+					Prev->T, R(Prev->Cam, Cam), R(Prev->Cap, Cap), R(Prev->Root, Root), R(Prev->Muzzle, Muzzle),
+					FMath::RadiansToDegrees(Prev->Chest.AngularDistance(Chest)) / Dt, FMath::RadiansToDegrees(Prev->Head.AngularDistance(Head)) / Dt,
+					Anim ? Anim->DebugAimError.X : 0.f, Anim ? Anim->AimSpineAlpha : 0.f, FMath::FindDeltaAngleDegrees(Cam, Root), SideLean, WaistTwist(P),
+					Anim ? *GetNameSafe(Anim->DebugSelectedAnim) : TEXT("-"));
+			}
+			Prev->bValid = true; Prev->Cam = Cam; Prev->Cap = Cap; Prev->Root = Root; Prev->Muzzle = Muzzle; Prev->Chest = Chest; Prev->Head = Head;
+			Prev->T += Dt;
+			return Prev->T < Dur + 0.6f;
+		}));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs TestAimStartTurnCmd(
+		TEXT("za.TestAimStartTurn"),
+		TEXT("PIE: za.TestAimStartTurn <도/초> <초> [1=지금 견착 켬] — 매 프레임 카메라·캡슐·몸·총구 회전 속도를 기록한다."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestAimStartTurn));
+
+	// 조준 없이(지향) 카메라 Yaw를 <각도>만큼 돌린 뒤 한 발 쏜다. 0.05초마다 1.5초 동안 몸-카메라 Yaw 차이와 지향 자세 여부를 남긴다.
+	// za.TestHipFire <각도> [Pitch]
+	void TestHipFire(const TArray<FString>& Args, UWorld* World)
+	{
+		ATPSPlayer* Player = FindPlayer(World);
+		APlayerController* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
+		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
+		if (!PC || !Weapon)
+			return;
+		Weapon->SetAimState(EAimState::None);
+		FRotator Rot = PC->GetControlRotation();
+		Rot.Yaw = Player->GetActorRotation().Yaw + (Args.Num() > 0 ? FCString::Atof(*Args[0]) : 90.f);
+		if (Args.Num() > 1)
+			Rot.Pitch = FCString::Atof(*Args[1]);
+		PC->SetControlRotation(Rot);
+		Weapon->StartFire();
+		Weapon->StopFire();
+		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		TSharedRef<float> Elapsed = MakeShared<float>(0.f);
+		TSharedRef<float> NextLog = MakeShared<float>(0.f);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, Elapsed, NextLog](float Dt)
+		{
+			ATPSPlayer* P = WeakPlayer.Get();
+			const APlayerController* C = P ? Cast<APlayerController>(P->GetController()) : nullptr;
+			if (!C)
+				return false;
+			*Elapsed += Dt;
+			if (*Elapsed >= *NextLog)
+			{
+				*NextLog += 0.05f;
+				const UPlayerAnim* Anim = P->GetMesh() ? Cast<UPlayerAnim>(P->GetMesh()->GetAnimInstance()) : nullptr;
+				UE_LOG(LogTemp, Display, TEXT("[HipFire] t=%.2f 비틀림=%.0f 옆꺾임=%.1f 몸-카메라 Yaw=%.1f 지향자세=%d 탄=%d 상체알파=%.2f 총열오차 Yaw=%.1f Pitch=%.1f 보이는몸-카메라=%.1f 클립=%s 카메라위치=(%.1f,%.1f,%.1f)"),
+					*Elapsed, WaistTwist(P), FMath::RadiansToDegrees(FMath::Atan2(FVector::DotProduct(P->GetMesh()->GetBoneLocation(TEXT("neck_01")) - P->GetMesh()->GetBoneLocation(TEXT("pelvis")), FRotator(0.f, P->GetMesh()->GetBoneTransform(0).Rotator().Yaw + 90.f, 0.f).RotateVector(FVector::RightVector)), (P->GetMesh()->GetBoneLocation(TEXT("neck_01")) - P->GetMesh()->GetBoneLocation(TEXT("pelvis"))).Z)),
+						FMath::FindDeltaAngleDegrees(C->GetControlRotation().Yaw, P->GetActorRotation().Yaw),
+					P->GetWeaponComp()->IsHipAiming() ? 1 : 0, P->GetWeaponComp()->GetCurrentWeapon() ? P->GetWeaponComp()->GetCurrentWeapon()->AmmoInMag : -1,
+					Anim ? Anim->AimSpineAlpha : -1.f, Anim ? Anim->DebugAimError.X : 0.f, Anim ? Anim->DebugAimError.Y : 0.f,
+					FMath::FindDeltaAngleDegrees(C->GetControlRotation().Yaw, P->GetMesh()->GetBoneTransform(0).Rotator().Yaw + 90.f),
+					Anim ? *GetNameSafe(Anim->DebugSelectedAnim) : TEXT("-"),
+					P->GetCamera()->GetComponentLocation().X, P->GetCamera()->GetComponentLocation().Y, P->GetCamera()->GetComponentLocation().Z);
+			}
+			return *Elapsed < 1.5f;
+		}));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs TestHipFireCmd(
+		TEXT("za.TestHipFire"),
+		TEXT("PIE: za.TestHipFire <각도> [Pitch] — 조준 없이 카메라를 돌리고 한 발 쏜 뒤 몸이 돌아오는지 기록한다."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestHipFire));
+
 	// 견착 상태로 카메라 Pitch를 <시작>부터 <끝>까지 <간격>씩 바꾸며, 각 각도에서 1.5초 머문 뒤 마지막 0.7초 동안
 	// 매 프레임 총열 오차와 척추 보정의 평균·흔들림(최대-최소)을 로그에 남긴다. 흔들림이 크면 애니메이션이 떨린다.
 	// za.TestPitchSweep [시작=-80] [끝=80] [간격=10] [모드 0=견착 1=ADS]
@@ -632,6 +761,114 @@ namespace
 		TEXT("za.TestAimTwist"),
 		TEXT("PIE: 이동하며 카메라를 돌릴 때 골반→가슴→머리 Yaw 비틀림을 기록한다. <이동 각도> <이동 초> <회전 각도> <회전 초> [pitch]"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestAimTwist));
+
+	// 이동하다 견착: <각도>로 <초> 동안 이동한 뒤 견착을 켜고 계속 [초2] 동안 이동한다. 견착 앞뒤 1초 동안 매 프레임
+	// 오른손이 카메라 기준·가슴(spine_05) 기준으로 움직인 속도(cm/초)와 보정 알파, 클립을 남긴다. 손이 튀면 속도가 한 프레임 크게 뛴다.
+	// za.TestMoveThenAim <각도> <견착 전 이동 초> [견착 후 이동 초=1]
+	void TestMoveThenAim(const TArray<FString>& Args, UWorld* World)
+	{
+		ATPSPlayer* Player = FindPlayer(World);
+		if (!Player || !Player->GetWeaponComp())
+			return;
+		const float Angle = Args.Num() > 0 ? FCString::Atof(*Args[0]) : 0.f;
+		const float Before = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 1.f;
+		const float After = Args.Num() > 2 ? FCString::Atof(*Args[2]) : 1.f;
+		Player->GetWeaponComp()->SetAimState(EAimState::None);
+		struct FState { float T = 0; bool bAimed = false; bool bValid = false; FVector HandCam, HandChest, HandActor; };
+		TSharedRef<FState> S = MakeShared<FState>();
+		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		UE_LOG(LogTemp, Display, TEXT("[MoveAim] 시작 각도=%.0f 견착전=%.2f 견착후=%.2f"), Angle, Before, After);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, S, Angle, Before, After](float Dt)
+		{
+			ATPSPlayer* P = WeakPlayer.Get();
+			if (!P)
+				return false;
+			S->T += Dt;
+			const float T = S->T - Before; // 견착 시점 기준 시간
+			if (T < After)
+				P->AddMovementInput(FRotator(0.f, P->GetControlRotation().Yaw + Angle, 0.f).Vector(), 1.f);
+			if (T >= 0.f && !S->bAimed)
+			{
+				S->bAimed = true;
+				P->GetWeaponComp()->SetAimState(EAimState::Shoulder);
+				UE_LOG(LogTemp, Display, TEXT("[MoveAim] 견착 켬"));
+			}
+			const USkeletalMeshComponent* M = P->GetMesh();
+			const FVector Hand = M->GetBoneLocation(TEXT("hand_r"));
+			const FVector HandCam = P->GetCamera()->GetComponentTransform().InverseTransformPosition(Hand);
+			const FVector HandChest = M->GetBoneTransform(M->GetBoneIndex(TEXT("spine_05"))).InverseTransformPosition(Hand);
+			const FVector HandActor = P->GetActorTransform().InverseTransformPosition(Hand);
+			const UPlayerAnim* Anim = Cast<UPlayerAnim>(M->GetAnimInstance());
+			if (S->bValid && Dt > 0.f && T > -0.5f)
+			{
+				UE_LOG(LogTemp, Display, TEXT("[MoveAim] t=%.3f 손(카메라기준)=%.0f 손(가슴기준)=%.0f 손(캡슐기준)=%.0f cm/초 | 보정알파=%.2f 속도=%.0f 총열오차=%.1f/%.1f 클립=%s 시간=%.2f"),
+					T, FVector::Dist(HandCam, S->HandCam) / Dt, FVector::Dist(HandChest, S->HandChest) / Dt, FVector::Dist(HandActor, S->HandActor) / Dt,
+					Anim ? Anim->AimSpineAlpha : -1.f, P->GetVelocity().Size2D(),
+					Anim ? Anim->DebugAimError.X : 0.f, Anim ? Anim->DebugAimError.Y : 0.f,
+					Anim ? *GetNameSafe(Anim->DebugSelectedAnim) : TEXT("-"), Anim ? Anim->DebugSelectedTime : 0.f);
+			}
+			S->bValid = true; S->HandCam = HandCam; S->HandChest = HandChest; S->HandActor = HandActor;
+			return T < After + 0.8f;
+		}));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs TestMoveThenAimCmd(
+		TEXT("za.TestMoveThenAim"),
+		TEXT("PIE: za.TestMoveThenAim <각도> <견착 전 이동 초> [견착 후 이동 초] — 이동하다 견착할 때 손이 튀는지 기록한다."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestMoveThenAim));
+
+	// 움직임별 발사 제한 확인: <모드 0=달리기 1=전력질주 2=걷기 토글 3=앉아서 달리기 4=견착 이동> 으로 1.2초 앞으로 가며
+	// 0.7초에 한 발 쏜다. 그때의 속도·쏠 수 있는지·쏘기 전후 탄 수를 남긴다.
+	void TestRunFire(const TArray<FString>& Args, UWorld* World)
+	{
+		ATPSPlayer* Player = FindPlayer(World);
+		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
+		UPlayerMoveComponent* Move = Player ? Player->GetMoveComp() : nullptr;
+		if (!Weapon || !Move || !Weapon->GetCurrentWeapon())
+			return;
+		const int32 Mode = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
+		Weapon->SetAimState(Mode == 4 ? EAimState::Shoulder : EAimState::None);
+		Move->bWalkToggled = Mode == 2;
+		Move->bSprintHeld = Mode == 1;
+		if (Mode == 3) Player->Crouch(); else Player->UnCrouch();
+		TSharedRef<float> T = MakeShared<float>(0.f);
+		TSharedRef<int32> AmmoBefore = MakeShared<int32>(0);
+		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, T, AmmoBefore, Mode](float Dt)
+		{
+			ATPSPlayer* P = WeakPlayer.Get();
+			if (!P)
+				return false;
+			const float Prev = *T;
+			*T += Dt;
+			if (*T < 1.2f)
+				P->AddMovementInput(FRotator(0.f, P->GetControlRotation().Yaw, 0.f).Vector(), 1.f);
+			UPlayerWeaponComponent* W = P->GetWeaponComp();
+			if (Prev < 0.7f && *T >= 0.7f)
+			{
+				*AmmoBefore = W->GetCurrentWeapon()->AmmoInMag;
+				W->StartFire();
+				W->StopFire();
+			}
+			if (Prev < 1.0f && *T >= 1.0f)
+			{
+				UE_LOG(LogTemp, Display, TEXT("[RunFire] 모드=%d 속도=%.0f 쏠수있음=%d 전력질주=%d 탄 %d -> %d"), Mode, P->GetVelocity().Size2D(),
+					W->CanFireWhileMoving() ? 1 : 0, P->GetMoveComp()->bSprintHeld ? 1 : 0, *AmmoBefore, W->GetCurrentWeapon()->AmmoInMag);
+			}
+			if (*T < 2.5f)
+				return true;
+			P->GetMoveComp()->bWalkToggled = false;
+			P->GetMoveComp()->bSprintHeld = false;
+			P->UnCrouch();
+			W->SetAimState(EAimState::None);
+			return false;
+		}));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs TestRunFireCmd(
+		TEXT("za.TestRunFire"),
+		TEXT("PIE: za.TestRunFire <0=달리기 1=전력질주 2=걷기 3=앉아 이동 4=견착 이동> — 이동 중 한 발 쏘고 실제로 나갔는지 기록한다."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestRunFire));
 
 	// PIE: 재장전을 시작하고 0.25초마다 총 스켈레탈 메시와 캐릭터 몽타주 상태를 기록한다.
 	void TestReload(const TArray<FString>& Args, UWorld* World)
