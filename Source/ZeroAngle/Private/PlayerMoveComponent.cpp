@@ -179,7 +179,7 @@ void UPlayerMoveComponent::ToggleCrouch()
 bool UPlayerMoveComponent::IsAiming() const
 {
 	const UPlayerWeaponComponent* Weapon = Me ? Me->GetWeaponComp() : nullptr;
-	return Weapon && Weapon->GetAimState() != EAimState::None;
+	return Weapon && (Weapon->GetAimState() != EAimState::None || Weapon->IsHipAiming());
 }
 
 void UPlayerMoveComponent::SetStrafe(bool bStrafe)

@@ -65,6 +65,21 @@ public:
 
 	bool IsSwitching() const { return bSwitching; }
 
+	// 지향 사격 자세: 조준 버튼 없이 쏠 때(전력질주·달리기 중이 아니면) 잠깐 카메라 방향으로 몸을 돌려 조준 자세로 쏜다.
+	// 카메라(줌·시점)는 바뀌지 않는다. 마지막 발사 뒤 HipAimHoldTime 동안 유지된다.
+	bool IsHipAiming() const;
+
+	// 지금 움직임으로 쏠 수 있는지: 멈춰 있거나, 걷기(걷기 토글·견착/정조준)거나, 앉아 있을 때만 쏜다.
+	// 달리기·전력질주로 움직이는 중엔 쏘지 않고 크로스헤어도 숨긴다.
+	bool CanFireWhileMoving() const;
+
+	UPROPERTY(EditAnywhere, Category = Weapon)
+	float HipAimHoldTime = 1.0f;
+
+	// 몸이 카메라 방향에서 이 각도(도) 안으로 들어와야 첫 발이 나간다. 최대 za.HipAimMaxWait초까지만 기다린다.
+	UPROPERTY(EditAnywhere, Category = Weapon)
+	float HipAimFireYaw = 10.0f;
+
 	// 재장전 시작. 이미 재장전·교체 중이면 무시한다. 탄창 교체 연출은 AWeapon이 재생한다.
 	UFUNCTION(BlueprintCallable)
 	void Reload();
@@ -122,6 +137,13 @@ private:
 	void FinishReload();
 	void CancelReload();
 	void TryFire();
+	// 지금 상태(정지·걷기)에서 지향 사격 자세를 쓸 수 있는지. 전력질주나 달려서 이동 중이면 false.
+	bool CanHipAim() const;
+	// 지향 사격 자세를 켜고 몸이 돌아올 때까지 첫 발을 미룰지 정한다. 쏴도 되면 true.
+	bool PrepareHipShot();
+	double HipAimUntil = -1.0;
+	double HipFireDeadline = -1.0;
+	bool bHipFireQueued = false;
 	void CancelSprint();
 	void TickRecoil(float DeltaTime);
 	void TickShake(float DeltaTime);

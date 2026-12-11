@@ -7,6 +7,7 @@
 #include "WeaponData.h"
 #include "TPSPlayer.h"
 #include "PlayerMoveComponent.h"
+#include "PlayerAnim.h"
 #include "Camera/CameraComponent.h"
 #include "DrawDebugHelpers.h"
 #include "RecoilModel.h"
@@ -151,7 +152,18 @@ void UPlayerWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	{
 		TryFire();
 	}
-	UpdateAimPitchLimit(Cast<ACharacter>(GetOwner()), AimState != EAimState::None, DeltaTime);
+	// 달리기 시작하면 지향 사격 자세를 푼다
+	if (IsHipAiming() && !CanHipAim())
+	{
+		HipAimUntil = -1.0;
+		bHipFireQueued = false;
+	}
+	// 몸이 돌아오길 기다리던 첫 발 (Auto는 bFireHeld가 아래에서 이어 쏜다)
+	if (bHipFireQueued && !bFireHeld)
+	{
+		TryFire();
+	}
+	UpdateAimPitchLimit(Cast<ACharacter>(GetOwner()), AimState != EAimState::None || IsHipAiming(), DeltaTime);
 	TickRecoil(DeltaTime);
 	TickShake(DeltaTime);
 }
@@ -318,7 +330,7 @@ void UPlayerWeaponComponent::StartFire()
 	{
 		return;
 	}
-	CancelSprint();
+	// 전력질주 중 발사 버튼은 질주를 끊지 않는다(달리는 중엔 쏘지 않으므로). TryFire가 막는다.
 	if (Weapon->GetData()->FireMode == EFireMode::Auto)
 	{
 		bFireHeld = true; // 다음 Tick부터 TryFire 반복
@@ -328,6 +340,9 @@ void UPlayerWeaponComponent::StartFire()
 
 void UPlayerWeaponComponent::StopFire()
 {
+	// Auto는 버튼을 떼면 대기 중인 첫 발도 취소한다 (Semi는 누른 한 발을 쏜다)
+	if (bFireHeld)
+		bHipFireQueued = false;
 	bFireHeld = false;
 	ShotIndex = 0;
 
@@ -394,6 +409,8 @@ void UPlayerWeaponComponent::OnSprintStarted()
 {
 	SetAimState(EAimState::None);
 	StopFire();
+	HipAimUntil = -1.0;
+	bHipFireQueued = false;
 }
 
 void UPlayerWeaponComponent::CancelSprint()
@@ -404,6 +421,65 @@ void UPlayerWeaponComponent::CancelSprint()
 	}
 }
 
+// 지향 사격 첫 발: 총열 오차(도)가 이 안에 들어오거나 za.HipAimMaxWait초가 지나면 쏜다
+static TAutoConsoleVariable<float> CVarHipAimFireBarrelError(
+	TEXT("za.HipAimFireBarrelError"),
+	1.5f,
+	TEXT("지향 사격 첫 발이 나가는 총열-조준선 오차 한도(도)."));
+static TAutoConsoleVariable<float> CVarHipAimMaxWait(
+	TEXT("za.HipAimMaxWait"),
+	0.5f,
+	TEXT("지향 사격 첫 발을 몸이 돌아올 때까지 기다리는 최대 시간(초)."));
+
+bool UPlayerWeaponComponent::IsHipAiming() const
+{
+	return AimState == EAimState::None && GetWorld() && GetWorld()->GetTimeSeconds() < HipAimUntil;
+}
+
+bool UPlayerWeaponComponent::CanFireWhileMoving() const
+{
+	const UPlayerMoveComponent* Move = Me ? Me->GetMoveComp() : nullptr;
+	if (!Move)
+		return false;
+	const bool bMoving = Me->GetVelocity().Size2D() > 50.f;
+	if (!bMoving || Me->bIsCrouched || AimState != EAimState::None)
+		return true; // 멈춤·앉기·견착/정조준(조준 중엔 걷기 속도)
+	return Move->bWalkToggled && !Move->bSprintHeld;
+}
+
+bool UPlayerWeaponComponent::CanHipAim() const
+{
+	const UPlayerMoveComponent* Move = Me ? Me->GetMoveComp() : nullptr;
+	if (!Move || Move->bSprintHeld)
+		return false;
+	return CanFireWhileMoving();
+}
+
+bool UPlayerWeaponComponent::PrepareHipShot()
+{
+	if (AimState != EAimState::None || !CanHipAim())
+	{
+		bHipFireQueued = false;
+		return true;
+	}
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (!IsHipAiming())
+		HipFireDeadline = Now + CVarHipAimMaxWait.GetValueOnGameThread(); // 새로 자세를 잡는다: 몸이 돌아올 때까지 첫 발을 기다린다
+	HipAimUntil = Now + HipAimHoldTime;
+	const APlayerController* PC = Cast<APlayerController>(Me->GetController());
+	const float YawGap = PC ? FMath::Abs(FMath::FindDeltaAngleDegrees(Me->GetActorRotation().Yaw, PC->GetControlRotation().Yaw)) : 0.f;
+	// 캡슐이 돌아와도 보이는 몸·총열은 조금 늦으므로 총열이 조준선에 들어올 때(지난 프레임 오차)까지 기다린다
+	const UPlayerAnim* Anim = Me->GetMesh() ? Cast<UPlayerAnim>(Me->GetMesh()->GetAnimInstance()) : nullptr;
+	const bool bBarrelOnTarget = !Anim || (Anim->AimSpineAlpha > 0.9f && Anim->DebugAimError.GetAbsMax() <= CVarHipAimFireBarrelError.GetValueOnGameThread());
+	if ((YawGap > HipAimFireYaw || !bBarrelOnTarget) && Now < HipFireDeadline)
+	{
+		bHipFireQueued = true;
+		return false;
+	}
+	bHipFireQueued = false;
+	return true;
+}
+
 void UPlayerWeaponComponent::TryFire()
 {
 	AWeapon* Weapon = GetCurrentWeapon();
@@ -412,6 +488,13 @@ void UPlayerWeaponComponent::TryFire()
 		return;
 	}
 	const UWeaponData* Data = Weapon->GetData();
+
+	// 달리기·전력질주로 움직이는 중엔 쏘지 않는다. 누르고 있으면(연사) 걷거나 멈추는 순간부터 쏜다.
+	if (!CanFireWhileMoving())
+	{
+		bHipFireQueued = false;
+		return;
+	}
 
 	if (Weapon->AmmoInMag <= 0)
 	{
@@ -433,6 +516,10 @@ void UPlayerWeaponComponent::TryFire()
 
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (!FireGate.CanFire(Now, Weapon->AmmoInMag, bReloading, bSwitching))
+	{
+		return;
+	}
+	if (!PrepareHipShot())
 	{
 		return;
 	}
@@ -459,6 +546,15 @@ void UPlayerWeaponComponent::TryFire()
 	const FHitscanResult Result = UHitscanLibrary::Trace(GetWorld(), CameraLoc, AimDir, MuzzleLoc, Data->Range, Ignore);
 
 	DrawDebugLine(GetWorld(), MuzzleLoc, Result.TraceEnd, Result.bHit ? FColor::Red : FColor::Yellow, false, 1.0f, 0, 0.5f);
+	// 탄이 엉뚱한 방향(예: 하늘)으로 나가는지 추적용: 카메라 정면과 실제 탄 방향(총구→끝점)의 차이
+	{
+		const FVector CamFwd = Me->GetCamera()->GetForwardVector();
+		const FVector ShotDirLog = (Result.TraceEnd - MuzzleLoc).GetSafeNormal();
+		UE_LOG(LogTemp, Display, TEXT("[Shot] 조준=%s 지향자세=%d 카메라Pitch=%.1f 탄Pitch=%.1f 카메라-탄 각도=%.1f 퍼짐=%.1f 맞음=%s 거리=%.0f 총구-카메라=%.0fcm"),
+			*UEnum::GetValueAsString(AimState), IsHipAiming() ? 1 : 0, CamFwd.Rotation().Pitch, ShotDirLog.Rotation().Pitch,
+			FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(CamFwd, ShotDirLog), -1.0, 1.0))), SpreadDeg,
+			Result.bHit ? *GetNameSafe(Result.Hit.GetActor()) : TEXT("없음"), FVector::Dist(MuzzleLoc, Result.TraceEnd), FVector::Dist(MuzzleLoc, CameraLoc));
+	}
 
 	Weapon->PlayFireEffects();
 	PlayFireFeedback(Weapon, Data);

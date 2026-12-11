@@ -1,6 +1,8 @@
 #include "ShooterHUDWidget.h"
 
 #include "PlayerWeaponComponent.h"
+#include "PlayerMoveComponent.h"
+#include "TPSPlayer.h"
 #include "Weapon.h"
 #include "WeaponData.h"
 #include "Camera/CameraComponent.h"
@@ -53,7 +55,12 @@ void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 	const bool bHasWeapon = Weapon && Weapon->GetData();
 
 	// 크로스헤어: 퍼짐 각(도)을 화면 픽셀로 (카메라 수평 FOV 기준). 정조준에선 숨김.
-	const bool bShowCrosshair = bHasWeapon && WC->GetAimState() != EAimState::ADS;
+	// 달리기·전력질주로 움직이는 중엔 쏠 수 없으니 크로스헤어를 숨긴다. 가운데 점은 달리기 땐 남기고 전력질주 땐 숨긴다.
+	const bool bCanFireNow = bHasWeapon && WC->CanFireWhileMoving();
+	const ATPSPlayer* Owner = Cast<ATPSPlayer>(WC ? WC->GetOwner() : nullptr);
+	const bool bSprinting = Owner && Owner->GetMoveComp() && Owner->GetMoveComp()->bSprintHeld
+		&& WC->GetAimState() == EAimState::None && Owner->GetVelocity().Size2D() > 50.f;
+	const bool bShowCrosshair = bCanFireNow && WC->GetAimState() != EAimState::ADS;
 	const ESlateVisibility CrossVis = bShowCrosshair ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
 	UImage* Lines[4] = { CrosshairLeft, CrosshairRight, CrosshairUp, CrosshairDown };
 	for (UImage* Line : Lines)
@@ -78,7 +85,7 @@ void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 	// 가운데 점
 	if (CrosshairDot)
 	{
-		CrosshairDot->SetVisibility(bHasWeapon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		CrosshairDot->SetVisibility(bHasWeapon && !bSprinting ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
 	// 히트마커(오버워치식): 가운데 둘레 대각선 선 4개가 바깥에서 톡 들어오며 나타났다 사라진다.
