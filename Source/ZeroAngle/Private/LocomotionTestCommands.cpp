@@ -255,11 +255,40 @@ namespace
 
 		TWeakObjectPtr<APlayerController> WeakPC(PC);
 		TSharedRef<float> Elapsed = MakeShared<float>(-0.3f);
-		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPC, Angle, Duration, Elapsed](float DeltaTime)
+		TSharedRef<float> NextLog = MakeShared<float>(0.f);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPC, Angle, Duration, Elapsed, NextLog](float DeltaTime)
 		{
 			APlayerController* C = WeakPC.Get();
 			if (!C)
 				return false;
+			// 총열이 조준선에서 얼마나 벗어났는지 0.1초마다 남긴다 (돌리는 중 + 끝난 뒤 1초)
+			if (*Elapsed >= *NextLog && *Elapsed < Duration + 2.0f)
+			{
+				*NextLog += 0.1f;
+				const ATPSPlayer* P = Cast<ATPSPlayer>(C->GetPawn());
+				const UPlayerAnim* Anim = P && P->GetMesh() ? Cast<UPlayerAnim>(P->GetMesh()->GetAnimInstance()) : nullptr;
+				if (Anim)
+				{
+					// 보이는 몸 방향: 루트 본 Yaw (메시가 -90 돌아 붙어 있어 +90 보정)
+					const float RootYaw = P->GetMesh()->GetBoneTransform(0).Rotator().Yaw + 90.f;
+					// 허리가 옆으로 기운 각도: 골반→목 벡터가 루트(보이는 몸) 기준 좌우로 기운 정도 (+ = 오른쪽)
+					const FTransform RootTM = P->GetMesh()->GetBoneTransform(0);
+					const FVector Spine = P->GetMesh()->GetBoneLocation(TEXT("neck_01")) - P->GetMesh()->GetBoneLocation(TEXT("pelvis"));
+					const FVector BodyRight = FRotator(0.f, RootYaw, 0.f).RotateVector(FVector::RightVector);
+					const float SideLean = FMath::RadiansToDegrees(FMath::Atan2(FVector::DotProduct(Spine, BodyRight), Spine.Z));
+					(void)RootTM;
+					// 어깨선 기울기(+ = 오른 어깨가 낮음)와 가슴이 골반보다 돌아간 각도
+					const FVector Shoulders = P->GetMesh()->GetBoneLocation(TEXT("upperarm_r")) - P->GetMesh()->GetBoneLocation(TEXT("upperarm_l"));
+					const float ShoulderRoll = FMath::RadiansToDegrees(FMath::Atan2(-Shoulders.Z, Shoulders.Size2D()));
+					const FVector Hips = P->GetMesh()->GetBoneLocation(TEXT("thigh_r")) - P->GetMesh()->GetBoneLocation(TEXT("thigh_l"));
+					const float ChestTwist = FMath::FindDeltaAngleDegrees(FMath::RadiansToDegrees(FMath::Atan2(Hips.Y, Hips.X)), FMath::RadiansToDegrees(FMath::Atan2(Shoulders.Y, Shoulders.X)));
+					UE_LOG(LogTemp, Display, TEXT("[AimTurn] t=%.2f 오차 Yaw=%.1f Pitch=%.1f 척추총각=%.1f 옆기울기=%.1f 어깨기울기=%.1f 가슴비틀림=%.1f 알파=%.2f 속도=%.0f 한도=%.0f 캡슐-카메라=%.1f 루트-카메라=%.1f"),
+						*Elapsed, Anim->DebugAimError.X, Anim->DebugAimError.Y, FMath::RadiansToDegrees(Anim->AimSpineRotation.Quaternion().GetAngle()) * Anim->AimSpineBoneCount, SideLean, ShoulderRoll, ChestTwist,
+						Anim->AimSpineAlpha, Anim->AimCorrectionSpeed, Anim->AimSpineMaxYaw,
+						FMath::FindDeltaAngleDegrees(C->GetControlRotation().Yaw, P->GetActorRotation().Yaw),
+						FMath::FindDeltaAngleDegrees(C->GetControlRotation().Yaw, RootYaw));
+				}
+			}
 			const float Prev = FMath::Clamp(*Elapsed / Duration, 0.0f, 1.0f);
 			*Elapsed += DeltaTime;
 			if (*Elapsed < 0.0f)
@@ -268,7 +297,7 @@ namespace
 			FRotator Rot = C->GetControlRotation();
 			Rot.Yaw += Angle * (Now - Prev);
 			C->SetControlRotation(Rot);
-			if (Now >= 1.0f)
+			if (*Elapsed >= Duration + 2.0f)
 			{
 				UE_LOG(LogTemp, Display, TEXT("[Test] AimTurn 끝"));
 				return false;
@@ -483,6 +512,67 @@ namespace
 			}), i * 0.25f);
 		}
 	}
+
+	// 견착 상태로 카메라 Pitch를 <시작>부터 <끝>까지 <간격>씩 바꾸며, 각 각도에서 1.5초 머문 뒤 마지막 0.7초 동안
+	// 매 프레임 총열 오차와 척추 보정의 평균·흔들림(최대-최소)을 로그에 남긴다. 흔들림이 크면 애니메이션이 떨린다.
+	// za.TestPitchSweep [시작=-80] [끝=80] [간격=10] [모드 0=견착 1=ADS]
+	void TestPitchSweep(const TArray<FString>& Args, UWorld* World)
+	{
+		ATPSPlayer* Player = FindPlayer(World);
+		APlayerController* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
+		if (!PC)
+			return;
+		const float From = Args.Num() > 0 ? FCString::Atof(*Args[0]) : -80.f;
+		const float To = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 80.f;
+		const float Step = Args.Num() > 2 ? FMath::Max(1.f, FMath::Abs(FCString::Atof(*Args[2]))) : 10.f;
+		const int32 Mode = Args.Num() > 3 ? FCString::Atoi(*Args[3]) : 0;
+		StartAim(Player, false);
+		if (UPlayerWeaponComponent* Weapon = Player->GetWeaponComp())
+			Weapon->SetAimState(Mode == 1 ? EAimState::ADS : EAimState::Shoulder);
+		struct FState { float Pitch; float T = 0.f; int32 N = 0; float MinP = 1e9f, MaxP = -1e9f, SumP = 0.f, MinY = 1e9f, MaxY = -1e9f, SumAbsY = 0.f, MinS = 1e9f, MaxS = -1e9f; };
+		TSharedRef<FState> St = MakeShared<FState>();
+		St->Pitch = From;
+		TWeakObjectPtr<APlayerController> WeakPC(PC);
+		const float Dir = To >= From ? 1.f : -1.f;
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPC, St, To, Step, Dir](float Dt)
+		{
+			APlayerController* C = WeakPC.Get();
+			const ATPSPlayer* P = C ? Cast<ATPSPlayer>(C->GetPawn()) : nullptr;
+			const UPlayerAnim* Anim = P && P->GetMesh() ? Cast<UPlayerAnim>(P->GetMesh()->GetAnimInstance()) : nullptr;
+			if (!Anim)
+				return false;
+			FRotator Rot = C->GetControlRotation();
+			Rot.Pitch = St->Pitch;
+			C->SetControlRotation(Rot);
+			St->T += Dt;
+			if (St->T > 0.8f)
+			{
+				const float EP = Anim->DebugAimError.Y, EY = Anim->DebugAimError.X;
+				const float S = FMath::RadiansToDegrees(Anim->AimSpineRotation.Quaternion().GetAngle()) * Anim->AimSpineBoneCount;
+				St->N++; St->SumP += EP; St->SumAbsY += FMath::Abs(EY);
+				St->MinP = FMath::Min(St->MinP, EP); St->MaxP = FMath::Max(St->MaxP, EP);
+				St->MinY = FMath::Min(St->MinY, EY); St->MaxY = FMath::Max(St->MaxY, EY);
+				St->MinS = FMath::Min(St->MinS, S); St->MaxS = FMath::Max(St->MaxS, S);
+			}
+			if (St->T < 1.5f)
+				return true;
+			const float N = FMath::Max(1, St->N);
+			UE_LOG(LogTemp, Display, TEXT("[PitchSweep] 카메라Pitch=%.0f 총열오차 Pitch평균=%.1f 흔들림=%.1f | Yaw평균=%.1f 흔들림=%.1f | 척추보정 %.0f~%.0f (흔들림 %.1f)"),
+				St->Pitch, St->SumP / N, St->MaxP - St->MinP, St->SumAbsY / N, St->MaxY - St->MinY, St->MinS, St->MaxS, St->MaxS - St->MinS);
+			const float Next = St->Pitch + Step * Dir;
+			if ((Dir > 0.f && Next > To + 0.01f) || (Dir < 0.f && Next < To - 0.01f))
+				return false;
+			const float Keep = Next;
+			*St = FState();
+			St->Pitch = Keep;
+			return true;
+		}));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs TestPitchSweepCmd(
+		TEXT("za.TestPitchSweep"),
+		TEXT("PIE: za.TestPitchSweep [시작=-80] [끝=80] [간격=10] [모드 0=견착 1=ADS] — 각도별 총열 오차와 떨림을 잰다."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestPitchSweep));
 
 	// 이동하며 카메라를 돌릴 때 허리 비틀림을 0.1초마다 로그에 남긴다.
 	// 골반→가슴(spine_05), 가슴→머리의 Yaw 차이(도, 컴포넌트 공간)와 척추 보정값. 비틀림이 크면 허리가 꺾여 보인다.
