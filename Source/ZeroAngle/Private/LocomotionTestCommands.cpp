@@ -19,6 +19,7 @@
 #include "Weapon.h"
 #include "Camera/CameraComponent.h"
 #include "PlayerMoveComponent.h"
+#include "AnimationRuntime.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
 namespace
@@ -869,6 +870,62 @@ namespace
 		TEXT("za.TestRunFire"),
 		TEXT("PIE: za.TestRunFire <0=달리기 1=전력질주 2=걷기 3=앉아 이동 4=견착 이동> — 이동 중 한 발 쏘고 실제로 나갔는지 기록한다."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestRunFire));
+
+	// 머리가 조준점을 보는지: [웅크림 0/1] 로 견착한 뒤 카메라 Pitch -40/-20/0/20/40 에서 1초씩 머물고,
+	// 얼굴 정면(참조 자세에서 앞을 보던 축)이 머리→조준점 방향과 몇 도 다른지(Pitch, Yaw)를 남긴다. +Pitch면 머리가 조준보다 위를 본다.
+	void TestHeadAim(const TArray<FString>& Args, UWorld* World)
+	{
+		ATPSPlayer* Player = FindPlayer(World);
+		APlayerController* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
+		if (!PC || !Player->GetWeaponComp())
+			return;
+		const bool bCrouch = Args.Num() > 0 && FCString::Atoi(*Args[0]) != 0;
+		StartAim(Player, bCrouch);
+		Player->GetWeaponComp()->SetAimState(EAimState::Shoulder);
+		const USkeletalMeshComponent* Mesh = Player->GetMesh();
+		const int32 HeadIndex = Mesh->GetBoneIndex(TEXT("head"));
+		if (HeadIndex == INDEX_NONE || !Mesh->GetSkinnedAsset())
+			return;
+		const FTransform RefHead = FAnimationRuntime::GetComponentSpaceTransformRefPose(Mesh->GetSkinnedAsset()->GetRefSkeleton(), HeadIndex);
+		const FVector LocalFwd = RefHead.GetRotation().UnrotateVector(FVector(0, 1, 0));
+		struct FState { int32 Step = 0; float T = 0; int32 N = 0; float SumP = 0, SumY = 0; };
+		TSharedRef<FState> St = MakeShared<FState>();
+		TWeakObjectPtr<APlayerController> WeakPC(PC);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPC, St, HeadIndex, LocalFwd, bCrouch](float Dt)
+		{
+			APlayerController* C = WeakPC.Get();
+			ATPSPlayer* P = C ? Cast<ATPSPlayer>(C->GetPawn()) : nullptr;
+			if (!P)
+				return false;
+			const float Pitch = -40.f + 20.f * St->Step;
+			FRotator Rot = C->GetControlRotation();
+			Rot.Pitch = Pitch;
+			C->SetControlRotation(Rot);
+			St->T += Dt;
+			if (St->T > 0.6f)
+			{
+				const FTransform Head = P->GetMesh()->GetBoneTransform(HeadIndex);
+				const FVector Fwd = Head.GetRotation().RotateVector(LocalFwd);
+				const FVector CamLoc = P->GetCamera()->GetComponentLocation();
+				const FVector Aim = CamLoc + P->GetCamera()->GetForwardVector() * 2000.f;
+				const FVector Want = (Aim - Head.GetLocation()).GetSafeNormal();
+				St->SumP += Fwd.Rotation().Pitch - Want.Rotation().Pitch;
+				St->SumY += FMath::FindDeltaAngleDegrees(Want.Rotation().Yaw, Fwd.Rotation().Yaw);
+				St->N++;
+			}
+			if (St->T < 1.0f)
+				return true;
+			UE_LOG(LogTemp, Display, TEXT("[HeadAim] 웅크림=%d 카메라Pitch=%.0f 머리-조준 Pitch=%.1f Yaw=%.1f"), bCrouch ? 1 : 0, Pitch,
+				St->SumP / FMath::Max(1, St->N), St->SumY / FMath::Max(1, St->N));
+			St->T = 0; St->N = 0; St->SumP = St->SumY = 0;
+			return ++St->Step < 5;
+		}));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs TestHeadAimCmd(
+		TEXT("za.TestHeadAim"),
+		TEXT("PIE: za.TestHeadAim [웅크림 0/1] — 견착 중 위아래 각도별로 머리(얼굴 정면)가 조준점에서 벗어난 각도를 기록한다."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TestHeadAim));
 
 	// PIE: 재장전을 시작하고 0.25초마다 총 스켈레탈 메시와 캐릭터 몽타주 상태를 기록한다.
 	void TestReload(const TArray<FString>& Args, UWorld* World)
