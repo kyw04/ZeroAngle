@@ -965,6 +965,10 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	constexpr float StanceTurnBreakYaw = 15.0f;
 	if (bIsAiming && FMath::Abs(RootBoneYawOffset) > StanceTurnBreakYaw)
 		TimeSinceStanceChange = StanceTransitionTime;
+	// 엄폐 중 앉기·일어서기는 엄폐 클립이 맡는다. 전환 구간을 남겨 두면 엄폐 중 장전·조준으로 평소 DB로 바뀔 때
+	// 서기→앉기 전환 클립이 처음(서 있는 자세)부터 골라져 일어났다 다시 앉는다. (bInCover는 지난 프레임 값)
+	if (bInCover)
+		TimeSinceStanceChange = StanceTransitionTime;
 	bWasCrouching = bIsCrouching;
 	bIsChangingStance = TimeSinceStanceChange < StanceTransitionTime;
 
