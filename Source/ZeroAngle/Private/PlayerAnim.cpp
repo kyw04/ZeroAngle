@@ -340,6 +340,10 @@ void UPlayerAnim::UpdateMotionMatching(const FAnimUpdateContext& Context, const 
 			if (bIsAiming && !bHasAcceleration && bPlayingStopClip && !bAimTurnDbLatched)
 				Throttle = FMath::Max(Throttle, AimStopElapsed < CVarAimStopSettleTime.GetValueOnAnyThread()
 					? 10.0f : CVarAimStopSearchThrottle.GetValueOnAnyThread());
+			// 엄폐 DB는 대기·이동 클립이 하나씩이라 다시 고를 이유가 없다. 계속 검색하면 같은 클립 안에서 시간이 앞뒤로 튀어
+			// 같은 반걸음을 되풀이하며 발이 미끄러진다. DB가 바뀔 때(대기↔이동, 방향 전환)만 새로 고르고(InterruptOnDatabaseChange) 그대로 돌린다.
+			if (bUsingCoverDatabase && MMResult.SelectedDatabase == CurrentDatabase)
+				Throttle = 1000.0f;
 			ThrottleProperty->SetPropertyValue_InContainer(MMNode, Throttle);
 
 			// 조준 중 멈출 때(정지 DB)는 블렌드를 길게 해, 걷던 다리가 정지 클립 자세로 "탁" 붙지 않고 넘어가게 한다.
@@ -1407,7 +1411,6 @@ void FPlayerAnimProxy::ApplyReadyPose(FPoseContext& Output)
 	FCSPose<FCompactPose> CS;
 	CS.InitPose(Output.Pose);
 	const FTransform HandRNow = CS.GetComponentSpaceTransform(HandR);
-	const FTransform HandLNow = CS.GetComponentSpaceTransform(HandL);
 
 	// 몸 기준 프레임: 가슴 위치, 어깨선으로 정한 정면(Yaw만)
 	const FVector ShoulderLine = CS.GetComponentSpaceTransform(ClavR).GetLocation() - CS.GetComponentSpaceTransform(ClavL).GetLocation();
@@ -1426,8 +1429,10 @@ void FPlayerAnimProxy::ApplyReadyPose(FPoseContext& Output)
 	const FTransform Ready = FReadyPoseMath::ReadyHandTarget(BodyFrame, ReadyOffset, ReadyMuzzleRot, MuzzleInHand);
 	const float W = ReadyAlpha * (1.0f - ExtendAlpha);
 	const FTransform TargetR = Ready;
-	// 왼손은 오른손 기준 상대 위치를 그대로 유지한다 (양손 파지)
-	const FTransform TargetL = HandLNow.GetRelativeTransform(HandRNow) * TargetR;
+	// 왼손은 오른손 기준 양손 파지 위치에 둔다. 클립의 왼손을 그대로 따르면 한 손으로 드는 클립(엄폐 클립)에서 왼손이 총에서 떨어진다.
+	// 값은 평소 권총 클립에서 잰 hand_l의 hand_r 기준 변환 (za.LogGrip)
+	static const FTransform GripLInR(FQuat(0.2372, -0.8891, 0.3903, -0.0310).GetNormalized(), FVector(-0.17, 8.27, -4.60));
+	const FTransform TargetL = GripLInR * TargetR;
 	const FCompactPose Original(Output.Pose);
 
 	auto SolveArm = [&](FCompactPoseBoneIndex Upper, FCompactPoseBoneIndex Lower, FCompactPoseBoneIndex Hand, const FTransform& Target, float Side, TArray<FBoneTransform>& Out)
