@@ -36,6 +36,14 @@ struct FPlayerAnimProxy : public FAnimInstanceProxy
 	float UpperPoseTime = 0.0f;
 	float UpperAlpha = 0.0f;
 	bool bCrouching = false;	// 앉은 자세면 척추 좌우 보정을 상체 축으로 건다
+	// 하이 레디: 조준하지 않을 때 총을 오른쪽 어깨 앞에 세운다. ExtendAlpha 1이면 조준 자세(팔 뻗음).
+	float ReadyAlpha = 0.0f;
+	float ExtendAlpha = 1.0f;
+	FVector ReadyOffset = FVector::ZeroVector;
+	FRotator ReadyMuzzleRot = FRotator::ZeroRotator;
+	float ReadyPoleOut = 30.0f;
+	float ReadyPoleDown = 40.0f;
+	bool bReadyMuzzleValid = false;
 	// 디버그: 이번 프레임 보정 전 오차와 보정 후 남은 오차 (도)
 	FVector2D SolvedError = FVector2D::ZeroVector;
 	FVector2D SolvedTotal = FVector2D::ZeroVector;
@@ -47,6 +55,7 @@ protected:
 private:
 	void SolveAimSpine(FPoseContext& Output);
 	void ApplyUpperBodyPose(FPoseContext& Output);
+	void ApplyReadyPose(FPoseContext& Output);
 };
 
 UCLASS()
@@ -251,6 +260,28 @@ public:
 	FVector DebugFootR = FVector::ZeroVector;
 	UPROPERTY(VisibleAnywhere, Transient, Category = Debug)
 	TObjectPtr<const UPoseSearchDatabase> DebugSelectedDatabase;
+
+	// 하이 레디와 팔 뻗기 (FPlayerAnimProxy::ApplyReadyPose)
+	void UpdateReadyPose(float DeltaSeconds);
+	// 목표만큼 팔을 다 뻗었는지. 발사는 이것이 참일 때만 나간다.
+	bool IsArmExtended() const;
+	// 0=하이 레디, 1=조준 자세
+	float ExtendAlpha = 0.0f;
+	float ExtendTarget = 0.0f;
+	// 벽 앞에서 허용되는 뻗기 (1=제한 없음)
+	float AllowedExtend = 1.0f;
+	// 하이 레디 덮기 강도 (몽타주 중엔 줄어든다)
+	float ReadyAlpha = 0.0f;
+	// 이번 프레임 총구의 손 기준 변환(MuzzleInHand)이 유효한지 (총을 들고 있음)
+	bool bReadyMuzzleValid = false;
+	// 조준 방향으로 잰 총구 거리(쇄골 기준). 하이 레디일 때와 조준 자세일 때 값을 따로 기억한다.
+	float ReadyMuzzleDist = 20.0f;
+	float AimMuzzleDist = 60.0f;
+	// 디버그 (za.TestHighReady)
+	FVector DebugReadyHandInShoulder = FVector::ZeroVector;
+	float DebugMuzzlePitch = 0.0f;
+	float DebugHandHeadDist = 0.0f;
+	float DebugMuzzleWallDist = -1.0f;
 
 private:
 	// 발이 땅에 닿은 횟수(들려 있던 발이 내려와 두 발 높이가 같아질 때마다 1씩 는다). [Loco] 로그용.

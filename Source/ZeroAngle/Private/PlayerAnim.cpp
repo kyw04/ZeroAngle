@@ -14,6 +14,8 @@
 #include "ChooserFunctionLibrary.h"
 #include "PoseSearch/PoseSearchDatabase.h"
 #include "PlayerCoverComponent.h"
+#include "ReadyPoseMath.h"
+#include "TwoBoneIK.h"
 #include "PoseSearch/AnimNode_MotionMatching.h"
 #include "PoseSearch/MotionMatchingAnimNodeLibrary.h"
 #include "Animation/AnimSequenceBase.h"
@@ -645,6 +647,19 @@ static TAutoConsoleVariable<int32> CVarAimSolvePasses(
 	3,
 	TEXT("같은 프레임 척추 보정 반복 횟수. 척추 본마다 남은 오차를 다시 재서 나눠 돌린다."));
 
+// 하이 레디 자세 (총을 오른쪽 어깨 앞에 세움). 몸 기준 프레임: X=정면, Y=오른쪽, Z=위, 원점=가슴(spine_05)
+static TAutoConsoleVariable<int32> CVarHighReady(TEXT("za.HighReady"), 1, TEXT("조준하지 않을 때 하이 레디 자세. 0이면 끈다."));
+static TAutoConsoleVariable<float> CVarReadyExtendTime(TEXT("za.ReadyExtendTime"), 0.18f, TEXT("하이 레디에서 조준 자세로 팔을 뻗는 시간(초)"));
+static TAutoConsoleVariable<float> CVarReadyFwd(TEXT("za.ReadyFwd"), 22.0f, TEXT("하이 레디 총구 위치: 가슴에서 앞(cm)"));
+static TAutoConsoleVariable<float> CVarReadyRight(TEXT("za.ReadyRight"), 15.0f, TEXT("하이 레디 총구 위치: 가슴에서 오른쪽(cm)"));
+static TAutoConsoleVariable<float> CVarReadyUp(TEXT("za.ReadyUp"), 25.0f, TEXT("하이 레디 총구 위치: 가슴에서 위(cm)"));
+static TAutoConsoleVariable<float> CVarReadyPitch(TEXT("za.ReadyPitch"), 80.0f, TEXT("하이 레디 총구 각도: 수평에서 위로(도, 90=수직)"));
+static TAutoConsoleVariable<float> CVarReadyYaw(TEXT("za.ReadyYaw"), 0.0f, TEXT("하이 레디 총구 좌우 각도(도)"));
+static TAutoConsoleVariable<float> CVarReadyRoll(TEXT("za.ReadyRoll"), 0.0f, TEXT("하이 레디 총 롤(도)"));
+static TAutoConsoleVariable<float> CVarReadyPoleOut(TEXT("za.ReadyPoleOut"), 30.0f, TEXT("하이 레디 팔꿈치 방향: 어깨에서 바깥(cm)"));
+static TAutoConsoleVariable<float> CVarReadyFollowChest(TEXT("za.ReadyFollowChest"), 0.6f, TEXT("하이 레디 손 위치가 상체(가슴) 기울기를 따라가는 정도. 0=몸 정면 방향만, 1=가슴 본을 그대로"));
+static TAutoConsoleVariable<float> CVarReadyPoleDown(TEXT("za.ReadyPoleDown"), 40.0f, TEXT("하이 레디 팔꿈치 방향: 어깨에서 아래(cm)"));
+
 void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
 {
 	FAnimInstanceProxy::PreEvaluateAnimation(InAnimInstance);
@@ -667,6 +682,13 @@ void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
 	UpperPoseTime = Anim->UpperPoseTime;
 	bCrouching = Anim->bIsCrouching;
 	UpperAlpha = UpperPoseAnim ? FMath::SmoothStep(0.0f, 1.0f, Anim->UpperBodyAlpha) : 0.0f;
+	ReadyAlpha = Anim->ReadyAlpha;
+	ExtendAlpha = FMath::SmoothStep(0.0f, 1.0f, Anim->ExtendAlpha);
+	ReadyOffset = FVector(CVarReadyFwd.GetValueOnGameThread(), CVarReadyRight.GetValueOnGameThread(), CVarReadyUp.GetValueOnGameThread());
+	ReadyMuzzleRot = FRotator(CVarReadyPitch.GetValueOnGameThread(), CVarReadyYaw.GetValueOnGameThread(), CVarReadyRoll.GetValueOnGameThread());
+	ReadyPoleOut = CVarReadyPoleOut.GetValueOnGameThread();
+	ReadyPoleDown = CVarReadyPoleDown.GetValueOnGameThread();
+	bReadyMuzzleValid = Anim->bReadyMuzzleValid;
 }
 
 void FPlayerAnimProxy::ApplyUpperBodyPose(FPoseContext& Output)
@@ -775,6 +797,8 @@ bool FPlayerAnimProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* I
 		SolveAimSpine(Output);
 		AimHeadAtPoint(Output.Pose, GetComponentTransform().InverseTransformPosition(AimPointWorld), AimAlpha);
 	}
+	if (InRootNode == GetRootNode() && ReadyAlpha > 0.0f && ExtendAlpha < 1.0f && bReadyMuzzleValid)
+		ApplyReadyPose(Output);
 	return true;
 }
 
@@ -954,6 +978,7 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	}
 	UpdateAimSpine(DeltaSeconds);
 	UpdateUpperBodyLock(DeltaSeconds);
+	UpdateReadyPose(DeltaSeconds);
 
 	if (LocomotionChooser)
 	{
@@ -1278,4 +1303,132 @@ void UPlayerAnim::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 			}
 		}
 	}
+}
+
+// ---- 하이 레디와 팔 뻗기 ----
+void UPlayerAnim::UpdateReadyPose(float DeltaSeconds)
+{
+	const ATPSPlayer* Player = Cast<ATPSPlayer>(Character);
+	const UPlayerWeaponComponent* WeaponComp = Player ? Player->GetWeaponComp() : nullptr;
+	const AWeapon* Weapon = WeaponComp ? WeaponComp->GetCurrentWeapon() : nullptr;
+	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
+	const UCameraComponent* Camera = Player ? Player->GetCamera() : nullptr;
+
+	// 장전·교체 몽타주 중엔 그 동작이 보이도록 하이 레디를 그만큼 푼다
+	float MontageWeight = 0.0f;
+	for (const FAnimMontageInstance* Instance : MontageInstances)
+		if (Instance && Instance->IsActive())
+			MontageWeight = FMath::Max(MontageWeight, Instance->GetWeight());
+	const bool bHasGun = Weapon && Mesh && Camera && !WeaponComp->IsSwitching();
+	ReadyAlpha = (CVarHighReady.GetValueOnGameThread() != 0 && bHasGun) ? 1.0f - MontageWeight : 0.0f;
+
+	ExtendTarget = bIsAiming ? AllowedExtend : 0.0f;
+	ExtendAlpha = FReadyPoseMath::StepExtend(ExtendAlpha, ExtendTarget, DeltaSeconds, CVarReadyExtendTime.GetValueOnGameThread());
+
+	bReadyMuzzleValid = false;
+	if (!bHasGun)
+		return;
+	const int32 HandIndex = Mesh->GetBoneIndex(TEXT("hand_r"));
+	if (HandIndex == INDEX_NONE)
+		return;
+	// 총구의 손 기준 변환 (조준 중이 아니어도 하이 레디 손 목표를 구하려면 필요하다)
+	const FTransform Muzzle = Weapon->GetMuzzleTransform();
+	MuzzleInHand = Muzzle.GetRelativeTransform(Mesh->GetBoneTransform(HandIndex));
+	bReadyMuzzleValid = true;
+
+	// 조준 방향으로 잰 총구 거리 (쇄골 기준). 벽 앞 뻗기 허용량 계산에 쓴다.
+	const FVector Clavicle = Mesh->GetSocketLocation(TEXT("clavicle_r"));
+	const FVector CamDir = Camera->GetForwardVector();
+	const float MuzzleDist = FVector::DotProduct(Muzzle.GetLocation() - Clavicle, CamDir);
+	if (ExtendAlpha < 0.05f && ExtendTarget <= 0.0f)
+		ReadyMuzzleDist = MuzzleDist;
+	else if (ExtendAlpha > 0.98f && AllowedExtend >= 1.0f)
+		AimMuzzleDist = MuzzleDist;
+
+	// 조준 방향 앞 벽: 쇄골에서 다 뻗은 총구보다 조금 더 멀리까지 반지름 5cm 구로 훑는다.
+	// 구가 벽에 닿은 거리 = 총구 중심이 벽에서 5cm 떨어지는 거리. 덜 뻗은 총구는 곡선으로 움직여 조금 더 나가므로 3cm를 더 둔다.
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ReadyWall), false, Player);
+	Params.AddIgnoredActor(Weapon);
+	FHitResult Hit;
+	const float TraceLen = AimMuzzleDist + 20.0f;
+	const bool bWall = GetWorld()->SweepSingleByChannel(Hit, Clavicle, Clavicle + CamDir * TraceLen, FQuat::Identity, ECC_Visibility,
+		FCollisionShape::MakeSphere(5.0f), Params);
+	AllowedExtend = FReadyPoseMath::AllowedExtend(bWall ? Hit.Distance : -1.0f, ReadyMuzzleDist, AimMuzzleDist, 3.0f);
+	DebugMuzzleWallDist = bWall ? Hit.Distance - MuzzleDist : -1.0f;
+
+	// 디버그 값
+	DebugReadyHandInShoulder = Mesh->GetSocketTransform(TEXT("upperarm_r")).InverseTransformPosition(Mesh->GetSocketLocation(TEXT("hand_r")));
+	DebugMuzzlePitch = Muzzle.GetUnitAxis(EAxis::X).Rotation().Pitch;
+	const FVector Head = Mesh->GetSocketLocation(TEXT("head"));
+	DebugHandHeadDist = FMath::Min3(FVector::Dist(Head, Muzzle.GetLocation()), FVector::Dist(Head, Mesh->GetSocketLocation(TEXT("hand_r"))),
+		FVector::Dist(Head, Mesh->GetSocketLocation(TEXT("hand_l"))));
+}
+
+bool UPlayerAnim::IsArmExtended() const
+{
+	if (ReadyAlpha <= 0.0f)
+		return true;
+	return FReadyPoseMath::IsExtended(ExtendAlpha, ExtendTarget);
+}
+
+void FPlayerAnimProxy::ApplyReadyPose(FPoseContext& Output)
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	const FReferenceSkeleton& RefSkel = Bones.GetReferenceSkeleton();
+	const auto ToCompact = [&](const TCHAR* Name)
+	{
+		const int32 MeshIndex = RefSkel.FindBoneIndex(Name);
+		return MeshIndex == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshIndex));
+	};
+	const FCompactPoseBoneIndex UpperR = ToCompact(TEXT("upperarm_r")), LowerR = ToCompact(TEXT("lowerarm_r")), HandR = ToCompact(TEXT("hand_r"));
+	const FCompactPoseBoneIndex UpperL = ToCompact(TEXT("upperarm_l")), LowerL = ToCompact(TEXT("lowerarm_l")), HandL = ToCompact(TEXT("hand_l"));
+	const FCompactPoseBoneIndex Chest = ToCompact(TEXT("spine_05")), ClavL = ToCompact(TEXT("clavicle_l")), ClavR = ToCompact(TEXT("clavicle_r"));
+	const FCompactPoseBoneIndex Spine3 = ToCompact(TEXT("spine_03")), Neck = ToCompact(TEXT("neck_01"));
+	for (const FCompactPoseBoneIndex I : { UpperR, LowerR, HandR, UpperL, LowerL, HandL, Chest, ClavL, ClavR, Spine3, Neck })
+		if (I == INDEX_NONE)
+			return;
+
+	FCSPose<FCompactPose> CS;
+	CS.InitPose(Output.Pose);
+	const FTransform HandRNow = CS.GetComponentSpaceTransform(HandR);
+	const FTransform HandLNow = CS.GetComponentSpaceTransform(HandL);
+
+	// 몸 기준 프레임: 가슴 위치, 어깨선으로 정한 정면(Yaw만)
+	const FVector ShoulderLine = CS.GetComponentSpaceTransform(ClavR).GetLocation() - CS.GetComponentSpaceTransform(ClavL).GetLocation();
+	const FVector Right = FVector(ShoulderLine.X, ShoulderLine.Y, 0.0).GetSafeNormal();
+	const FVector Forward = FVector::CrossProduct(Right, FVector::UpVector);
+	const FQuat YawOnly = FRotationMatrix::MakeFromXZ(Forward, FVector::UpVector).ToQuat();
+	// 가슴 프레임: 위 = 척추(spine_03→neck_01), 오른쪽 = 어깨선. 숙이거나 기울면 같이 기운다.
+	const FVector ChestUp = (CS.GetComponentSpaceTransform(Neck).GetLocation() - CS.GetComponentSpaceTransform(Spine3).GetLocation()).GetSafeNormal();
+	const FVector ChestForward = FVector::CrossProduct(ShoulderLine.GetSafeNormal(), ChestUp).GetSafeNormal();
+	const FQuat ChestRot = FRotationMatrix::MakeFromXZ(ChestForward, ChestUp).ToQuat();
+	const float Follow = FMath::Clamp(CVarReadyFollowChest.GetValueOnAnyThread(), 0.0f, 1.0f);
+	const FTransform BodyFrame(FQuat::Slerp(YawOnly, ChestRot, Follow), CS.GetComponentSpaceTransform(Chest).GetLocation());
+
+	// 오른손 목표: 하이 레디 ↔ 지금(조준) 자세를 뻗기 정도로 섞고, 다시 덮기 강도로 섞는다
+	const FTransform Ready = FReadyPoseMath::ReadyHandTarget(BodyFrame, ReadyOffset, ReadyMuzzleRot, MuzzleInHand);
+	const float W = ReadyAlpha * (1.0f - ExtendAlpha);
+	FTransform TargetR;
+	TargetR.Blend(HandRNow, Ready, W);
+	// 왼손은 오른손 기준 상대 위치를 그대로 유지한다 (양손 파지)
+	const FTransform TargetL = HandLNow.GetRelativeTransform(HandRNow) * TargetR;
+
+	auto SolveArm = [&](FCompactPoseBoneIndex Upper, FCompactPoseBoneIndex Lower, FCompactPoseBoneIndex Hand, const FTransform& Target, float Side, TArray<FBoneTransform>& Out)
+	{
+		FTransform U = CS.GetComponentSpaceTransform(Upper);
+		FTransform L = CS.GetComponentSpaceTransform(Lower);
+		FTransform H = CS.GetComponentSpaceTransform(Hand);
+		const FVector Pole = U.GetLocation() + BodyFrame.TransformVectorNoScale(FVector(0.0, Side * ReadyPoleOut, -ReadyPoleDown));
+		AnimationCore::SolveTwoBoneIK(U, L, H, Pole, Target.GetLocation(), false, 1.0, 1.0);
+		H.SetRotation(Target.GetRotation());
+		Out.Add(FBoneTransform(Upper, U));
+		Out.Add(FBoneTransform(Lower, L));
+		Out.Add(FBoneTransform(Hand, H));
+	};
+	TArray<FBoneTransform> Right3, Left3;
+	SolveArm(UpperR, LowerR, HandR, TargetR, 1.0f, Right3);
+	SolveArm(UpperL, LowerL, HandL, TargetL, -1.0f, Left3);
+	CS.SafeSetCSBoneTransforms(Right3);
+	CS.SafeSetCSBoneTransforms(Left3);
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(CS), Output.Pose);
 }
