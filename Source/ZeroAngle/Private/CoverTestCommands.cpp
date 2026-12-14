@@ -383,7 +383,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs TestHighReadyCmd(
 		TEXT("za.TestHighReady"),
-		TEXT("하이 레디 자세와 팔 뻗기 확인. za.TestHighReady <0 서기|1 걷기|2 웅크리기|3 낮은 엄폐|4 벽 앞|5 조준 후 장전|6 낮은 엄폐에서 장전|7 높은 엄폐에서 장전> [카메라 Yaw 오프셋]"),
+		TEXT("하이 레디 자세와 팔 뻗기 확인. za.TestHighReady <0 서기|1 걷기|2 웅크리기|3 낮은 엄폐|4 벽 앞|5 조준 후 장전|6 낮은 엄폐에서 장전|7 높은 엄폐에서 장전|8 앉는 도중 장전|9 낮은 엄폐에 붙자마자 장전> [카메라 Yaw 오프셋]"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			World = CoverResolveWorld(World);
@@ -391,7 +391,7 @@ namespace
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			const float ViewYaw = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.f;
-			if (!Player || Case < 0 || Case > 7)
+			if (!Player || Case < 0 || Case > 9)
 			{
 				UE_LOG(LogTemp, Warning, TEXT("[Ready] PIE 플레이어가 없거나 케이스가 잘못됨"));
 				return;
@@ -419,20 +419,50 @@ namespace
 					Run->WallFaceX = Origin.X - Extent.X;
 				}
 			}
+			if (Case == 9)
+			{
+				// 낮은 엄폐에 붙자마자(다 앉기 전) 장전
+				if (AActor* Wall = FindTagged(World, TEXT("CoverTest_Low")))
+					PlaceInFront(Player, Wall, 0.f, 60.f);
+				Run->Phases.Add({ 0.75f, FVector2D(1, 0) });
+				Run->Phases.Add({ 3.0f, FVector2D::ZeroVector, [](ATPSPlayer* P)
+				{
+					if (AWeapon* W = P->GetWeaponComp()->GetCurrentWeapon())
+						W->AmmoInMag = FMath::Max(0, W->AmmoInMag - 1);
+					P->GetWeaponComp()->Reload();
+				} });
+			}
+			else if (Case == 8)
+			{
+				// 서 있다가 앉기 시작한 직후(다 앉기 전)에 장전
+				Move->bDebugCrouch = false;
+				Run->Phases.Add({ 0.8f, FVector2D::ZeroVector });
+				Run->Phases.Add({ 0.15f, FVector2D::ZeroVector, [](ATPSPlayer* P) { P->GetMoveComp()->bDebugCrouch = true; } });
+				Run->Phases.Add({ 3.0f, FVector2D::ZeroVector, [](ATPSPlayer* P)
+				{
+					if (AWeapon* W = P->GetWeaponComp()->GetCurrentWeapon())
+						W->AmmoInMag = FMath::Max(0, W->AmmoInMag - 1);
+					P->GetWeaponComp()->Reload();
+				} });
+			}
+			else
 			Run->Phases.Add({ 0.6f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f), [ViewYaw](ATPSPlayer* P)
 			{
 				if (ViewYaw != 0.f)
 					if (AController* C = P->GetController())
 						C->SetControlRotation(FRotator(0.f, P->GetActorRotation().Yaw + ViewYaw, 0.f));
 			} });
+			if (Case < 8)
 			Run->Phases.Add({ 1.0f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f) });	// 하이 레디 측정
+			if (Case < 8)
 			Run->Phases.Add({ 0.8f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f), [Run](ATPSPlayer* P)
 			{
 				Run->AimPressedAt = Run->Total;
 				P->GetWeaponComp()->PressAim();
 			} });
+			if (Case < 8)
 			Run->Phases.Add({ 0.8f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f), [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); } });
-			if (Case >= 5)
+			if (Case >= 5 && Case <= 7)
 				Run->Phases.Add({ 3.0f, FVector2D::ZeroVector, [](ATPSPlayer* P)
 				{
 					if (AWeapon* W = P->GetWeaponComp()->GetCurrentWeapon())
@@ -473,6 +503,21 @@ namespace
 				}
 				if (!A)
 					return true;
+				if (Run->Case >= 8)
+				{
+					float MontageW = 0.f;
+					FString MontageName;
+					for (const FAnimMontageInstance* I : A->MontageInstances)
+						if (I && I->Montage && I->GetWeight() > MontageW)
+						{
+							MontageW = I->GetWeight();
+							MontageName = I->Montage->GetName();
+						}
+					UE_LOG(LogTemp, Display, TEXT("[Stance] t=%.3f ph=%d Crouched=%d %s %.2f Pelvis=%.1f Montage=%s %.2f"),
+						Run->Total, Run->Phase, P->bIsCrouched ? 1 : 0, *GetNameSafe(A->DebugSelectedAnim), A->DebugSelectedTime,
+						P->GetMesh()->GetSocketLocation(TEXT("pelvis")).Z - P->GetActorLocation().Z + P->GetCapsuleComponent()->GetScaledCapsuleHalfHeight(),
+						*MontageName, MontageW);
+				}
 				// 손이 몸 기준으로 한 프레임에 얼마나 움직였나 (부드러움 확인). 60fps로 환산해 1.5cm 넘으면 튐으로 본다.
 				{
 					const FVector Hand = P->GetActorTransform().InverseTransformPosition(P->GetMesh()->GetSocketLocation(TEXT("hand_r")));
