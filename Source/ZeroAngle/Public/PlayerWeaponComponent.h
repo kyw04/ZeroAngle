@@ -101,6 +101,10 @@ public:
 	// 전력질주 입력이 들어왔을 때: 조준 해제 + 사격 중지
 	void OnSprintStarted();
 
+	// 테스트용: 우클릭 누름/뗌과 같은 경로 (엄폐 조준 제한 포함)
+	void PressAim() { AimPressed(); }
+	void ReleaseAim() { AimReleased(); }
+
 protected:
 	// 표면별 탄착 효과
 	UPROPERTY(EditAnywhere, Category = Effects)

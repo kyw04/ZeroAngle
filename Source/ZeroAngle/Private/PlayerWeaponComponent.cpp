@@ -1,4 +1,5 @@
 #include "PlayerWeaponComponent.h"
+#include "PlayerCoverComponent.h"
 
 #include "EnhancedInputComponent.h"
 #include "GameFramework/Character.h"
@@ -180,6 +181,12 @@ void UPlayerWeaponComponent::SetAimState(EAimState NewState)
 
 void UPlayerWeaponComponent::AimPressed()
 {
+	// 높은 엄폐 가운데에선 내밀 곳이 없어 조준하지 않는다
+	if (const UPlayerCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr)
+	{
+		if (!Cover->CanAimNow())
+			return;
+	}
 	CancelSprint();
 	AimPressTime = GetWorld()->GetTimeSeconds();
 	SetAimState(AimResolver.OnPressed(AimState));
@@ -488,6 +495,17 @@ void UPlayerWeaponComponent::TryFire()
 		return;
 	}
 	const UWeaponData* Data = Weapon->GetData();
+
+	// 엄폐 중엔 조준(내밀기)해야만 쏜다. 숨은 채 쏘는 블라인드 파이어는 없다.
+	if (const UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	{
+		if (Cover->IsInCover() && AimState == EAimState::None)
+		{
+			bHipFireQueued = false;
+			bFireHeld = false;
+			return;
+		}
+	}
 
 	// 달리기·전력질주로 움직이는 중엔 쏘지 않는다. 누르고 있으면(연사) 걷거나 멈추는 순간부터 쏜다.
 	if (!CanFireWhileMoving())
