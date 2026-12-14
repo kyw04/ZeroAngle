@@ -544,6 +544,15 @@ void UPlayerWeaponComponent::TryFire()
 	{
 		return;
 	}
+	// 하이 레디에서 팔을 다 뻗은 뒤에만 쏜다 (벽 앞이면 허용된 만큼 뻗은 것이 다 뻗은 것). 안 됐으면 기다렸다가 쏜다.
+	if (const UPlayerAnim* ArmAnim = Me->GetMesh() ? Cast<UPlayerAnim>(Me->GetMesh()->GetAnimInstance()) : nullptr)
+	{
+		if (ArmAnim->ReadyAlpha > 0.0f && (!ArmAnim->bIsAiming || !ArmAnim->IsArmExtended()))
+		{
+			bHipFireQueued = true;
+			return;
+		}
+	}
 
 	FireGate.OnFired(Now, Data->RoundsPerMinute);
 	Weapon->AmmoInMag--;
