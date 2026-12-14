@@ -669,13 +669,14 @@ namespace
 		// 4) DB: 인덱스 = 높이*4 + 이동*2 + 방향(L=0, R=1)
 		struct FCoverDb { const TCHAR* Name; UAnimSequence* Clip; bool bMirror; };
 		const FCoverDb Dbs[] = {
-			// 낮은 엄폐: 새 엄폐 클립 (/Game/Fab/UEFN_Mannequin/Animations/Cover). 대기 클립은 하나라 양쪽에 같이 쓴다.
+			// 낮은 엄폐: 새 엄폐 클립 (/Game/Fab/UEFN_Mannequin/Animations/Cover). 대기 클립은 하나(캐릭터 왼쪽을 봄)라
+			// _R(캐릭터 오른쪽으로 가던 중)은 좌우 반전해서 쓴다.
 			{ TEXT("PSD_Cover_Low_Idle_L"), LoadClip(TEXT("/Game/Fab/UEFN_Mannequin/Animations/Cover/A_Cover_Crouch_Idle")), false },
-			{ TEXT("PSD_Cover_Low_Idle_R"), LoadClip(TEXT("/Game/Fab/UEFN_Mannequin/Animations/Cover/A_Cover_Crouch_Idle")), false },
+			{ TEXT("PSD_Cover_Low_Idle_R"), LoadClip(TEXT("/Game/Fab/UEFN_Mannequin/Animations/Cover/A_Cover_Crouch_Idle")), true },
 			{ TEXT("PSD_Cover_Low_Move_L"), LoadClip(TEXT("/Game/Fab/UEFN_Mannequin/Animations/Cover/A_Cover_Crouch_Move_L")), false },
 			{ TEXT("PSD_Cover_Low_Move_R"), LoadClip(TEXT("/Game/Fab/UEFN_Mannequin/Animations/Cover/A_Cover_Crouch_Move_R")), false },
 			{ TEXT("PSD_Cover_High_Idle_L"), HighIdle, false },
-			{ TEXT("PSD_Cover_High_Idle_R"), HighIdle, false },
+			{ TEXT("PSD_Cover_High_Idle_R"), HighIdle, true },
 			{ TEXT("PSD_Cover_High_Move_L"), LoadClip(NewCover + TEXT("A_Cover_Stand_Move_L")), false },
 			{ TEXT("PSD_Cover_High_Move_R"), LoadClip(NewCover + TEXT("A_Cover_Stand_Move_R")), false },
 		};
