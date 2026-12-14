@@ -282,6 +282,10 @@ void UPlayerWeaponComponent::AttachToSocket(AWeapon* Weapon, FName Socket)
 	}
 }
 
+static TAutoConsoleVariable<float> CVarReloadBlendOutScale(
+	TEXT("za.ReloadBlendOutScale"), 2.0f,
+	TEXT("장전 몽타주가 끝나고 다음 동작으로 넘어가는 블렌드 시간 배율. 2면 2배 길게(50% 느리게)."));
+
 void UPlayerWeaponComponent::Reload()
 {
 	AWeapon* Weapon = GetCurrentWeapon();
@@ -298,6 +302,10 @@ void UPlayerWeaponComponent::Reload()
 	bReloading = true;
 	Weapon->PlayReloadAnimation(Data->ReloadTime);
 	PlayCharacterMontage(Me, Data->ReloadMontage, Data->ReloadTime);
+	// 장전이 끝나고 다음 동작으로 넘어가는 블렌드 아웃을 늘린다 (za.ReloadBlendOutScale, 2 = 2배 길게 = 50% 느리게)
+	if (UAnimInstance* Anim = Me->GetMesh() ? Me->GetMesh()->GetAnimInstance() : nullptr)
+		if (FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Data->ReloadMontage))
+			Instance->DefaultBlendTimeMultiplier = FMath::Max(CVarReloadBlendOutScale.GetValueOnGameThread(), 0.1f);
 	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &UPlayerWeaponComponent::FinishReload, Data->ReloadTime, false);
 }
 
