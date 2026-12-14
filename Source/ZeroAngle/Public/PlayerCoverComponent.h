@@ -102,11 +102,11 @@ public:
 	float WallHugInput = 0.15f;
 
 	// 벽 따라 이동 속도(cm/s). 이동 클립의 루트 이동 속도에 맞춰 발이 미끄러지지 않게 한다.
-	// 낮은 엄폐: M_Neutral_Crouch_Loop_LL/RL (200), 높은 엄폐: A_CoverHi_Walk_L_Loop (127)
+	// 낮은 엄폐: A_Cover_Crouch_Move_L/R (94/100 → 97), 높은 엄폐: A_Cover_Stand_Move_L/R (106)
 	UPROPERTY(EditAnywhere, Category = Cover)
-	float LowMoveSpeed = 200.f;
+	float LowMoveSpeed = 97.f;
 	UPROPERTY(EditAnywhere, Category = Cover)
-	float HighMoveSpeed = 127.f;
+	float HighMoveSpeed = 106.f;
 
 	// 디버그·테스트용 상태
 	float GetPushTime() const { return PushTime; }

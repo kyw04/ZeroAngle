@@ -542,44 +542,84 @@ namespace
 		return UPackage::SavePackage(Package, Asset, *FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension()), SaveArgs);
 	}
 
-	// 클립의 Time 시점 포즈를 고정한 2초짜리 정지 클립을 만든다 (루트는 움직이지 않는다)
-	UAnimSequence* MakeStillPose(const UAnimSequence* Source, double Time, const FString& PackageName)
+	// za.ScaleCoverRoot <배율> <이름 일부...>: /Cover/ 폴더 클립의 root 본 위치 키를 배율만큼 줄이거나 늘려 저장한다.
+	// 임포트 단위가 어긋나 루트 모션이 100배, 루트 크기가 100으로 들어온 클립을 고치는 데 쓴다. 루트 크기는 항상 1로 맞춘다.
+	// 배율 1이고 루트 크기도 1이면 키만 로그로 남기고 바꾸지 않는다.
+	void ScaleCoverRoot(const TArray<FString>& Args)
 	{
-		USkeleton* Skel = Source->GetSkeleton();
-		const FReferenceSkeleton& Ref = Skel->GetReferenceSkeleton();
-		UPackage* Package = CreatePackage(*PackageName);
-		UAnimSequence* Seq = NewObject<UAnimSequence>(Package, *FPackageName::GetShortName(PackageName), RF_Public | RF_Standalone | RF_Transactional);
-		Seq->SetSkeleton(Skel);
-		IAnimationDataController& Ctrl = Seq->GetController();
-		Ctrl.OpenBracket(FText::FromString(TEXT("Still pose")), false);
-		Ctrl.InitializeModel();
-		const FFrameRate Rate(30, 1);
-		Ctrl.SetFrameRate(Rate, false);
-		Ctrl.SetNumberOfFrames(FFrameNumber(60), false);
-		for (int32 Bone = 0; Bone < Ref.GetNum(); ++Bone)
+		if (Args.Num() < 2)
+			return;
+		const float Scale = FCString::Atof(*Args[0]);
+		FAssetRegistryModule& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
+		TArray<FAssetData> Assets;
+		Registry.Get().GetAssetsByClass(UAnimSequence::StaticClass()->GetClassPathName(), Assets);
+		for (const FAssetData& Asset : Assets)
 		{
-			FTransform Local;
-			Source->GetBoneTransform(Local, FSkeletonPoseBoneIndex(Bone), FAnimExtractContext(Time), true);
-			if (Bone == 0)
-				Local = FTransform::Identity;
-			const FName Name = Ref.GetBoneName(Bone);
-			Ctrl.AddBoneCurve(Name, false);
-			TArray<FVector3f> Pos; TArray<FQuat4f> Rot; TArray<FVector3f> Scl;
-			for (int32 K = 0; K <= 60; ++K)
+			const FString Name = Asset.AssetName.ToString();
+			if (!Asset.PackageName.ToString().Contains(TEXT("/Cover/")))
+				continue;
+			bool bMatch = false;
+			for (int32 i = 1; i < Args.Num(); ++i)
+				bMatch |= Name.Contains(Args[i]);
+			UAnimSequence* Seq = bMatch ? Cast<UAnimSequence>(Asset.GetAsset()) : nullptr;
+			if (!Seq)
+				continue;
+			const FName RootName = Seq->GetSkeleton()->GetReferenceSkeleton().GetBoneName(0);
+			TArray<FTransform> Keys;
+			Seq->GetDataModel()->GetBoneTrackTransforms(RootName, Keys);
+			if (Keys.Num() == 0)
 			{
-				Pos.Add(FVector3f(Local.GetLocation()));
-				Rot.Add(FQuat4f(Local.GetRotation()));
-				Scl.Add(FVector3f(Local.GetScale3D()));
+				UE_LOG(LogTemp, Warning, TEXT("[RootScale] %s: %s 트랙 없음"), *Name, *RootName.ToString());
+				continue;
 			}
-			Ctrl.SetBoneTrackKeys(Name, Pos, Rot, Scl, false);
+			const FVector First = Keys[0].GetLocation(), Last = Keys.Last().GetLocation();
+			const FVector S0 = Keys[0].GetScale3D();
+			const FRotator R0 = Keys[0].Rotator();
+			UE_LOG(LogTemp, Display, TEXT("[RootScale] %s 키 %d개 첫=(%.1f,%.1f,%.1f) 끝=(%.1f,%.1f,%.1f) 크기=(%.3f,%.3f,%.3f) 회전=(%.0f,%.0f,%.0f)"), *Name, Keys.Num(),
+				First.X, First.Y, First.Z, Last.X, Last.Y, Last.Z, S0.X, S0.Y, S0.Z, R0.Pitch, R0.Yaw, R0.Roll);
+			// 루트 아래 첫 본(pelvis 등)의 크기도 본다
+			const FReferenceSkeleton& RefSkel = Seq->GetSkeleton()->GetReferenceSkeleton();
+			for (int32 B = 1; B < FMath::Min(4, RefSkel.GetNum()); ++B)
+			{
+				TArray<FTransform> BK;
+				Seq->GetDataModel()->GetBoneTrackTransforms(RefSkel.GetBoneName(B), BK);
+				if (BK.Num() > 0)
+					UE_LOG(LogTemp, Display, TEXT("[RootScale]   %s 위치=(%.1f,%.1f,%.1f) 크기=(%.3f,%.3f,%.3f)"), *RefSkel.GetBoneName(B).ToString(),
+						BK[0].GetLocation().X, BK[0].GetLocation().Y, BK[0].GetLocation().Z, BK[0].GetScale3D().X, BK[0].GetScale3D().Y, BK[0].GetScale3D().Z);
+			}
+			// 루트 크기가 1이 아니면(임포트 단위 어긋남) 1로 되돌린다.
+			// DB 클립 규칙(2026-12-04 작업일지): Force Root Lock을 켜야 루트 이동이 두 번 더해지지 않는다. 반복 클립(Idle·Move)은 Loop를 켠다.
+			const bool bFixRootSize = !S0.Equals(FVector::OneVector, 0.001);
+			const bool bWantLoop = Name.Contains(TEXT("Idle")) || Name.Contains(TEXT("Move"));
+			const bool bFixFlags = !Seq->bForceRootLock || Seq->bLoop != bWantLoop;
+			UE_LOG(LogTemp, Display, TEXT("[RootScale]   ForceRootLock=%d Loop=%d (Loop 원함=%d)"), Seq->bForceRootLock ? 1 : 0, Seq->bLoop ? 1 : 0, bWantLoop ? 1 : 0);
+			if (FMath::IsNearlyEqual(Scale, 1.0f) && !bFixRootSize && !bFixFlags)
+				continue;
+			Seq->Modify();
+			Seq->bForceRootLock = true;
+			Seq->bLoop = bWantLoop;
+			TArray<FVector3f> Pos; TArray<FQuat4f> Rot; TArray<FVector3f> Scl;
+			for (const FTransform& K : Keys)
+			{
+				Pos.Add(FVector3f(K.GetLocation() * Scale));
+				Rot.Add(FQuat4f(K.GetRotation()));
+				Scl.Add(FVector3f::OneVector);
+			}
+			IAnimationDataController& Ctrl = Seq->GetController();
+			Ctrl.OpenBracket(FText::FromString(TEXT("Scale root")), false);
+			Ctrl.SetBoneTrackKeys(RootName, Pos, Rot, Scl, false);
+			Ctrl.CloseBracket(false);
+			Seq->MarkPackageDirty();
+			const FTransform Motion = Seq->ExtractRootMotionFromRange(0.0, Seq->GetPlayLength(), FAnimExtractContext(0.0, true));
+			UE_LOG(LogTemp, Display, TEXT("[RootScale] %s x%.3f -> 루트 이동=(%.1f,%.1f,%.1f) 저장=%d"), *Name, Scale,
+				Motion.GetTranslation().X, Motion.GetTranslation().Y, Motion.GetTranslation().Z, SaveCoverAsset(Seq));
 		}
-		Ctrl.NotifyPopulated();
-		Ctrl.CloseBracket(false);
-		FAssetRegistryModule::AssetCreated(Seq);
-		const bool bSaved = SaveCoverAsset(Seq);
-		UE_LOG(LogTemp, Display, TEXT("[CoverDB] 정지 포즈 %s (원본 %s t=%.2f) 저장=%d"), *PackageName, *Source->GetName(), Time, bSaved);
-		return Seq;
 	}
+
+	FAutoConsoleCommand GScaleCoverRoot(
+		TEXT("za.ScaleCoverRoot"),
+		TEXT("엄폐 클립 root 위치 키에 배율을 곱하고 root 크기를 1로 맞춰 저장한다. za.ScaleCoverRoot <배율> <이름 일부...>"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&ScaleCoverRoot));
 
 	// za.BuildCoverDatabases: 엄폐용 미러 테이블, 스키마, 정지 포즈, PSD_Cover_* DB 8개를 만든다.
 	// 엄폐 클립은 루트 정면이 벽 반대쪽이고 몸 기준 왼쪽(메시 +X)으로 움직인다. L/R은 몸 기준 방향이다.
@@ -589,7 +629,7 @@ namespace
 		const FString ClipRoot = TEXT("/Game/Fab/UEFN_Mannequin/Animations/_FixedPistol/");
 		auto LoadClip = [](const FString& Path) { return LoadObject<UAnimSequence>(nullptr, *(Path + TEXT(".") + FPackageName::GetShortName(Path))); };
 
-		UAnimSequence* HighWalk = LoadClip(ClipRoot + TEXT("Cover/A_CoverHi_Walk_L_Loop"));
+		UAnimSequence* HighWalk = LoadClip(TEXT("/Game/Fab/UEFN_Mannequin/Animations/Cover/A_Cover_Stand_Move_L"));
 		UPoseSearchSchema* BaseSchema = LoadObject<UPoseSearchSchema>(nullptr, *(DbFolder + TEXT("PSS_Locomotion.PSS_Locomotion")));
 		UPoseSearchDatabase* Template = LoadObject<UPoseSearchDatabase>(nullptr, *(DbFolder + TEXT("PSD_Stand_Idle.PSD_Stand_Idle")));
 		if (!HighWalk || !BaseSchema || !Template)
@@ -622,43 +662,22 @@ namespace
 		FAssetRegistryModule::AssetCreated(Schema);
 		UE_LOG(LogTemp, Display, TEXT("[CoverDB] 스키마 저장=%d"), SaveCoverAsset(Schema));
 
-		// 3) 높은 엄폐 대기: 걷기 루프에서 두 발이 가장 모인 프레임을 정지 포즈로 쓴다
-		const FReferenceSkeleton& Ref = Skel->GetReferenceSkeleton();
-		auto FootGap = [&](double T)
-		{
-			auto Comp = [&](const TCHAR* Bone)
-			{
-				FTransform Acc = FTransform::Identity;
-				for (int32 Idx = Ref.FindBoneIndex(Bone); Idx > 0; Idx = Ref.GetParentIndex(Idx))
-				{
-					FTransform Local;
-					HighWalk->GetBoneTransform(Local, FSkeletonPoseBoneIndex(Idx), FAnimExtractContext(T), true);
-					Acc = Acc * Local;
-				}
-				return Acc.GetLocation();
-			};
-			return FVector::Dist2D(Comp(TEXT("foot_l")), Comp(TEXT("foot_r")));
-		};
-		double BestT = 0.0, BestGap = TNumericLimits<double>::Max();
-		for (double T = 0.0; T < HighWalk->GetPlayLength(); T += 1.0 / 30.0)
-		{
-			const double Gap = FootGap(T);
-			if (Gap < BestGap) { BestGap = Gap; BestT = T; }
-		}
-		UE_LOG(LogTemp, Display, TEXT("[CoverDB] 높은 엄폐 정지 프레임 t=%.2f 발 간격=%.0f"), BestT, BestGap);
-		UAnimSequence* HighIdle = MakeStillPose(HighWalk, BestT, TEXT("/Game/Animation/Cover/A_CoverHi_Idle_L"));
+		// 3) 높은 엄폐: 새 서 있는 엄폐 클립 (대기 하나, 좌우 이동)
+		const FString NewCover = TEXT("/Game/Fab/UEFN_Mannequin/Animations/Cover/");
+		UAnimSequence* HighIdle = LoadClip(NewCover + TEXT("A_Cover_Stand_Idle"));
 
 		// 4) DB: 인덱스 = 높이*4 + 이동*2 + 방향(L=0, R=1)
 		struct FCoverDb { const TCHAR* Name; UAnimSequence* Clip; bool bMirror; };
 		const FCoverDb Dbs[] = {
-			{ TEXT("PSD_Cover_Low_Idle_L"), LoadClip(ClipRoot + TEXT("Cover/anim_CoverDown_Idle_Left")), false },
-			{ TEXT("PSD_Cover_Low_Idle_R"), LoadClip(ClipRoot + TEXT("Cover/anim_CoverDown_Idle_Right")), false },
-			{ TEXT("PSD_Cover_Low_Move_L"), LoadClip(ClipRoot + TEXT("Crouch/M_Neutral_Crouch_Loop_LL_Pistol")), false },
-			{ TEXT("PSD_Cover_Low_Move_R"), LoadClip(ClipRoot + TEXT("Crouch/M_Neutral_Crouch_Loop_RL_Pistol")), false },
+			// 낮은 엄폐: 새 엄폐 클립 (/Game/Fab/UEFN_Mannequin/Animations/Cover). 대기 클립은 하나라 양쪽에 같이 쓴다.
+			{ TEXT("PSD_Cover_Low_Idle_L"), LoadClip(TEXT("/Game/Fab/UEFN_Mannequin/Animations/Cover/A_Cover_Crouch_Idle")), false },
+			{ TEXT("PSD_Cover_Low_Idle_R"), LoadClip(TEXT("/Game/Fab/UEFN_Mannequin/Animations/Cover/A_Cover_Crouch_Idle")), false },
+			{ TEXT("PSD_Cover_Low_Move_L"), LoadClip(TEXT("/Game/Fab/UEFN_Mannequin/Animations/Cover/A_Cover_Crouch_Move_L")), false },
+			{ TEXT("PSD_Cover_Low_Move_R"), LoadClip(TEXT("/Game/Fab/UEFN_Mannequin/Animations/Cover/A_Cover_Crouch_Move_R")), false },
 			{ TEXT("PSD_Cover_High_Idle_L"), HighIdle, false },
-			{ TEXT("PSD_Cover_High_Idle_R"), HighIdle, true },
-			{ TEXT("PSD_Cover_High_Move_L"), HighWalk, false },
-			{ TEXT("PSD_Cover_High_Move_R"), HighWalk, true },
+			{ TEXT("PSD_Cover_High_Idle_R"), HighIdle, false },
+			{ TEXT("PSD_Cover_High_Move_L"), LoadClip(NewCover + TEXT("A_Cover_Stand_Move_L")), false },
+			{ TEXT("PSD_Cover_High_Move_R"), LoadClip(NewCover + TEXT("A_Cover_Stand_Move_R")), false },
 		};
 		for (const FCoverDb& Spec : Dbs)
 		{
