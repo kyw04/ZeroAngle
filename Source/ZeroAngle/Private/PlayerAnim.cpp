@@ -1314,15 +1314,31 @@ void UPlayerAnim::UpdateReadyPose(float DeltaSeconds)
 	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
 	const UCameraComponent* Camera = Player ? Player->GetCamera() : nullptr;
 
-	// 장전·교체 몽타주 중엔 그 동작이 보이도록 하이 레디를 그만큼 푼다
+	// 장전·교체 몽타주 중엔 그 동작이 보이도록 하이 레디를 그만큼 푼다.
+	// 빠져나가는(blend out) 중인 몽타주도 무게를 센다. 사격 반동 몽타주는 팔을 다 뻗은 뒤에만 나오므로 빼고 센다.
+	// 장전 몽타주도 뺀다: 장전은 하이 레디를 풀지 않고 팔을 뻗어서(ExtendAlpha) 한다.
+	const UWeaponData* Data = Weapon ? Weapon->GetData() : nullptr;
 	float MontageWeight = 0.0f;
 	for (const FAnimMontageInstance* Instance : MontageInstances)
-		if (Instance && Instance->IsActive())
-			MontageWeight = FMath::Max(MontageWeight, Instance->GetWeight());
+	{
+		if (!Instance || !Instance->Montage)
+			continue;
+		if (Data && (Instance->Montage == Data->FireMontage || Instance->Montage == Data->CrouchFireMontage || Instance->Montage == Data->ReloadMontage))
+			continue;
+		MontageWeight = FMath::Max(MontageWeight, Instance->GetWeight());
+	}
 	const bool bHasGun = Weapon && Mesh && Camera && !WeaponComp->IsSwitching();
-	ReadyAlpha = (CVarHighReady.GetValueOnGameThread() != 0 && bHasGun) ? 1.0f - MontageWeight : 0.0f;
+	const float ReadyTarget = (CVarHighReady.GetValueOnGameThread() != 0 && bHasGun) ? 1.0f - MontageWeight : 0.0f;
+	// 몽타주가 들어올 땐 그 섞임을 그대로 따르고, 하이 레디로 돌아올 땐 몽타주가 한 번에 끝나도 천천히(0.2초) 돌아온다
+	ReadyAlpha = ReadyTarget < ReadyAlpha ? ReadyTarget : FMath::FInterpConstantTo(ReadyAlpha, ReadyTarget, DeltaSeconds, 1.0f / 0.2f);
 
-	ExtendTarget = bIsAiming ? AllowedExtend : 0.0f;
+	// 조준하거나 장전할 때 팔을 뻗는다 (장전 몽타주가 빠져나가는 동안에도 뻗은 채로 둔다)
+	bool bReloadPose = WeaponComp && WeaponComp->IsReloading();
+	if (Data && Data->ReloadMontage)
+		for (const FAnimMontageInstance* Instance : MontageInstances)
+			if (Instance && Instance->Montage == Data->ReloadMontage && Instance->GetWeight() > 0.05f)
+				bReloadPose = true;
+	ExtendTarget = (bIsAiming || bReloadPose) ? AllowedExtend : 0.0f;
 	ExtendAlpha = FReadyPoseMath::StepExtend(ExtendAlpha, ExtendTarget, DeltaSeconds, CVarReadyExtendTime.GetValueOnGameThread());
 
 	bReadyMuzzleValid = false;
@@ -1405,13 +1421,14 @@ void FPlayerAnimProxy::ApplyReadyPose(FPoseContext& Output)
 	const float Follow = FMath::Clamp(CVarReadyFollowChest.GetValueOnAnyThread(), 0.0f, 1.0f);
 	const FTransform BodyFrame(FQuat::Slerp(YawOnly, ChestRot, Follow), CS.GetComponentSpaceTransform(Chest).GetLocation());
 
-	// 오른손 목표: 하이 레디 ↔ 지금(조준) 자세를 뻗기 정도로 섞고, 다시 덮기 강도로 섞는다
+	// 팔을 하이 레디 자세로 다 풀어 둔 뒤(IK), 원래 자세와 본 회전끼리 섞는다(W).
+	// 손 목표만 섞으면 IK가 켜지고 꺼지는 순간 팔꿈치 방향이 바뀌어 팔이 튄다. 회전으로 섞으면 W=0에서 원래 자세와 똑같다.
 	const FTransform Ready = FReadyPoseMath::ReadyHandTarget(BodyFrame, ReadyOffset, ReadyMuzzleRot, MuzzleInHand);
 	const float W = ReadyAlpha * (1.0f - ExtendAlpha);
-	FTransform TargetR;
-	TargetR.Blend(HandRNow, Ready, W);
+	const FTransform TargetR = Ready;
 	// 왼손은 오른손 기준 상대 위치를 그대로 유지한다 (양손 파지)
 	const FTransform TargetL = HandLNow.GetRelativeTransform(HandRNow) * TargetR;
+	const FCompactPose Original(Output.Pose);
 
 	auto SolveArm = [&](FCompactPoseBoneIndex Upper, FCompactPoseBoneIndex Lower, FCompactPoseBoneIndex Hand, const FTransform& Target, float Side, TArray<FBoneTransform>& Out)
 	{
@@ -1431,4 +1448,10 @@ void FPlayerAnimProxy::ApplyReadyPose(FPoseContext& Output)
 	CS.SafeSetCSBoneTransforms(Right3);
 	CS.SafeSetCSBoneTransforms(Left3);
 	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(CS), Output.Pose);
+	for (const FCompactPoseBoneIndex I : { UpperR, LowerR, HandR, UpperL, LowerL, HandL })
+	{
+		FTransform& Bone = Output.Pose[I];
+		Bone.SetRotation(FQuat::Slerp(Original[I].GetRotation(), Bone.GetRotation(), W).GetNormalized());
+		Bone.SetTranslation(Original[I].GetTranslation());
+	}
 }
