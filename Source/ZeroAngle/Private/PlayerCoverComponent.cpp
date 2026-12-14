@@ -423,7 +423,7 @@ void UPlayerCoverComponent::TickBlend(float DeltaTime)
 	}
 }
 
-bool UPlayerCoverComponent::HandleMoveInput(const FVector& WorldInput)
+bool UPlayerCoverComponent::HandleMoveInput(const FVector& WorldInput, const FVector2D& Keys, const FVector& CamForward, const FVector& CamRight)
 {
 	const uint64 Frame = GFrameCounter;
 	const bool bNewInputFrame = LastInputFrame != Frame;
@@ -442,11 +442,19 @@ bool UPlayerCoverComponent::HandleMoveInput(const FVector& WorldInput)
 	LastInputDir = Input.GetSafeNormal();
 
 	if (!bInCover)
+	{
+		HeldAlongSign = 0.f;
 		return false;
+	}
 	if (BlendKind == EBlend::Attach || BlendKind == EBlend::Corner)
 		return true;
 
-	const ECoverMove MoveKind = FCoverMath::DecideMove(Input, Info);
+	// A/D를 새로 누를 때만 카메라 기준으로 벽 방향을 정하고, 떼기 전까지 그대로 둔다
+	if (FMath::Abs(Keys.Y) < 0.1f)
+		HeldAlongSign = 0.f;
+	else if (HeldAlongSign == 0.f)
+		HeldAlongSign = FCoverMath::KeyAlongSign(CamRight, Info.WallNormal);
+	const ECoverMove MoveKind = FCoverMath::DecideKeyMove(Keys, CamForward, HeldAlongSign != 0.f ? HeldAlongSign : 1.f, Info);
 	const UPlayerMoveComponent* Move = Me->GetMoveComp();
 	// 벽에서 멀어지거나, 전력질주 키를 누른 채 벽 쪽이 아닌 방향으로 움직이면 엄폐를 풀고 평소처럼 이동한다
 	if (MoveKind == ECoverMove::Leave || (Move && Move->bSprintHeld && MoveKind != ECoverMove::Stay))
@@ -467,7 +475,7 @@ bool UPlayerCoverComponent::HandleMoveInput(const FVector& WorldInput)
 		const float Sign = MoveKind == ECoverMove::MoveRight ? 1.f : -1.f;
 		if (!bPeeking)
 			Facing = Sign > 0.f ? ECoverSide::Right : ECoverSide::Left;
-		const float Scale = FMath::Min(Input.Size(), 1.f);
+		const float Scale = FMath::Min(FMath::Abs(Keys.Y), 1.f);
 		Me->AddMovementInput((R * Sign - Info.WallNormal * WallHugInput).GetSafeNormal(), Scale);
 		return true;
 	}

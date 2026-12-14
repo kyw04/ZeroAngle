@@ -39,8 +39,10 @@ public:
 	// 허리 높이에서 벽이 안 맞으면 false.
 	bool ProbeWall(const FVector& Origin, const FVector& WallNormal, FCoverInfo& Out) const;
 
-	// MoveComp가 월드 이동 입력을 넘긴다. 엄폐 중이라 입력을 여기서 처리했으면 true (MoveComp는 그대로 반환).
-	bool HandleMoveInput(const FVector& WorldInput);
+	// MoveComp가 이동 입력을 넘긴다. 엄폐 중이라 입력을 여기서 처리했으면 true (MoveComp는 그대로 반환).
+	// Keys는 키 입력(X=W/S, Y=A/D), CamForward·CamRight는 카메라의 수평 앞·오른쪽. 엄폐 중엔 A/D로 벽을 따라 움직이고
+	// W/S가 카메라 기준으로 벽에서 멀어지는 방향이면 엄폐를 푼다.
+	bool HandleMoveInput(const FVector& WorldInput, const FVector2D& Keys, const FVector& CamForward, const FVector& CamRight);
 
 	// MoveComp의 벽 밀기 검사가 참일 때 호출한다. 같은 벽을 AttachDelay 동안 밀면 붙는다.
 	void NotifyPushingIntoWall(const FVector& MoveDir, const FVector& WallNormal);
@@ -169,6 +171,8 @@ private:
 
 	// 모서리를 돈 뒤 같은 키를 계속 누르고 있으면 입력을 돈 각도만큼 돌려 새 벽에서 같은 쪽으로 이어 간다
 	bool bCornerRemap = false;
+	// A/D를 누르고 있는 동안 고정하는 키→벽 방향 부호 (0 = 안 누름). 모서리를 돌아도 같은 키로 같은 방향으로 계속 간다.
+	float HeldAlongSign = 0.f;
 	FVector CornerRemapFrom = FVector::ZeroVector;
 	float CornerRemapYaw = 0.f;
 

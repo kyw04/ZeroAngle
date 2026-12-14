@@ -44,6 +44,30 @@ ECoverMove FCoverMath::DecideMove(const FVector& WorldInput, const FCoverInfo& I
 	return Info.bAtLeftEdge ? ECoverMove::BlockedLeft : ECoverMove::MoveLeft;
 }
 
+float FCoverMath::KeyAlongSign(const FVector& CamRight, const FVector& WallNormal)
+{
+	const FVector R = WallRight(WallNormal.GetSafeNormal2D());
+	return FVector::DotProduct(FVector(CamRight.X, CamRight.Y, 0.0f), R) < -KINDA_SMALL_NUMBER ? -1.0f : 1.0f;
+}
+
+ECoverMove FCoverMath::DecideKeyMove(const FVector2D& Keys, const FVector& CamForward, float AlongSign, const FCoverInfo& Info, float LeaveDot)
+{
+	// W/S: 카메라 앞 방향으로 바꿔 벽에서 멀어지면 떠난다. 벽 쪽이나 벽을 따라가는 방향이면 무시한다.
+	if (FMath::Abs(Keys.X) >= 0.1f)
+	{
+		const FVector Fwd = FVector(CamForward.X, CamForward.Y, 0.0f).GetSafeNormal() * FMath::Sign(Keys.X);
+		if (FVector::DotProduct(Fwd, Info.WallNormal.GetSafeNormal2D()) > LeaveDot)
+			return ECoverMove::Leave;
+	}
+	// A/D: 벽을 따라 오른쪽(+)/왼쪽(-)
+	if (FMath::Abs(Keys.Y) < 0.1f)
+		return ECoverMove::Stay;
+	const float Side = Keys.Y * AlongSign;
+	if (Side > 0.0f)
+		return Info.bAtRightEdge ? ECoverMove::BlockedRight : ECoverMove::MoveRight;
+	return Info.bAtLeftEdge ? ECoverMove::BlockedLeft : ECoverMove::MoveLeft;
+}
+
 bool FCoverMath::CanAim(const FCoverInfo& Info)
 {
 	switch (Info.Height)

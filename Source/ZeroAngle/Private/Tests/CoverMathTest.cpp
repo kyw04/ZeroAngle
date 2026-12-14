@@ -67,6 +67,32 @@ bool FCoverMathTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Low 웅크리기 토글 불가"), FCoverMath::CanToggleCrouch(ECoverHeight::Low));
 	TestTrue(TEXT("High 웅크리기 토글 가능"), FCoverMath::CanToggleCrouch(ECoverHeight::High));
 
+	// 키 입력: 카메라가 벽을 바라봄(앞 +X, 오른쪽 +Y)
+	{
+		const FVector CamF(1.0f, 0.0f, 0.0f), CamR(0.0f, 1.0f, 0.0f);
+		TestEqual(TEXT("카메라가 벽을 봄 -> 부호 +1"), FCoverMath::KeyAlongSign(CamR, N), 1.0f);
+		TestEqual(TEXT("카메라가 벽 반대를 봄 -> 부호 -1"), FCoverMath::KeyAlongSign(-CamR, N), -1.0f);
+		TestEqual(TEXT("카메라가 벽을 따라 봄(수직) -> +1"), FCoverMath::KeyAlongSign(FVector(-1.0f, 0.0f, 0.0f), N), 1.0f);
+
+		TestEqual(TEXT("D -> MoveRight"), FCoverMath::DecideKeyMove(FVector2D(0, 1), CamF, 1.0f, Info), ECoverMove::MoveRight);
+		TestEqual(TEXT("A -> MoveLeft"), FCoverMath::DecideKeyMove(FVector2D(0, -1), CamF, 1.0f, Info), ECoverMove::MoveLeft);
+		TestEqual(TEXT("부호 -1이면 D -> MoveLeft"), FCoverMath::DecideKeyMove(FVector2D(0, 1), CamF, -1.0f, Info), ECoverMove::MoveLeft);
+		TestEqual(TEXT("S(벽에서 멀어짐) -> Leave"), FCoverMath::DecideKeyMove(FVector2D(-1, 0), CamF, 1.0f, Info), ECoverMove::Leave);
+		TestEqual(TEXT("W(벽 쪽) -> Stay"), FCoverMath::DecideKeyMove(FVector2D(1, 0), CamF, 1.0f, Info), ECoverMove::Stay);
+		TestEqual(TEXT("키 없음 -> Stay"), FCoverMath::DecideKeyMove(FVector2D(0, 0), CamF, 1.0f, Info), ECoverMove::Stay);
+		TestEqual(TEXT("W+D -> MoveRight"), FCoverMath::DecideKeyMove(FVector2D(1, 1), CamF, 1.0f, Info), ECoverMove::MoveRight);
+		TestEqual(TEXT("S+D -> Leave"), FCoverMath::DecideKeyMove(FVector2D(-1, 1), CamF, 1.0f, Info), ECoverMove::Leave);
+		TestEqual(TEXT("카메라가 벽을 따라 볼 때 W -> Stay"), FCoverMath::DecideKeyMove(FVector2D(1, 0), FVector(0.0f, 1.0f, 0.0f), 1.0f, Info), ECoverMove::Stay);
+		TestEqual(TEXT("카메라가 벽 반대를 볼 때 W -> Leave"), FCoverMath::DecideKeyMove(FVector2D(1, 0), -CamF, 1.0f, Info), ECoverMove::Leave);
+		TestEqual(TEXT("카메라가 벽 반대를 볼 때 S -> Stay"), FCoverMath::DecideKeyMove(FVector2D(-1, 0), -CamF, 1.0f, Info), ECoverMove::Stay);
+		const FVector Diag(-0.7071f, 0.7071f, 0.0f);
+		TestEqual(TEXT("비스듬한 카메라, W가 벽에서 45도 멀어짐 -> Leave"), FCoverMath::DecideKeyMove(FVector2D(1, 0), Diag, 1.0f, Info), ECoverMove::Leave);
+		FCoverInfo Edge = Info;
+		Edge.bAtRightEdge = true;
+		TestEqual(TEXT("오른쪽 끝에서 D -> BlockedRight"), FCoverMath::DecideKeyMove(FVector2D(0, 1), CamF, 1.0f, Edge), ECoverMove::BlockedRight);
+		TestEqual(TEXT("오른쪽 끝에서 A -> MoveLeft"), FCoverMath::DecideKeyMove(FVector2D(0, -1), CamF, 1.0f, Edge), ECoverMove::MoveLeft);
+	}
+
 	TestFalse(TEXT("모서리 0.29초"), FCoverMath::ShouldTurnCorner(0.29f, true));
 	TestTrue(TEXT("모서리 0.3초"), FCoverMath::ShouldTurnCorner(0.3f, true));
 	TestFalse(TEXT("모서리 없음"), FCoverMath::ShouldTurnCorner(1.0f, false));

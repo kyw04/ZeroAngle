@@ -118,7 +118,7 @@ void UPlayerMoveComponent::MoveByInput(const FVector2D& Input)
 
 	// 엄폐 중이면 입력을 벽 따라 이동으로 바꿔 넣는다
 	UPlayerCoverComponent* Cover = Me->GetCoverComp();
-	if (Cover && Cover->HandleMoveInput(WorldInput))
+	if (Cover && Cover->HandleMoveInput(WorldInput, Input, Forward, Right))
 		return;
 	
 	FVector WallNormal;
