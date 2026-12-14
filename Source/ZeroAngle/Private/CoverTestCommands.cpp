@@ -12,6 +12,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Camera/CameraComponent.h"
+#include "GameFramework/SpringArmComponent.h"
 #include "TPSPlayer.h"
 #include "PlayerMoveComponent.h"
 #include "PlayerWeaponComponent.h"
@@ -44,6 +45,8 @@ namespace
 		}
 		return nullptr;
 	}
+
+	float ShoulderOffsetOf(ATPSPlayer* P);
 
 	struct FCoverPhase
 	{
@@ -140,15 +143,23 @@ namespace
 			if ((Run->Frame++ % 3) == 0 || Step > 5.f)
 			{
 				const FCoverInfo& I = C->GetCoverInfo();
-				UE_LOG(LogTemp, Display, TEXT("[%s] t=%.2f ph=%d In=%d H=%s Edge L%d R%d Corner L%d R%d Face=%s Peek=%d Crouch=%d Blend=%d Pos=(%.0f,%.0f,%.0f) Spd=%.0f Step=%.1f Yaw=%.0f N=(%.2f,%.2f) Aim=%s"),
+				UE_LOG(LogTemp, Display, TEXT("[%s] t=%.2f ph=%d In=%d H=%s Edge L%d R%d Corner L%d R%d Face=%s Peek=%d Crouch=%d Blend=%d Pos=(%.0f,%.0f,%.0f) Spd=%.0f Step=%.1f Yaw=%.0f N=(%.2f,%.2f) Aim=%s Shoulder=%.0f"),
 					*Tag, Run->Total, Run->Phase, bIn ? 1 : 0, *UEnum::GetDisplayValueAsText(I.Height).ToString(),
 					I.bAtLeftEdge, I.bAtRightEdge, I.bLeftCorner, I.bRightCorner,
 					C->GetFacingSide() == ECoverSide::Left ? TEXT("L") : TEXT("R"), C->IsPeeking() ? 1 : 0, P->bIsCrouched ? 1 : 0, C->IsBlending() ? 1 : 0,
 					Pos.X, Pos.Y, Pos.Z, P->GetVelocity().Size2D(), Step, P->GetActorRotation().Yaw, I.WallNormal.X, I.WallNormal.Y,
-					P->GetWeaponComp() ? *UEnum::GetValueAsString(P->GetWeaponComp()->GetAimState()) : TEXT("-"));
+					P->GetWeaponComp() ? *UEnum::GetValueAsString(P->GetWeaponComp()->GetAimState()) : TEXT("-"),
+					ShoulderOffsetOf(P));
 			}
 			return true;
 		}));
+	}
+
+	// 스프링암 축이 카메라 오른쪽으로 얼마나 나가 있는지(cm). +면 오른쪽 어깨, -면 왼쪽 어깨.
+	float ShoulderOffsetOf(ATPSPlayer* P)
+	{
+		const FVector CamRight = FRotationMatrix(FRotator(0.f, P->GetControlRotation().Yaw, 0.f)).GetUnitAxis(EAxis::Y);
+		return FVector::DotProduct(P->GetSpringArm()->GetComponentLocation() - P->GetActorLocation(), CamRight);
 	}
 
 	void LogAmmo(ATPSPlayer* P, const TCHAR* What)
@@ -247,14 +258,14 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs TestCoverPeekCmd(
 		TEXT("za.TestCoverPeek"),
-		TEXT("za.TestCoverPeek <0 low|1 high-edge|2 high-mid>"),
+		TEXT("za.TestCoverPeek <0 low|1 high-edge|2 high-mid|3 high-edge ADS 후 벽에서 떨어지기>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
-			if (!Player || Case < 0 || Case > 2)
+			if (!Player || Case < 0 || Case > 3)
 			{
 				UE_LOG(LogTemp, Warning, TEXT("[CoverPeek] PIE 플레이어 없음 또는 잘못된 번호"));
 				return;
@@ -281,8 +292,31 @@ namespace
 				P->GetWeaponComp()->StopFire();
 				LogAmmo(P, TEXT("숨은 채 좌클릭 후"));
 			} });
-			if (Case == 1)
+			if (Case == 1 || Case == 3)
 				Run->Phases.Add({ 3.0f, FVector2D(0, 1) });	// 오른쪽 끝까지
+			if (Case == 3)
+			{
+				// 우클릭 탭(정조준)으로 내민 뒤 벽에서 떨어진다: 엄폐는 풀리고 정조준은 유지, 내밀기 자리로 되돌아가지 않아야 한다
+				Run->Phases.Add({ 0.1f, FVector2D(0, 0), [TargetTag](ATPSPlayer* P)
+				{
+					LookAtTarget(P, TargetTag);
+					P->GetWeaponComp()->PressAim();
+				} });
+				Run->Phases.Add({ 0.6f, FVector2D(0, 0), [](ATPSPlayer* P)
+				{
+					P->GetWeaponComp()->ReleaseAim();
+					LogAmmo(P, TEXT("탭 뒤"));
+				} });
+				Run->Phases.Add({ 1.0f, FVector2D(-1, 0), [](ATPSPlayer* P) { LogAmmo(P, TEXT("떨어지기 시작")); } });
+				Run->Phases.Add({ 0.3f, FVector2D(0, 0), [](ATPSPlayer* P) { LogAmmo(P, TEXT("떨어진 뒤")); } });
+				Run->Phases.Add({ 0.1f, FVector2D(0, 0), [](ATPSPlayer* P)
+				{
+					LogAmmo(P, TEXT("끝"));
+					P->GetWeaponComp()->SetAimState(EAimState::None);
+				} });
+				RunCoverPhases(Player, Run, TEXT("CoverPeek"));
+				return;
+			}
 			Run->Phases.Add({ 0.6f, FVector2D(0, 0), [TargetTag](ATPSPlayer* P)
 			{
 				LookAtTarget(P, TargetTag);
