@@ -2,6 +2,7 @@
 // 엄폐물 앞면은 -X 쪽을 향하게 둔다. 플레이어를 앞면 앞으로 옮긴 뒤 카메라를 +X로 두고 입력을 흘려 보낸다.
 // za.TestCover <0 low|1 high|2 box|3 step|4 parallel> : 붙기·벽 따라 이동·끝 멈춤·떠나기·모서리 돌기, [Cover] 로그
 // za.TestCoverPeek <0 low|1 high-edge|2 high-mid>     : 붙은 뒤 숨은 채 좌클릭, 표적을 보고 조준·발사, [CoverPeek] 로그
+// za.TestHighReady <0 서기|1 걷기|2 웅크리기|3 낮은 엄폐|4 벽 앞> [카메라 Yaw 오프셋] : 하이 레디 자세와 팔 뻗기 수치, [Ready] 로그
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
 #include "Containers/Ticker.h"
@@ -18,6 +19,7 @@
 #include "PlayerWeaponComponent.h"
 #include "PlayerCoverComponent.h"
 #include "Weapon.h"
+#include "PlayerAnim.h"
 
 namespace
 {
@@ -341,5 +343,131 @@ namespace
 				LogAmmo(P, TEXT("끝"));
 			} });
 			RunCoverPhases(Player, Run, TEXT("CoverPeek"));
+		}));
+
+	// ---- 하이 레디 ----
+	struct FReadyRun
+	{
+		TArray<FCoverPhase> Phases;
+		int32 Phase = -1;
+		float PhaseTime = 0.f;
+		float Total = 0.f;
+		int32 Frame = 0;
+		int32 Case = 0;
+		float AimPressedAt = -1.f;
+		float ExtendedAt = -1.f;
+		float MinHandHead = 1000.f;
+		float MinPitch = 1000.f, MaxPitch = -1000.f;
+		float MinMuzzleWall = 1000.f;
+		float WallFaceX = 0.f;
+	};
+
+	FAutoConsoleCommandWithWorldAndArgs TestHighReadyCmd(
+		TEXT("za.TestHighReady"),
+		TEXT("하이 레디 자세와 팔 뻗기 확인. za.TestHighReady <0 서기|1 걷기|2 웅크리기|3 낮은 엄폐|4 벽 앞> [카메라 Yaw 오프셋]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			World = CoverResolveWorld(World);
+			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
+			const float ViewYaw = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.f;
+			if (!Player || Case < 0 || Case > 4)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[Ready] PIE 플레이어가 없거나 케이스가 잘못됨"));
+				return;
+			}
+			TSharedRef<FReadyRun> Run = MakeShared<FReadyRun>();
+			Run->Case = Case;
+			UPlayerMoveComponent* Move = Player->GetMoveComp();
+			Move->bDebugDrive = true;
+			Move->DebugGait = Case == 1 ? EGait::Walk : EGait::Run;
+			Move->bDebugCrouch = Case == 2;
+			Move->DebugMoveInput = FVector2D::ZeroVector;
+			if (Case == 3)
+			{
+				if (AActor* Low = FindTagged(World, TEXT("CoverTest_Low")))
+					PlaceInFront(Player, Low, 0.f, 60.f);
+				Run->Phases.Add({ 1.2f, FVector2D(1, 0) });	// 벽으로 밀어 붙기
+			}
+			else if (Case == 4)
+			{
+				if (AActor* High = FindTagged(World, TEXT("CoverTest_High")))
+				{
+					PlaceInFront(Player, High, 0.f, 55.f);
+					FVector Origin, Extent;
+					High->GetActorBounds(true, Origin, Extent);
+					Run->WallFaceX = Origin.X - Extent.X;
+				}
+			}
+			Run->Phases.Add({ 0.6f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f), [ViewYaw](ATPSPlayer* P)
+			{
+				if (ViewYaw != 0.f)
+					if (AController* C = P->GetController())
+						C->SetControlRotation(FRotator(0.f, P->GetActorRotation().Yaw + ViewYaw, 0.f));
+			} });
+			Run->Phases.Add({ 1.0f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f) });	// 하이 레디 측정
+			Run->Phases.Add({ 0.8f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f), [Run](ATPSPlayer* P)
+			{
+				Run->AimPressedAt = Run->Total;
+				P->GetWeaponComp()->PressAim();
+			} });
+			Run->Phases.Add({ 0.8f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f), [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); } });
+
+			TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, Run](float Dt)
+			{
+				ATPSPlayer* P = WeakPlayer.Get();
+				if (!P)
+					return false;
+				UPlayerMoveComponent* M = P->GetMoveComp();
+				const UPlayerAnim* A = Cast<UPlayerAnim>(P->GetMesh()->GetAnimInstance());
+				Run->Total += Dt;
+				Run->PhaseTime += Dt;
+				if (Run->Phase < 0 || Run->PhaseTime >= Run->Phases[Run->Phase].Duration)
+				{
+					++Run->Phase;
+					Run->PhaseTime = 0.f;
+					if (!Run->Phases.IsValidIndex(Run->Phase))
+					{
+						M->DebugMoveInput = FVector2D::ZeroVector;
+						M->bDebugDrive = false;
+						M->bDebugCrouch = false;
+						UE_LOG(LogTemp, Display, TEXT("[Ready] 끝 case %d: 손-머리 최소=%.1fcm 하이레디 총구Pitch=%.0f~%.0f 다 뻗기까지=%.2f초 총구-벽 최소=%.1fcm"),
+							Run->Case, Run->MinHandHead, Run->MinPitch, Run->MaxPitch,
+							Run->ExtendedAt >= 0.f ? Run->ExtendedAt - Run->AimPressedAt : -1.f, Run->Case == 4 ? Run->MinMuzzleWall : -1.f);
+						return false;
+					}
+					const FCoverPhase& Ph = Run->Phases[Run->Phase];
+					M->DebugMoveInput = Ph.Input;
+					if (Ph.OnStart)
+						Ph.OnStart(P);
+					UE_LOG(LogTemp, Display, TEXT("[Ready] 단계 %d 시작 t=%.2f"), Run->Phase, Run->Total);
+				}
+				if (!A)
+					return true;
+				const AWeapon* W = P->GetWeaponComp()->GetCurrentWeapon();
+				const FVector Muzzle = W ? W->GetMuzzleTransform().GetLocation() : FVector::ZeroVector;
+				const bool bReadyPhase = A->ExtendAlpha < 0.05f && A->ExtendTarget <= 0.f && A->ReadyAlpha > 0.5f;
+				if (bReadyPhase && Run->PhaseTime > 0.3f)
+				{
+					Run->MinHandHead = FMath::Min(Run->MinHandHead, A->DebugHandHeadDist);
+					Run->MinPitch = FMath::Min(Run->MinPitch, A->DebugMuzzlePitch);
+					Run->MaxPitch = FMath::Max(Run->MaxPitch, A->DebugMuzzlePitch);
+				}
+				if (Run->AimPressedAt >= 0.f && Run->ExtendedAt < 0.f && A->ExtendTarget > 0.f && A->IsArmExtended())
+					Run->ExtendedAt = Run->Total;
+				if (Run->Case == 4 && W)
+					Run->MinMuzzleWall = FMath::Min(Run->MinMuzzleWall, float(Run->WallFaceX - Muzzle.X));
+				if ((Run->Frame++ % 5) == 0)
+				{
+					UE_LOG(LogTemp, Display, TEXT("[Ready] t=%.2f ph=%d Extend=%.2f Target=%.2f Allowed=%.2f Ready=%.2f 손(어깨기준)=(%.0f,%.0f,%.0f) 총구Pitch=%.0f 손-머리=%.1f 총구-벽=%.1f 다뻗음=%d 조준=%s Crouch=%d Cover=%d"),
+						Run->Total, Run->Phase, A->ExtendAlpha, A->ExtendTarget, A->AllowedExtend, A->ReadyAlpha,
+						A->DebugReadyHandInShoulder.X, A->DebugReadyHandInShoulder.Y, A->DebugReadyHandInShoulder.Z, A->DebugMuzzlePitch, A->DebugHandHeadDist,
+						Run->Case == 4 ? float(Run->WallFaceX - Muzzle.X) : -1.f, A->IsArmExtended() ? 1 : 0,
+						*UEnum::GetValueAsString(P->GetWeaponComp()->GetAimState()), P->bIsCrouched ? 1 : 0, P->GetCoverComp()->IsInCover() ? 1 : 0);
+				}
+				return true;
+			}));
 		}));
 }
