@@ -20,6 +20,7 @@
 #include "PlayerCoverComponent.h"
 #include "Weapon.h"
 #include "PlayerAnim.h"
+#include "Animation/AnimMontage.h"
 
 namespace
 {
@@ -360,11 +361,14 @@ namespace
 		float MinPitch = 1000.f, MaxPitch = -1000.f;
 		float MinMuzzleWall = 1000.f;
 		float WallFaceX = 0.f;
+		FVector LastHand = FVector::ZeroVector;
+		float MaxHandStep = 0.f;
+		float MaxStepAt = -1.f;
 	};
 
 	FAutoConsoleCommandWithWorldAndArgs TestHighReadyCmd(
 		TEXT("za.TestHighReady"),
-		TEXT("하이 레디 자세와 팔 뻗기 확인. za.TestHighReady <0 서기|1 걷기|2 웅크리기|3 낮은 엄폐|4 벽 앞> [카메라 Yaw 오프셋]"),
+		TEXT("하이 레디 자세와 팔 뻗기 확인. za.TestHighReady <0 서기|1 걷기|2 웅크리기|3 낮은 엄폐|4 벽 앞|5 조준 후 장전> [카메라 Yaw 오프셋]"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			World = CoverResolveWorld(World);
@@ -372,7 +376,7 @@ namespace
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			const float ViewYaw = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.f;
-			if (!Player || Case < 0 || Case > 4)
+			if (!Player || Case < 0 || Case > 5)
 			{
 				UE_LOG(LogTemp, Warning, TEXT("[Ready] PIE 플레이어가 없거나 케이스가 잘못됨"));
 				return;
@@ -413,6 +417,13 @@ namespace
 				P->GetWeaponComp()->PressAim();
 			} });
 			Run->Phases.Add({ 0.8f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f), [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); } });
+			if (Case == 5)
+				Run->Phases.Add({ 3.0f, FVector2D::ZeroVector, [](ATPSPlayer* P)
+				{
+					if (AWeapon* W = P->GetWeaponComp()->GetCurrentWeapon())
+						W->AmmoInMag = FMath::Max(0, W->AmmoInMag - 1);
+					P->GetWeaponComp()->Reload();
+				} });
 
 			TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
 			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, Run](float Dt)
@@ -433,6 +444,7 @@ namespace
 						M->DebugMoveInput = FVector2D::ZeroVector;
 						M->bDebugDrive = false;
 						M->bDebugCrouch = false;
+						UE_LOG(LogTemp, Display, TEXT("[Ready] 끝 case %d: 손 프레임당 최대 이동=%.1fcm (t=%.2f)"), Run->Case, Run->MaxHandStep, Run->MaxStepAt);
 						UE_LOG(LogTemp, Display, TEXT("[Ready] 끝 case %d: 손-머리 최소=%.1fcm 하이레디 총구Pitch=%.0f~%.0f 다 뻗기까지=%.2f초 총구-벽 최소=%.1fcm"),
 							Run->Case, Run->MinHandHead, Run->MinPitch, Run->MaxPitch,
 							Run->ExtendedAt >= 0.f ? Run->ExtendedAt - Run->AimPressedAt : -1.f, Run->Case == 4 ? Run->MinMuzzleWall : -1.f);
@@ -446,6 +458,24 @@ namespace
 				}
 				if (!A)
 					return true;
+				// 손이 몸 기준으로 한 프레임에 얼마나 움직였나 (부드러움 확인). 60fps로 환산해 1.5cm 넘으면 튐으로 본다.
+				{
+					const FVector Hand = P->GetActorTransform().InverseTransformPosition(P->GetMesh()->GetSocketLocation(TEXT("hand_r")));
+					const float HandStep = Run->Frame > 0 ? FVector::Dist(Hand, Run->LastHand) * (1.f / 60.f) / FMath::Max(Dt, 1e-3f) : 0.f;
+					Run->LastHand = Hand;
+					float MontageW = 0.f;
+					for (const FAnimMontageInstance* MI : A->MontageInstances)
+						if (MI && MI->IsActive())
+							MontageW = FMath::Max(MontageW, MI->GetWeight());
+					if (Run->Phase >= 2 && HandStep > Run->MaxHandStep)
+					{
+						Run->MaxHandStep = HandStep;
+						Run->MaxStepAt = Run->Total;
+					}
+					if (HandStep > 1.5f)
+						UE_LOG(LogTemp, Display, TEXT("[Ready] 튐 t=%.3f ph=%d 손이동=%.1fcm(60fps 환산) Extend=%.2f Ready=%.2f 몽타주=%.2f AimSpine=%.2f 조준=%d"),
+							Run->Total, Run->Phase, HandStep, A->ExtendAlpha, A->ReadyAlpha, MontageW, A->AimSpineAlpha, A->bIsAiming ? 1 : 0);
+				}
 				const AWeapon* W = P->GetWeaponComp()->GetCurrentWeapon();
 				const FVector Muzzle = W ? W->GetMuzzleTransform().GetLocation() : FVector::ZeroVector;
 				const bool bReadyPhase = A->ExtendAlpha < 0.05f && A->ExtendTarget <= 0.f && A->ReadyAlpha > 0.5f;
