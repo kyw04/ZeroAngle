@@ -660,8 +660,8 @@ static TAutoConsoleVariable<int32> CVarAimSolvePasses(
 // 하이 레디 자세 (총을 오른쪽 어깨 앞에 세움). 몸 기준 프레임: X=정면, Y=오른쪽, Z=위, 원점=가슴(spine_05)
 static TAutoConsoleVariable<int32> CVarHighReady(TEXT("za.HighReady"), 1, TEXT("조준하지 않을 때 하이 레디 자세. 0이면 끈다."));
 static TAutoConsoleVariable<float> CVarReadyExtendTime(TEXT("za.ReadyExtendTime"), 0.18f, TEXT("하이 레디에서 조준 자세로 팔을 뻗는 시간(초)"));
-static TAutoConsoleVariable<float> CVarReadyFwd(TEXT("za.ReadyFwd"), 22.0f, TEXT("하이 레디 총구 위치: 가슴에서 앞(cm)"));
-static TAutoConsoleVariable<float> CVarReadyRight(TEXT("za.ReadyRight"), 15.0f, TEXT("하이 레디 총구 위치: 가슴에서 오른쪽(cm)"));
+static TAutoConsoleVariable<float> CVarReadyFwd(TEXT("za.ReadyFwd"), 30.0f, TEXT("하이 레디 총구 위치: 가슴에서 앞(cm). 너무 작으면 총을 잡은 왼팔이 가슴을 파고든다"));
+static TAutoConsoleVariable<float> CVarReadyRight(TEXT("za.ReadyRight"), 12.0f, TEXT("하이 레디 총구 위치: 가슴에서 오른쪽(cm)"));
 static TAutoConsoleVariable<float> CVarReadyUp(TEXT("za.ReadyUp"), 25.0f, TEXT("하이 레디 총구 위치: 가슴에서 위(cm)"));
 static TAutoConsoleVariable<float> CVarReadyPitch(TEXT("za.ReadyPitch"), 80.0f, TEXT("하이 레디 총구 각도: 수평에서 위로(도, 90=수직)"));
 static TAutoConsoleVariable<float> CVarReadyYaw(TEXT("za.ReadyYaw"), 0.0f, TEXT("하이 레디 총구 좌우 각도(도)"));
