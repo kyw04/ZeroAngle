@@ -533,7 +533,7 @@ namespace
 	}
 
 	// 패키지를 디스크에 저장한다
-	bool SaveAsset(UObject* Asset)
+	bool SaveCoverAsset(UObject* Asset)
 	{
 		UPackage* Package = Asset->GetOutermost();
 		Asset->MarkPackageDirty();
@@ -576,7 +576,7 @@ namespace
 		Ctrl.NotifyPopulated();
 		Ctrl.CloseBracket(false);
 		FAssetRegistryModule::AssetCreated(Seq);
-		const bool bSaved = SaveAsset(Seq);
+		const bool bSaved = SaveCoverAsset(Seq);
 		UE_LOG(LogTemp, Display, TEXT("[CoverDB] 정지 포즈 %s (원본 %s t=%.2f) 저장=%d"), *PackageName, *Source->GetName(), Time, bSaved);
 		return Seq;
 	}
@@ -607,7 +607,7 @@ namespace
 		Mdt->MirrorFindReplaceExpressions = GetDefault<UAnimationSettings>()->MirrorFindReplaceExpressions;
 		Mdt->FindReplaceMirroredNames();
 		FAssetRegistryModule::AssetCreated(Mdt);
-		UE_LOG(LogTemp, Display, TEXT("[CoverDB] 미러 테이블 행 %d개 저장=%d"), Mdt->GetRowMap().Num(), SaveAsset(Mdt));
+		UE_LOG(LogTemp, Display, TEXT("[CoverDB] 미러 테이블 행 %d개 저장=%d"), Mdt->GetRowMap().Num(), SaveCoverAsset(Mdt));
 
 		// 2) 스키마: 기본 스키마를 복제해 미러 테이블만 지정한다 (기본 스키마를 바꾸면 기존 DB 인덱스가 전부 다시 만들어진다)
 		const FString SchemaName = DbFolder + TEXT("PSS_Cover");
@@ -620,7 +620,7 @@ namespace
 		}
 		Schema->PostEditChange();
 		FAssetRegistryModule::AssetCreated(Schema);
-		UE_LOG(LogTemp, Display, TEXT("[CoverDB] 스키마 저장=%d"), SaveAsset(Schema));
+		UE_LOG(LogTemp, Display, TEXT("[CoverDB] 스키마 저장=%d"), SaveCoverAsset(Schema));
 
 		// 3) 높은 엄폐 대기: 걷기 루프에서 두 발이 가장 모인 프레임을 정지 포즈로 쓴다
 		const FReferenceSkeleton& Ref = Skel->GetReferenceSkeleton();
@@ -678,7 +678,7 @@ namespace
 			Db->Modify();
 			Db->PostEditChange();
 			FAssetRegistryModule::AssetCreated(Db);
-			UE_LOG(LogTemp, Display, TEXT("[CoverDB] %s: %s%s 저장=%d"), Spec.Name, *Spec.Clip->GetName(), Spec.bMirror ? TEXT(" (미러)") : TEXT(""), SaveAsset(Db));
+			UE_LOG(LogTemp, Display, TEXT("[CoverDB] %s: %s%s 저장=%d"), Spec.Name, *Spec.Clip->GetName(), Spec.bMirror ? TEXT(" (미러)") : TEXT(""), SaveCoverAsset(Db));
 		}
 	}
 
