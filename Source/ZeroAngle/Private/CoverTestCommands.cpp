@@ -383,7 +383,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs TestHighReadyCmd(
 		TEXT("za.TestHighReady"),
-		TEXT("하이 레디 자세와 팔 뻗기 확인. za.TestHighReady <0 서기|1 걷기|2 웅크리기|3 낮은 엄폐|4 벽 앞|5 조준 후 장전> [카메라 Yaw 오프셋]"),
+		TEXT("하이 레디 자세와 팔 뻗기 확인. za.TestHighReady <0 서기|1 걷기|2 웅크리기|3 낮은 엄폐|4 벽 앞|5 조준 후 장전|6 낮은 엄폐에서 장전|7 높은 엄폐에서 장전> [카메라 Yaw 오프셋]"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			World = CoverResolveWorld(World);
@@ -391,7 +391,7 @@ namespace
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			const float ViewYaw = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.f;
-			if (!Player || Case < 0 || Case > 5)
+			if (!Player || Case < 0 || Case > 7)
 			{
 				UE_LOG(LogTemp, Warning, TEXT("[Ready] PIE 플레이어가 없거나 케이스가 잘못됨"));
 				return;
@@ -403,10 +403,10 @@ namespace
 			Move->DebugGait = Case == 1 ? EGait::Walk : EGait::Run;
 			Move->bDebugCrouch = Case == 2;
 			Move->DebugMoveInput = FVector2D::ZeroVector;
-			if (Case == 3)
+			if (Case == 3 || Case == 6 || Case == 7)
 			{
-				if (AActor* Low = FindTagged(World, TEXT("CoverTest_Low")))
-					PlaceInFront(Player, Low, 0.f, 60.f);
+				if (AActor* Wall = FindTagged(World, Case == 7 ? TEXT("CoverTest_High") : TEXT("CoverTest_Low")))
+					PlaceInFront(Player, Wall, 0.f, 60.f);
 				Run->Phases.Add({ 1.2f, FVector2D(1, 0) });	// 벽으로 밀어 붙기
 			}
 			else if (Case == 4)
@@ -432,7 +432,7 @@ namespace
 				P->GetWeaponComp()->PressAim();
 			} });
 			Run->Phases.Add({ 0.8f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f), [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); } });
-			if (Case == 5)
+			if (Case >= 5)
 				Run->Phases.Add({ 3.0f, FVector2D::ZeroVector, [](ATPSPlayer* P)
 				{
 					if (AWeapon* W = P->GetWeaponComp()->GetCurrentWeapon())
