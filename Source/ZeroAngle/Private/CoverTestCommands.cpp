@@ -143,16 +143,25 @@ namespace
 			if (bIn)
 				Run->MaxStepInCover = FMath::Max(Run->MaxStepInCover, Step);
 
+			// 매 프레임: 모션 매칭이 고른 클립·시간과 발 위치 (발 미끄러짐·클립 갈아타기 확인)
+			if (const UPlayerAnim* A = Cast<UPlayerAnim>(P->GetMesh()->GetAnimInstance()))
+			{
+				const FVector FL = P->GetMesh()->GetSocketLocation(TEXT("ball_l")), FR = P->GetMesh()->GetSocketLocation(TEXT("ball_r"));
+				const FVector Pel = P->GetMesh()->GetSocketLocation(TEXT("pelvis"));
+				UE_LOG(LogTemp, Display, TEXT("[CoverAnim] t=%.3f ph=%d %s %.2f FL=(%.1f,%.1f,%.1f) FR=(%.1f,%.1f,%.1f) Pel=(%.1f,%.1f,%.1f) Pos=(%.1f,%.1f)"),
+					Run->Total, Run->Phase, *GetNameSafe(A->DebugSelectedAnim), A->DebugSelectedTime,
+					FL.X, FL.Y, FL.Z, FR.X, FR.Y, FR.Z, Pel.X, Pel.Y, Pel.Z, Pos.X, Pos.Y);
+			}
 			if ((Run->Frame++ % 3) == 0 || Step > 5.f)
 			{
 				const FCoverInfo& I = C->GetCoverInfo();
-				UE_LOG(LogTemp, Display, TEXT("[%s] t=%.2f ph=%d In=%d H=%s Edge L%d R%d Corner L%d R%d Face=%s Peek=%d Crouch=%d Blend=%d Pos=(%.0f,%.0f,%.0f) Spd=%.0f Step=%.1f Yaw=%.0f N=(%.2f,%.2f) Aim=%s Shoulder=%.0f"),
+				UE_LOG(LogTemp, Display, TEXT("[%s] t=%.2f ph=%d In=%d H=%s Edge L%d R%d Corner L%d R%d Face=%s Peek=%d Crouch=%d Blend=%d Pos=(%.0f,%.0f,%.0f) Spd=%.0f Step=%.1f Yaw=%.0f N=(%.2f,%.2f) Aim=%s Shoulder=%.0f Cam=%.0f"),
 					*Tag, Run->Total, Run->Phase, bIn ? 1 : 0, *UEnum::GetDisplayValueAsText(I.Height).ToString(),
 					I.bAtLeftEdge, I.bAtRightEdge, I.bLeftCorner, I.bRightCorner,
 					C->GetFacingSide() == ECoverSide::Left ? TEXT("L") : TEXT("R"), C->IsPeeking() ? 1 : 0, P->bIsCrouched ? 1 : 0, C->IsBlending() ? 1 : 0,
 					Pos.X, Pos.Y, Pos.Z, P->GetVelocity().Size2D(), Step, P->GetActorRotation().Yaw, I.WallNormal.X, I.WallNormal.Y,
 					P->GetWeaponComp() ? *UEnum::GetValueAsString(P->GetWeaponComp()->GetAimState()) : TEXT("-"),
-					ShoulderOffsetOf(P));
+					ShoulderOffsetOf(P), P->GetControlRotation().Yaw);
 			}
 			return true;
 		}));
@@ -223,7 +232,8 @@ namespace
 					{ 0.5f, FVector2D(0, 0) },
 					{ 5.0f, FVector2D(0, -1) },	// 왼쪽 끝까지
 					{ 0.5f, FVector2D(0, 0) },
-					{ 1.0f, FVector2D(-1, 0) },	// 벽에서 떨어지기
+					{ 1.0f, FVector2D(-1, 0), [](ATPSPlayer* P)	// 벽에서 떨어지기: S는 카메라 기준이므로 카메라를 벽(+X) 쪽으로 다시 맞춘다
+						{ if (AController* C = P->GetController()) C->SetControlRotation(FRotator::ZeroRotator); } },
 					{ 0.5f, FVector2D(0, 0) },
 				};
 				break;
@@ -310,7 +320,12 @@ namespace
 					P->GetWeaponComp()->ReleaseAim();
 					LogAmmo(P, TEXT("탭 뒤"));
 				} });
-				Run->Phases.Add({ 1.0f, FVector2D(-1, 0), [](ATPSPlayer* P) { LogAmmo(P, TEXT("떨어지기 시작")); } });
+				Run->Phases.Add({ 1.0f, FVector2D(-1, 0), [](ATPSPlayer* P)
+				{
+					if (AController* C = P->GetController())
+						C->SetControlRotation(FRotator::ZeroRotator);	// S는 카메라 기준: 카메라를 벽 쪽으로
+					LogAmmo(P, TEXT("떨어지기 시작"));
+				} });
 				Run->Phases.Add({ 0.3f, FVector2D(0, 0), [](ATPSPlayer* P) { LogAmmo(P, TEXT("떨어진 뒤")); } });
 				Run->Phases.Add({ 0.1f, FVector2D(0, 0), [](ATPSPlayer* P)
 				{
@@ -499,5 +514,23 @@ namespace
 				}
 				return true;
 			}));
+		}));
+
+	// za.LogGrip: 지금 PIE 플레이어의 왼손이 오른손 기준으로 어디 있는지 (양손 파지 확인용)
+	FAutoConsoleCommandWithWorldAndArgs LogGripCmd(
+		TEXT("za.LogGrip"),
+		TEXT("왼손(hand_l)의 오른손(hand_r) 기준 위치·회전을 로그로 남긴다"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			World = CoverResolveWorld(World);
+			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			if (!Player)
+				return;
+			const USkeletalMeshComponent* Mesh = Player->GetMesh();
+			const FTransform Rel = Mesh->GetSocketTransform(TEXT("hand_l")).GetRelativeTransform(Mesh->GetSocketTransform(TEXT("hand_r")));
+			const FQuat Q = Rel.GetRotation();
+			UE_LOG(LogTemp, Display, TEXT("[Grip] L in R: loc=(%.2f, %.2f, %.2f) quat=(%.4f, %.4f, %.4f, %.4f) dist=%.1f"),
+				Rel.GetLocation().X, Rel.GetLocation().Y, Rel.GetLocation().Z, Q.X, Q.Y, Q.Z, Q.W, Rel.GetLocation().Size());
 		}));
 }
