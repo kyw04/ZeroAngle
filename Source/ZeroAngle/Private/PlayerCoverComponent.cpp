@@ -10,6 +10,11 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HAL/IConsoleManager.h"
 
+// 엄폐 이동 속도 배율. 클립 재생 속도도 같은 배율로 올려(UPlayerAnim) 발이 미끄러지지 않는다.
+static TAutoConsoleVariable<float> CVarCoverMoveSpeedScale(
+	TEXT("za.CoverMoveSpeedScale"), 1.5f,
+	TEXT("엄폐 중 벽 따라 이동 속도 배율. 1이면 클립에 녹화된 걸음 속도(낮은 97, 높은 106cm/s). 이동 클립 재생 속도도 같이 바뀐다."));
+
 static TAutoConsoleVariable<int32> CVarCoverDebug(
 	TEXT("za.CoverDebug"),
 	0,
@@ -351,7 +356,7 @@ FVector UPlayerCoverComponent::FacingDirection() const
 
 float UPlayerCoverComponent::GetMoveSpeed() const
 {
-	return Info.Height == ECoverHeight::High ? HighMoveSpeed : LowMoveSpeed;
+	return (Info.Height == ECoverHeight::High ? HighMoveSpeed : LowMoveSpeed) * FMath::Max(CVarCoverMoveSpeedScale.GetValueOnGameThread(), 0.1f);
 }
 
 bool UPlayerCoverComponent::WantsRotationControl() const

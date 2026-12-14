@@ -374,6 +374,12 @@ void UPlayerAnim::UpdateMotionMatching(const FAnimUpdateContext& Context, const 
 					if (bHipAimAligning)
 						Rate = FMath::Max(Rate, CVarHipAimTurnRate.GetValueOnAnyThread());
 				}
+				// 엄폐 이동: 이동 속도를 올린 만큼 이동 클립도 빠르게 재생한다 (za.CoverMoveSpeedScale)
+				if (bUsingCoverDatabase && bHasAcceleration)
+				{
+					static const IConsoleVariable* CoverSpeedScale = IConsoleManager::Get().FindConsoleVariable(TEXT("za.CoverMoveSpeedScale"));
+					Rate = CoverSpeedScale ? FMath::Max(CoverSpeedScale->GetFloat(), 0.1f) : 1.0f;
+				}
 				PlayRateMultiplierProperty->SetPropertyValue_InContainer(MMNode, Rate);
 			}
 			// 돌기 클립 재생 중엔 Offset Root Bone이 몸을 캡슐 쪽으로 스스로 되돌리지 않게 한다 (기본 Interpolate는 반감기 0.2초로
@@ -1093,7 +1099,22 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 			CoverFacing = Cover->GetFacingSide();
 		}
 	}
-	bUsingCoverDatabase = bInCover && !bCoverPeeking && !bIsAiming && !bIsFalling;
+	// 장전 중(장전 몽타주가 빠져나가는 동안 포함)에도 엄폐 클립 대신 평소 권총 자세를 쓴다. 엄폐 클립은 한 손으로 총을 낮게 들어
+	// 그 위에 장전 동작을 얹으면 손이 허리 아래로 내려간다. 평소 자세 위에서 팔을 뻗고 장전한다 (UpdateReadyPose).
+	bool bCoverReloading = false;
+	if (bInCover)
+	{
+		const ATPSPlayer* ReloadPlayer = Cast<ATPSPlayer>(Character);
+		const UPlayerWeaponComponent* ReloadWeapons = ReloadPlayer ? ReloadPlayer->GetWeaponComp() : nullptr;
+		const AWeapon* ReloadWeapon = ReloadWeapons ? ReloadWeapons->GetCurrentWeapon() : nullptr;
+		const UWeaponData* ReloadData = ReloadWeapon ? ReloadWeapon->GetData() : nullptr;
+		bCoverReloading = ReloadWeapons && ReloadWeapons->IsReloading();
+		if (ReloadData && ReloadData->ReloadMontage)
+			for (const FAnimMontageInstance* Instance : MontageInstances)
+				if (Instance && Instance->Montage == ReloadData->ReloadMontage && Instance->GetWeight() > 0.05f)
+					bCoverReloading = true;
+	}
+	bUsingCoverDatabase = bInCover && !bCoverPeeking && !bIsAiming && !bIsFalling && !bCoverReloading;
 	if (bUsingCoverDatabase)
 	{
 		const int32 HeightIndex = CoverHeight == ECoverHeight::High ? 1 : 0;
