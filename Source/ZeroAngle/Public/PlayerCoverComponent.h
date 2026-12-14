@@ -47,6 +47,8 @@ public:
 
 	// 엄폐 중(내밀기 제외)엔 몸 회전을 엄폐가 정한다. MoveComp는 SetStrafe를 건너뛴다.
 	bool WantsRotationControl() const;
+	// 엄폐 중(내밀지 않을 때) 최대 이동 속도
+	float GetMoveSpeed() const;
 
 	// 지금 조준을 시작해도 되는지. 엄폐 밖이면 항상 true.
 	bool CanAimNow() const;
@@ -98,6 +100,13 @@ public:
 	// 벽 따라 이동할 때 벽 쪽으로 더하는 입력 비율 (떨어지지 않게)
 	UPROPERTY(EditAnywhere, Category = Cover)
 	float WallHugInput = 0.15f;
+
+	// 벽 따라 이동 속도(cm/s). 이동 클립의 루트 이동 속도에 맞춰 발이 미끄러지지 않게 한다.
+	// 낮은 엄폐: M_Neutral_Crouch_Loop_LL/RL (200), 높은 엄폐: A_CoverHi_Walk_L_Loop (127)
+	UPROPERTY(EditAnywhere, Category = Cover)
+	float LowMoveSpeed = 200.f;
+	UPROPERTY(EditAnywhere, Category = Cover)
+	float HighMoveSpeed = 127.f;
 
 	// 디버그·테스트용 상태
 	float GetPushTime() const { return PushTime; }

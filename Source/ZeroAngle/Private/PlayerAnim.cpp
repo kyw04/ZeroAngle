@@ -13,6 +13,7 @@
 #include "Chooser.h"
 #include "ChooserFunctionLibrary.h"
 #include "PoseSearch/PoseSearchDatabase.h"
+#include "PlayerCoverComponent.h"
 #include "PoseSearch/AnimNode_MotionMatching.h"
 #include "PoseSearch/MotionMatchingAnimNodeLibrary.h"
 #include "Animation/AnimSequenceBase.h"
@@ -247,6 +248,16 @@ void UPlayerAnim::NativeInitializeAnimation()
 		AimStandDatabases.Add(LoadObject<UPoseSearchDatabase>(nullptr, *FString::Printf(TEXT("/Game/Animation/MotionMatching/PSD_Aim_Stand_%s.PSD_Aim_Stand_%s"), Dir, Dir)));
 		AimCrouchDatabases.Add(LoadObject<UPoseSearchDatabase>(nullptr, *FString::Printf(TEXT("/Game/Animation/MotionMatching/PSD_Aim_Crouch_%s.PSD_Aim_Crouch_%s"), Dir, Dir)));
 	}
+
+	// 엄폐 대기·이동 데이터베이스 (za.BuildCoverDatabases)
+	CoverDatabases.Reset();
+	for (const TCHAR* Height : { TEXT("Low"), TEXT("High") })
+		for (const TCHAR* State : { TEXT("Idle"), TEXT("Move") })
+			for (const TCHAR* Side : { TEXT("L"), TEXT("R") })
+			{
+				const FString Name = FString::Printf(TEXT("PSD_Cover_%s_%s_%s"), Height, State, Side);
+				CoverDatabases.Add(LoadObject<UPoseSearchDatabase>(nullptr, *FString::Printf(TEXT("/Game/Animation/MotionMatching/%s.%s"), *Name, *Name)));
+			}
 
 	// 디버그용: ABP 클래스에서 모션 매칭 노드를 담은 프로퍼티를 찾아 둔다.
 	MotionMatchingNodeProperty = nullptr;
@@ -1037,6 +1048,30 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 		const TArray<TObjectPtr<UPoseSearchDatabase>>& Dbs = bIsCrouching ? AimCrouchDatabases : AimStandDatabases;
 		if (Dbs.IsValidIndex(AimDirectionIndex) && Dbs[AimDirectionIndex])
 			CurrentDatabase = Dbs[AimDirectionIndex];
+	}
+
+	// 엄폐 중(내밀지 않을 때)엔 엄폐 DB를 쓴다. 내밀면 bIsAiming이 참이 되어 위의 조준 경로가 그대로 쓰인다.
+	// 몸은 벽을 등진다. 엄폐 오른쪽(벽을 마주 볼 때 오른쪽)은 몸 기준 왼쪽이라 클립 방향 L을 쓴다.
+	bInCover = false;
+	bCoverPeeking = false;
+	if (const ATPSPlayer* CoverPlayer = Cast<ATPSPlayer>(Character))
+	{
+		if (const UPlayerCoverComponent* Cover = CoverPlayer->GetCoverComp())
+		{
+			bInCover = Cover->IsInCover();
+			bCoverPeeking = Cover->IsPeeking();
+			CoverHeight = Cover->GetCoverInfo().Height;
+			CoverFacing = Cover->GetFacingSide();
+		}
+	}
+	bUsingCoverDatabase = bInCover && !bCoverPeeking && !bIsAiming && !bIsFalling;
+	if (bUsingCoverDatabase)
+	{
+		const int32 HeightIndex = CoverHeight == ECoverHeight::High ? 1 : 0;
+		const int32 SideIndex = CoverFacing == ECoverSide::Right ? 0 : 1;
+		const int32 Index = HeightIndex * 4 + (bHasAcceleration ? 2 : 0) + SideIndex;
+		if (CoverDatabases.IsValidIndex(Index) && CoverDatabases[Index])
+			CurrentDatabase = CoverDatabases[Index];
 	}
 
 	if (const USkeletalMeshComponent* FootMesh = GetSkelMeshComponent())

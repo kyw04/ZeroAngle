@@ -8,6 +8,11 @@
 #include "UObject/SavePackage.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/Skeleton.h"
+#include "Animation/MirrorDataTable.h"
+#include "Animation/AnimationSettings.h"
+#include "Animation/AnimData/IAnimationDataController.h"
+#include "PoseSearch/PoseSearchSchema.h"
 #include "PoseSearch/PoseSearchDatabase.h"
 #include "PoseSearch/PoseSearchDerivedData.h"
 
@@ -472,6 +477,220 @@ namespace
 		TEXT("za.MeasureLoopClips"),
 		TEXT("방향별 Loop 클립의 루트 모션 속도를 로그로 남긴다"),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&MeasureLoopClips));
+
+	// za.CoverClipInfo <이름 일부...>: 이름이 맞는 클립의 길이, 루트 모션, 시작·중간 프레임의 주요 본 위치(루트 기준)를 로그로 남긴다.
+	// 엄폐 클립의 몸 방향(벽을 등지는 방향)과 이동 방향을 알아내 DB 구성과 캡슐 방향을 맞추는 데 쓴다.
+	void CoverClipInfo(const TArray<FString>& Args)
+	{
+		FAssetRegistryModule& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
+		TArray<FAssetData> Assets;
+		Registry.Get().GetAssetsByClass(UAnimSequence::StaticClass()->GetClassPathName(), Assets);
+		for (const FAssetData& Asset : Assets)
+		{
+			const FString Name = Asset.AssetName.ToString();
+			const FString Path = Asset.PackageName.ToString();
+			bool bMatch = false;
+			for (const FString& A : Args)
+				bMatch |= Name.Contains(A);
+			if (!bMatch || !Path.Contains(TEXT("Pistol")) && !Path.Contains(TEXT("Cover")))
+				continue;
+			const UAnimSequence* Seq = Cast<UAnimSequence>(Asset.GetAsset());
+			if (!Seq || !Seq->GetSkeleton())
+				continue;
+			const FReferenceSkeleton& Ref = Seq->GetSkeleton()->GetReferenceSkeleton();
+			const double Len = Seq->GetPlayLength();
+			const FTransform Motion = Seq->ExtractRootMotionFromRange(0.0, Len, FAnimExtractContext(0.0, true));
+			UE_LOG(LogTemp, Display, TEXT("[ClipInfo] %s (%s) skel=%s len=%.2f root=(%.0f,%.0f,%.0f) yaw=%.0f"),
+				*Name, *Path, *GetNameSafe(Seq->GetSkeleton()), Len, Motion.GetTranslation().X, Motion.GetTranslation().Y, Motion.GetTranslation().Z, Motion.Rotator().Yaw);
+			for (const double T : { 0.0, Len * 0.5 })
+			{
+				auto CompSpace = [&](const TCHAR* Bone) -> FVector
+				{
+					int32 Idx = Ref.FindBoneIndex(Bone);
+					if (Idx == INDEX_NONE)
+						return FVector::ZeroVector;
+					FTransform Acc = FTransform::Identity;
+					while (Idx != INDEX_NONE && Idx != 0)
+					{
+						FTransform Local;
+						Seq->GetBoneTransform(Local, FSkeletonPoseBoneIndex(Idx), FAnimExtractContext(T), true);
+						Acc = Acc * Local;
+						Idx = Ref.GetParentIndex(Idx);
+					}
+					return Acc.GetLocation();
+				};
+				FTransform Root;
+				Seq->GetBoneTransform(Root, FSkeletonPoseBoneIndex(0), FAnimExtractContext(T), true);
+				FString Line;
+				for (const TCHAR* Bone : { TEXT("pelvis"), TEXT("head"), TEXT("hand_r"), TEXT("hand_l"), TEXT("foot_l"), TEXT("foot_r"), TEXT("ball_l") })
+				{
+					const FVector V = CompSpace(Bone);
+					Line += FString::Printf(TEXT("%s(%.0f,%.0f,%.0f) "), Bone, V.X, V.Y, V.Z);
+				}
+				UE_LOG(LogTemp, Display, TEXT("[ClipInfo]   t=%.2f rootYaw=%.0f %s"), T, Root.Rotator().Yaw, *Line);
+			}
+		}
+	}
+
+	// 패키지를 디스크에 저장한다
+	bool SaveAsset(UObject* Asset)
+	{
+		UPackage* Package = Asset->GetOutermost();
+		Asset->MarkPackageDirty();
+		FSavePackageArgs SaveArgs;
+		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+		return UPackage::SavePackage(Package, Asset, *FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension()), SaveArgs);
+	}
+
+	// 클립의 Time 시점 포즈를 고정한 2초짜리 정지 클립을 만든다 (루트는 움직이지 않는다)
+	UAnimSequence* MakeStillPose(const UAnimSequence* Source, double Time, const FString& PackageName)
+	{
+		USkeleton* Skel = Source->GetSkeleton();
+		const FReferenceSkeleton& Ref = Skel->GetReferenceSkeleton();
+		UPackage* Package = CreatePackage(*PackageName);
+		UAnimSequence* Seq = NewObject<UAnimSequence>(Package, *FPackageName::GetShortName(PackageName), RF_Public | RF_Standalone | RF_Transactional);
+		Seq->SetSkeleton(Skel);
+		IAnimationDataController& Ctrl = Seq->GetController();
+		Ctrl.OpenBracket(FText::FromString(TEXT("Still pose")), false);
+		Ctrl.InitializeModel();
+		const FFrameRate Rate(30, 1);
+		Ctrl.SetFrameRate(Rate, false);
+		Ctrl.SetNumberOfFrames(FFrameNumber(60), false);
+		for (int32 Bone = 0; Bone < Ref.GetNum(); ++Bone)
+		{
+			FTransform Local;
+			Source->GetBoneTransform(Local, FSkeletonPoseBoneIndex(Bone), FAnimExtractContext(Time), true);
+			if (Bone == 0)
+				Local = FTransform::Identity;
+			const FName Name = Ref.GetBoneName(Bone);
+			Ctrl.AddBoneCurve(Name, false);
+			TArray<FVector3f> Pos; TArray<FQuat4f> Rot; TArray<FVector3f> Scl;
+			for (int32 K = 0; K <= 60; ++K)
+			{
+				Pos.Add(FVector3f(Local.GetLocation()));
+				Rot.Add(FQuat4f(Local.GetRotation()));
+				Scl.Add(FVector3f(Local.GetScale3D()));
+			}
+			Ctrl.SetBoneTrackKeys(Name, Pos, Rot, Scl, false);
+		}
+		Ctrl.NotifyPopulated();
+		Ctrl.CloseBracket(false);
+		FAssetRegistryModule::AssetCreated(Seq);
+		const bool bSaved = SaveAsset(Seq);
+		UE_LOG(LogTemp, Display, TEXT("[CoverDB] 정지 포즈 %s (원본 %s t=%.2f) 저장=%d"), *PackageName, *Source->GetName(), Time, bSaved);
+		return Seq;
+	}
+
+	// za.BuildCoverDatabases: 엄폐용 미러 테이블, 스키마, 정지 포즈, PSD_Cover_* DB 8개를 만든다.
+	// 엄폐 클립은 루트 정면이 벽 반대쪽이고 몸 기준 왼쪽(메시 +X)으로 움직인다. L/R은 몸 기준 방향이다.
+	void BuildCoverDatabases(const TArray<FString>& Args)
+	{
+		const FString DbFolder = TEXT("/Game/Animation/MotionMatching/");
+		const FString ClipRoot = TEXT("/Game/Fab/UEFN_Mannequin/Animations/_FixedPistol/");
+		auto LoadClip = [](const FString& Path) { return LoadObject<UAnimSequence>(nullptr, *(Path + TEXT(".") + FPackageName::GetShortName(Path))); };
+
+		UAnimSequence* HighWalk = LoadClip(ClipRoot + TEXT("Cover/A_CoverHi_Walk_L_Loop"));
+		UPoseSearchSchema* BaseSchema = LoadObject<UPoseSearchSchema>(nullptr, *(DbFolder + TEXT("PSS_Locomotion.PSS_Locomotion")));
+		UPoseSearchDatabase* Template = LoadObject<UPoseSearchDatabase>(nullptr, *(DbFolder + TEXT("PSD_Stand_Idle.PSD_Stand_Idle")));
+		if (!HighWalk || !BaseSchema || !Template)
+		{
+			UE_LOG(LogTemp, Error, TEXT("[CoverDB] 원본 없음 walk=%d schema=%d template=%d"), HighWalk != nullptr, BaseSchema != nullptr, Template != nullptr);
+			return;
+		}
+		USkeleton* Skel = HighWalk->GetSkeleton();
+
+		// 1) 미러 테이블: 본 이름의 _l/_r 짝을 찾는다
+		const FString MdtName = DbFolder + TEXT("MDT_UEFN_Mannequin");
+		UMirrorDataTable* Mdt = NewObject<UMirrorDataTable>(CreatePackage(*MdtName), TEXT("MDT_UEFN_Mannequin"), RF_Public | RF_Standalone | RF_Transactional);
+		Mdt->RowStruct = FMirrorTableRow::StaticStruct();
+		Mdt->Skeleton = Skel;
+		Mdt->MirrorFindReplaceExpressions = GetDefault<UAnimationSettings>()->MirrorFindReplaceExpressions;
+		Mdt->FindReplaceMirroredNames();
+		FAssetRegistryModule::AssetCreated(Mdt);
+		UE_LOG(LogTemp, Display, TEXT("[CoverDB] 미러 테이블 행 %d개 저장=%d"), Mdt->GetRowMap().Num(), SaveAsset(Mdt));
+
+		// 2) 스키마: 기본 스키마를 복제해 미러 테이블만 지정한다 (기본 스키마를 바꾸면 기존 DB 인덱스가 전부 다시 만들어진다)
+		const FString SchemaName = DbFolder + TEXT("PSS_Cover");
+		UPoseSearchSchema* Schema = Cast<UPoseSearchSchema>(StaticDuplicateObject(BaseSchema, CreatePackage(*SchemaName), TEXT("PSS_Cover"), RF_Public | RF_Standalone | RF_Transactional));
+		if (FArrayProperty* Prop = FindFProperty<FArrayProperty>(UPoseSearchSchema::StaticClass(), TEXT("Skeletons")))
+		{
+			TArray<FPoseSearchRoledSkeleton>* Skeletons = Prop->ContainerPtrToValuePtr<TArray<FPoseSearchRoledSkeleton>>(Schema);
+			for (FPoseSearchRoledSkeleton& S : *Skeletons)
+				S.MirrorDataTable = Mdt;
+		}
+		Schema->PostEditChange();
+		FAssetRegistryModule::AssetCreated(Schema);
+		UE_LOG(LogTemp, Display, TEXT("[CoverDB] 스키마 저장=%d"), SaveAsset(Schema));
+
+		// 3) 높은 엄폐 대기: 걷기 루프에서 두 발이 가장 모인 프레임을 정지 포즈로 쓴다
+		const FReferenceSkeleton& Ref = Skel->GetReferenceSkeleton();
+		auto FootGap = [&](double T)
+		{
+			auto Comp = [&](const TCHAR* Bone)
+			{
+				FTransform Acc = FTransform::Identity;
+				for (int32 Idx = Ref.FindBoneIndex(Bone); Idx > 0; Idx = Ref.GetParentIndex(Idx))
+				{
+					FTransform Local;
+					HighWalk->GetBoneTransform(Local, FSkeletonPoseBoneIndex(Idx), FAnimExtractContext(T), true);
+					Acc = Acc * Local;
+				}
+				return Acc.GetLocation();
+			};
+			return FVector::Dist2D(Comp(TEXT("foot_l")), Comp(TEXT("foot_r")));
+		};
+		double BestT = 0.0, BestGap = TNumericLimits<double>::Max();
+		for (double T = 0.0; T < HighWalk->GetPlayLength(); T += 1.0 / 30.0)
+		{
+			const double Gap = FootGap(T);
+			if (Gap < BestGap) { BestGap = Gap; BestT = T; }
+		}
+		UE_LOG(LogTemp, Display, TEXT("[CoverDB] 높은 엄폐 정지 프레임 t=%.2f 발 간격=%.0f"), BestT, BestGap);
+		UAnimSequence* HighIdle = MakeStillPose(HighWalk, BestT, TEXT("/Game/Animation/Cover/A_CoverHi_Idle_L"));
+
+		// 4) DB: 인덱스 = 높이*4 + 이동*2 + 방향(L=0, R=1)
+		struct FCoverDb { const TCHAR* Name; UAnimSequence* Clip; bool bMirror; };
+		const FCoverDb Dbs[] = {
+			{ TEXT("PSD_Cover_Low_Idle_L"), LoadClip(ClipRoot + TEXT("Cover/anim_CoverDown_Idle_Left")), false },
+			{ TEXT("PSD_Cover_Low_Idle_R"), LoadClip(ClipRoot + TEXT("Cover/anim_CoverDown_Idle_Right")), false },
+			{ TEXT("PSD_Cover_Low_Move_L"), LoadClip(ClipRoot + TEXT("Crouch/M_Neutral_Crouch_Loop_LL_Pistol")), false },
+			{ TEXT("PSD_Cover_Low_Move_R"), LoadClip(ClipRoot + TEXT("Crouch/M_Neutral_Crouch_Loop_RL_Pistol")), false },
+			{ TEXT("PSD_Cover_High_Idle_L"), HighIdle, false },
+			{ TEXT("PSD_Cover_High_Idle_R"), HighIdle, true },
+			{ TEXT("PSD_Cover_High_Move_L"), HighWalk, false },
+			{ TEXT("PSD_Cover_High_Move_R"), HighWalk, true },
+		};
+		for (const FCoverDb& Spec : Dbs)
+		{
+			if (!Spec.Clip)
+			{
+				UE_LOG(LogTemp, Error, TEXT("[CoverDB] %s: 클립 없음"), Spec.Name);
+				continue;
+			}
+			UPoseSearchDatabase* Db = Cast<UPoseSearchDatabase>(StaticDuplicateObject(Template, CreatePackage(*(DbFolder + Spec.Name)), Spec.Name, RF_Public | RF_Standalone | RF_Transactional));
+			while (Db->GetNumAnimationAssets() > 0)
+				Db->RemoveAnimationAssetAt(Db->GetNumAnimationAssets() - 1);
+			Db->Schema = Schema;
+			FPoseSearchDatabaseAnimationAsset Entry;
+			Entry.AnimAsset = Spec.Clip;
+			Entry.MirrorOption = Spec.bMirror ? EPoseSearchMirrorOption::MirroredOnly : EPoseSearchMirrorOption::UnmirroredOnly;
+			Db->AddAnimationAsset(Entry);
+			Db->Modify();
+			Db->PostEditChange();
+			FAssetRegistryModule::AssetCreated(Db);
+			UE_LOG(LogTemp, Display, TEXT("[CoverDB] %s: %s%s 저장=%d"), Spec.Name, *Spec.Clip->GetName(), Spec.bMirror ? TEXT(" (미러)") : TEXT(""), SaveAsset(Db));
+		}
+	}
+
+	FAutoConsoleCommand GBuildCoverDatabases(
+		TEXT("za.BuildCoverDatabases"),
+		TEXT("엄폐용 미러 테이블, 스키마, 정지 포즈, PSD_Cover_* DB를 만든다"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&BuildCoverDatabases));
+
+	FAutoConsoleCommand GCoverClipInfo(
+		TEXT("za.CoverClipInfo"),
+		TEXT("이름이 맞는 클립의 루트 모션과 본 위치를 로그로 남긴다"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&CoverClipInfo));
 
 	FAutoConsoleCommand GBuildAimDatabases(
 		TEXT("za.BuildAimDatabases"),

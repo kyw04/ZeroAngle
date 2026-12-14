@@ -349,6 +349,11 @@ FVector UPlayerCoverComponent::FacingDirection() const
 	return Facing == ECoverSide::Right ? R : -R;
 }
 
+float UPlayerCoverComponent::GetMoveSpeed() const
+{
+	return Info.Height == ECoverHeight::High ? HighMoveSpeed : LowMoveSpeed;
+}
+
 bool UPlayerCoverComponent::WantsRotationControl() const
 {
 	return bInCover && !bPeeking;
@@ -362,7 +367,8 @@ void UPlayerCoverComponent::UpdateRotation(float DeltaTime)
 	CharMove->bOrientRotationToMovement = false;
 	CharMove->bUseControllerDesiredRotation = false;
 
-	const float TargetYaw = FacingDirection().Rotation().Yaw;
+	// 엄폐 클립(anim_CoverDown_*, A_CoverHi_*)은 루트 정면이 벽 반대쪽이다. 몸은 벽을 등지고, 바라보는 쪽은 클립이 정한다.
+	const float TargetYaw = FVector(Info.WallNormal.X, Info.WallNormal.Y, 0.f).Rotation().Yaw;
 	FRotator Rot = Me->GetActorRotation();
 	Rot.Yaw = FMath::FixedTurn(Rot.Yaw, TargetYaw, CoverRotationRate * DeltaTime);
 	Me->SetActorRotation(Rot);
@@ -523,7 +529,7 @@ bool UPlayerCoverComponent::TryTurnCorner(ECoverSide Side)
 	CornerPivot = Corner;
 	CornerYawFrom = Me->GetActorRotation().Yaw;
 	const FVector NewR = FCoverMath::WallRight(N2);
-	CornerYawTo = (Side == ECoverSide::Right ? NewR : -NewR).Rotation().Yaw;
+	CornerYawTo = FVector(N2.X, N2.Y, 0.f).Rotation().Yaw;
 	StartBlend(EBlend::Corner, Target, CornerBlendTime);
 
 	// 같은 키를 계속 누르면 새 벽에서도 같은 쪽으로 이어 가도록 입력을 돈 각도만큼 돌린다

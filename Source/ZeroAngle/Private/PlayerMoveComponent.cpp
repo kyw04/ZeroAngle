@@ -264,6 +264,17 @@ void UPlayerMoveComponent::ApplyGaitSettings()
 	CharMove->bUseSeparateBrakingFriction = bStrafing;
 	CharMove->BrakingFriction = 0.0f;
 
+	// 엄폐 중 벽 따라 이동은 엄폐 이동 클립 속도에 맞춘다
+	if (const UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	{
+		if (Cover->IsInCover() && !Cover->IsPeeking())
+		{
+			CharMove->MaxWalkSpeed = Cover->GetMoveSpeed();
+			CharMove->MaxWalkSpeedCrouched = Cover->GetMoveSpeed();
+			return;
+		}
+	}
+
 	// 조준 이동: 이동 방향(정면/옆/뒤)에 따라 최대 속도를 클립 속도에 맞춘다
 	if (bStrafing)
 	{

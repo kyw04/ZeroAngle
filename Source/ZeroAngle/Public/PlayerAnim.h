@@ -11,6 +11,7 @@
 #include "Animation/AnimNodeReference.h"
 #include "LocomotionTypes.h"
 #include "WeaponTypes.h"
+#include "CoverTypes.h"
 #include "PlayerAnim.generated.h"
 
 // 그래프 평가 직후, 같은 프레임 자세에서 척추를 돌려 총열을 조준점에 맞춘다.
@@ -183,6 +184,22 @@ public:
 	TObjectPtr<class UPoseSearchDatabase> AimIdleStandDatabase;
 	UPROPERTY(Transient)
 	TObjectPtr<class UPoseSearchDatabase> AimIdleCrouchDatabase;
+
+	// 엄폐 (내밀지 않을 때). 내미는 중엔 위의 조준 경로를 그대로 탄다.
+	UPROPERTY(BlueprintReadOnly, Category = Cover)
+	bool bInCover = false;
+	UPROPERTY(BlueprintReadOnly, Category = Cover)
+	bool bCoverPeeking = false;
+	UPROPERTY(BlueprintReadOnly, Category = Cover)
+	ECoverHeight CoverHeight = ECoverHeight::None;
+	UPROPERTY(BlueprintReadOnly, Category = Cover)
+	ECoverSide CoverFacing = ECoverSide::Right;
+	// 엄폐 DB 8개 (za.BuildCoverDatabases로 만든다). 순서: 높이(Low, High) × 상태(Idle, Move) × 몸 기준 방향(L, R)
+	// 인덱스 = 높이*4 + 이동*2 + 방향
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class UPoseSearchDatabase>> CoverDatabases;
+	// 엄폐 DB를 고르는 중인지 (엄폐 중이고 내밀지 않음)
+	bool bUsingCoverDatabase = false;
 
 	UFUNCTION(BlueprintCallable, Category = MotionMatching, meta = (BlueprintThreadSafe))
 	void UpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
