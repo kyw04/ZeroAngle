@@ -1,0 +1,566 @@
+#include "PlayerCoverComponent.h"
+
+#include "CoverMath.h"
+#include "TPSPlayer.h"
+#include "PlayerMoveComponent.h"
+#include "PlayerWeaponComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "DrawDebugHelpers.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "HAL/IConsoleManager.h"
+
+static TAutoConsoleVariable<int32> CVarCoverDebug(
+	TEXT("za.CoverDebug"),
+	0,
+	TEXT("1이면 엄폐 트레이스와 판정(높이, 끝, 모서리)을 화면에 그린다."));
+
+UPlayerCoverComponent::UPlayerCoverComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+}
+
+void UPlayerCoverComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	// 이동 컴포넌트가 이번 프레임 속도를 정한 뒤 엄폐 위치·회전을 고친다
+	if (Me && Me->GetCharacterMovement())
+		AddTickPrerequisiteComponent(Me->GetCharacterMovement());
+}
+
+bool UPlayerCoverComponent::TraceWall(const FVector& Start, const FVector& Dir, float Length, FHitResult& OutHit) const
+{
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(CoverProbe), false, Me);
+	TArray<AActor*> Attached;
+	Me->GetAttachedActors(Attached, true, true);
+	Params.AddIgnoredActors(Attached);
+	const FVector End = Start + Dir * Length;
+	const bool bHit = GetWorld()->LineTraceSingleByChannel(OutHit, Start, End, ECC_Visibility, Params);
+	if (CVarCoverDebug.GetValueOnGameThread() != 0)
+		DrawDebugLine(GetWorld(), Start, bHit ? OutHit.ImpactPoint : End, bHit ? FColor::Green : FColor::Red, false, 0.f, 0, 1.f);
+	return bHit;
+}
+
+bool UPlayerCoverComponent::TraceCorner(const FVector& Origin, const FVector& WallNormal, const FVector& WallPoint, float Sign, FHitResult& OutHit) const
+{
+	const FVector N = WallNormal.GetSafeNormal2D();
+	const FVector R = FCoverMath::WallRight(N);
+	const float DistToWall = FVector::DotProduct(Origin - WallPoint, N);
+	const float Reach = EdgeProbeOffset + CornerProbeDepth;
+	// 앞면보다 CornerProbeInset만큼 벽 안쪽, 끝 너머에서 몸 쪽(벽 안쪽)으로 쏜다
+	const FVector Start = FVector(Origin.X, Origin.Y, WallPoint.Z) + R * Sign * Reach - N * (DistToWall + CornerProbeInset);
+	if (!TraceWall(Start, -R * Sign, Reach, OutHit))
+		return false;
+	// 옆면은 끝 바깥쪽을 향해야 한다
+	return FVector::DotProduct(OutHit.ImpactNormal.GetSafeNormal2D(), R * Sign) > 0.7f;
+}
+
+bool UPlayerCoverComponent::ProbeWall(const FVector& Origin, const FVector& WallNormal, FCoverInfo& Out) const
+{
+	if (!Me || WallNormal.IsNearlyZero())
+		return false;
+	const UCapsuleComponent* Capsule = Me->GetCapsuleComponent();
+	const float Radius = Capsule->GetScaledCapsuleRadius();
+	const float FootZ = Origin.Z - Capsule->GetScaledCapsuleHalfHeight();
+	const float Length = Radius + TraceDistance;
+
+	FVector N = WallNormal.GetSafeNormal2D();
+	const FVector Waist(Origin.X, Origin.Y, FootZ + WaistTraceHeight);
+
+	FHitResult Hit;
+	if (!TraceWall(Waist, -N, Length, Hit) || FMath::Abs(Hit.ImpactNormal.Z) > 0.3f)
+		return false;
+	N = Hit.ImpactNormal.GetSafeNormal2D();
+
+	Out = FCoverInfo();
+	Out.WallNormal = N;
+	Out.WallPoint = Hit.ImpactPoint;
+
+	FHitResult EyeHit;
+	const FVector Eye(Origin.X, Origin.Y, FootZ + EyeTraceHeight);
+	Out.Height = FCoverMath::ClassifyHeight(TraceWall(Eye, -N, Length, EyeHit), true);
+
+	const FVector R = FCoverMath::WallRight(N);
+	for (const float Sign : { 1.f, -1.f })
+	{
+		FHitResult EdgeHit;
+		const bool bWall = TraceWall(Waist + R * Sign * EdgeProbeOffset, -N, Length, EdgeHit);
+		if (bWall)
+			continue;
+		FHitResult CornerHit;
+		const bool bCorner = TraceCorner(Origin, N, Out.WallPoint, Sign, CornerHit);
+		if (Sign > 0.f)
+		{
+			Out.bAtRightEdge = true;
+			Out.bRightCorner = bCorner;
+			Out.RightCornerNormal = bCorner ? CornerHit.ImpactNormal.GetSafeNormal2D() : FVector::ZeroVector;
+		}
+		else
+		{
+			Out.bAtLeftEdge = true;
+			Out.bLeftCorner = bCorner;
+			Out.LeftCornerNormal = bCorner ? CornerHit.ImpactNormal.GetSafeNormal2D() : FVector::ZeroVector;
+		}
+	}
+	return true;
+}
+
+void UPlayerCoverComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	if (!Me)
+		return;
+
+	// 이번 프레임이나 지난 프레임에 벽을 밀지 않았으면 진입 타이머를 비운다
+	if (LastPushFrame + 1 < GFrameCounter)
+		PushTime = 0.f;
+	if (LastEdgePushFrame + 1 < GFrameCounter)
+		EdgePushTime = 0.f;
+	if (LastInputFrame + 1 < GFrameCounter)
+	{
+		bCornerRemap = false;
+		LastInputDir = FVector::ZeroVector;
+	}
+
+	if (bInCover)
+		UpdateCoverTick(DeltaTime);
+
+	if (CVarCoverDebug.GetValueOnGameThread() != 0)
+	{
+		if (bInCover)
+		{
+			DrawDebug(Info, true);
+		}
+		else
+		{
+			// 엄폐 전: 이동 방향의 벽을 미리 판정해 보여 준다
+			const FVector Dir = !LastInputDir.IsNearlyZero() ? LastInputDir : Me->GetActorForwardVector().GetSafeNormal2D();
+			FCoverInfo Preview;
+			const bool bValid = ProbeWall(Me->GetActorLocation(), -Dir, Preview);
+			DrawDebug(Preview, bValid);
+		}
+	}
+}
+
+void UPlayerCoverComponent::DrawDebug(const FCoverInfo& Shown, bool bValid) const
+{
+	const FVector Head = Me->GetActorLocation() + FVector(0.f, 0.f, 110.f);
+	const FString Text = bValid
+		? FString::Printf(TEXT("%s %s\nEdge L%d R%d  Corner L%d R%d\nFacing %s Peek %d Push %.2f Edge %.2f"),
+			bInCover ? TEXT("[InCover]") : TEXT("[Preview]"),
+			*UEnum::GetDisplayValueAsText(Shown.Height).ToString(),
+			Shown.bAtLeftEdge, Shown.bAtRightEdge, Shown.bLeftCorner, Shown.bRightCorner,
+			Facing == ECoverSide::Left ? TEXT("L") : TEXT("R"), IsPeeking() ? 1 : 0, PushTime, EdgePushTime)
+		: FString(TEXT("[Preview] 벽 없음"));
+	DrawDebugString(GetWorld(), Head, Text, nullptr, bInCover ? FColor::Yellow : FColor::White, 0.f, true, 1.1f);
+	if (bValid)
+		DrawDebugDirectionalArrow(GetWorld(), Shown.WallPoint, Shown.WallPoint + Shown.WallNormal * 40.f, 10.f, FColor::Cyan, false, 0.f, 0, 1.5f);
+}
+
+void UPlayerCoverComponent::NotifyPushingIntoWall(const FVector& MoveDir, const FVector& WallNormal)
+{
+	if (bInCover || !Me)
+		return;
+	const uint64 Frame = GFrameCounter;
+	if (LastPushFrame == Frame)
+		return;
+	const FVector N = WallNormal.GetSafeNormal2D();
+	if (LastPushFrame + 1 < Frame || FVector::DotProduct(N, PushNormal) < 0.9f)
+		PushTime = 0.f;
+	PushNormal = N;
+	LastPushFrame = Frame;
+	PushTime += GetWorld()->GetDeltaSeconds();
+
+	const UPlayerMoveComponent* Move = Me->GetMoveComp();
+	const bool bAiming = Move && Move->IsAiming();
+	const bool bSprinting = Move && Move->bSprintHeld;
+	if (!FCoverMath::ShouldAttach(PushTime, bAiming, bSprinting))
+		return;
+
+	FCoverInfo NewInfo;
+	if (!ProbeWall(Me->GetActorLocation(), N, NewInfo) || NewInfo.Height == ECoverHeight::None)
+		return;
+	EnterCover(NewInfo, MoveDir);
+}
+
+FVector UPlayerCoverComponent::WallStandPoint(const FCoverInfo& InInfo, const FVector& From) const
+{
+	const float Radius = Me->GetCapsuleComponent()->GetScaledCapsuleRadius();
+	const FVector N = InInfo.WallNormal;
+	FVector P = From - N * FVector::DotProduct(From - InInfo.WallPoint, N) + N * (Radius + WallGap);
+	P.Z = From.Z;
+	return P;
+}
+
+void UPlayerCoverComponent::EnterCover(const FCoverInfo& NewInfo, const FVector& MoveDir)
+{
+	bInCover = true;
+	Info = NewInfo;
+	PushTime = 0.f;
+	EdgePushTime = 0.f;
+	bPeeking = false;
+	PeekOffset = FVector::ZeroVector;
+
+	const FVector R = FCoverMath::WallRight(Info.WallNormal);
+	const float Side = FVector::DotProduct(MoveDir.GetSafeNormal2D(), R);
+	if (FMath::Abs(Side) > 0.1f)
+	{
+		Facing = Side > 0.f ? ECoverSide::Right : ECoverSide::Left;
+	}
+	else
+	{
+		// 벽으로 곧장 걸어왔으면 카메라 오른쪽이 가리키는 쪽을 본다
+		const FVector CamRight = FRotationMatrix(FRotator(0.f, Me->GetControlRotation().Yaw, 0.f)).GetUnitAxis(EAxis::Y);
+		Facing = FVector::DotProduct(CamRight, R) >= 0.f ? ECoverSide::Right : ECoverSide::Left;
+	}
+
+	bCrouchedByCover = false;
+	UpdateCrouchForHeight();
+
+	if (UPlayerMoveComponent* Move = Me->GetMoveComp())
+		Move->SetStrafe(false);
+	Me->GetCharacterMovement()->bOrientRotationToMovement = false;
+	Me->GetCharacterMovement()->bUseControllerDesiredRotation = false;
+
+	StartBlend(EBlend::Attach, WallStandPoint(Info, Me->GetActorLocation()), AttachBlendTime);
+}
+
+void UPlayerCoverComponent::LeaveCover()
+{
+	if (!bInCover)
+		return;
+	bInCover = false;
+	// 내미는 중이었으면 자리를 되돌리지 않고 조준을 그대로 이어 간다
+	bPeeking = false;
+	PeekOffset = FVector::ZeroVector;
+	BlendKind = EBlend::None;
+	bCornerRemap = false;
+	EdgePushTime = 0.f;
+	PushTime = 0.f;
+	if (bCrouchedByCover && Me->bIsCrouched)
+		Me->UnCrouch();
+	bCrouchedByCover = false;
+	if (UPlayerMoveComponent* Move = Me->GetMoveComp())
+		Move->SetStrafe(Move->IsAiming());
+}
+
+void UPlayerCoverComponent::UpdateCrouchForHeight()
+{
+	if (bPeeking)
+		return;
+	if (Info.Height == ECoverHeight::Low && !Me->bIsCrouched)
+	{
+		Me->Crouch();
+		bCrouchedByCover = true;
+	}
+	else if (Info.Height == ECoverHeight::High && bCrouchedByCover)
+	{
+		Me->UnCrouch();
+		bCrouchedByCover = false;
+	}
+}
+
+void UPlayerCoverComponent::UpdateCoverTick(float DeltaTime)
+{
+	if (Me->GetCharacterMovement()->IsFalling())
+	{
+		LeaveCover();
+		return;
+	}
+
+	if (BlendKind != EBlend::None)
+		TickBlend(DeltaTime);
+
+	UpdatePeek();
+	if (!bInCover)
+		return;
+
+	// 높은 엄폐에서 옆으로 내민 동안은 벽 밖에 있으므로 벽 정보를 고정한다. 붙기·모서리 보간 중에도 그대로 둔다.
+	const bool bFrozen = (bPeeking && PeekHeight == ECoverHeight::High)
+		|| BlendKind == EBlend::Attach || BlendKind == EBlend::Corner || BlendKind == EBlend::Unpeek;
+	if (!bFrozen)
+	{
+		FCoverInfo NewInfo;
+		if (!ProbeWall(Me->GetActorLocation(), Info.WallNormal, NewInfo) || NewInfo.Height == ECoverHeight::None)
+		{
+			LeaveCover();
+			return;
+		}
+		Info = NewInfo;
+		UpdateCrouchForHeight();
+	}
+
+	UpdateRotation(DeltaTime);
+}
+
+void UPlayerCoverComponent::UpdatePeek()
+{
+	UPlayerWeaponComponent* Weapon = Me->GetWeaponComp();
+	const bool bWantPeek = Weapon && Weapon->GetAimState() != EAimState::None;
+
+	if (bWantPeek && !bPeeking)
+	{
+		if (!FCoverMath::CanAim(Info))
+		{
+			// 키 입력 말고 다른 경로(디버그 등)로 조준이 켜졌어도 높은 엄폐 가운데선 내밀지 않는다
+			Weapon->SetAimState(EAimState::None);
+			return;
+		}
+		bPeeking = true;
+		PeekHeight = Info.Height;
+		if (PeekHeight == ECoverHeight::Low)
+		{
+			if (Me->bIsCrouched)
+				Me->UnCrouch();
+		}
+		else
+		{
+			const bool bRight = Info.bAtRightEdge && (!Info.bAtLeftEdge || Facing == ECoverSide::Right);
+			Facing = bRight ? ECoverSide::Right : ECoverSide::Left;
+			PeekBase = Me->GetActorLocation();
+			PeekOffset = FCoverMath::WallRight(Info.WallNormal) * (bRight ? 1.f : -1.f) * PeekSideDistance;
+			StartBlend(EBlend::Peek, PeekBase + PeekOffset, PeekBlendTime);
+		}
+		if (UPlayerMoveComponent* Move = Me->GetMoveComp())
+			Move->SetStrafe(true);
+	}
+	else if (!bWantPeek && bPeeking)
+	{
+		bPeeking = false;
+		if (PeekHeight == ECoverHeight::Low)
+		{
+			Me->Crouch();
+		}
+		else
+		{
+			FVector Back = PeekBase;
+			Back.Z = Me->GetActorLocation().Z;
+			StartBlend(EBlend::Unpeek, Back, PeekBlendTime);
+		}
+		PeekOffset = FVector::ZeroVector;
+		if (UPlayerMoveComponent* Move = Me->GetMoveComp())
+			Move->SetStrafe(false);
+	}
+}
+
+FVector UPlayerCoverComponent::FacingDirection() const
+{
+	const FVector R = FCoverMath::WallRight(Info.WallNormal);
+	return Facing == ECoverSide::Right ? R : -R;
+}
+
+bool UPlayerCoverComponent::WantsRotationControl() const
+{
+	return bInCover && !bPeeking;
+}
+
+void UPlayerCoverComponent::UpdateRotation(float DeltaTime)
+{
+	if (!WantsRotationControl() || BlendKind == EBlend::Corner)
+		return;
+	UCharacterMovementComponent* CharMove = Me->GetCharacterMovement();
+	CharMove->bOrientRotationToMovement = false;
+	CharMove->bUseControllerDesiredRotation = false;
+
+	const float TargetYaw = FacingDirection().Rotation().Yaw;
+	FRotator Rot = Me->GetActorRotation();
+	Rot.Yaw = FMath::FixedTurn(Rot.Yaw, TargetYaw, CoverRotationRate * DeltaTime);
+	Me->SetActorRotation(Rot);
+}
+
+void UPlayerCoverComponent::StartBlend(EBlend Kind, const FVector& Target, float Duration)
+{
+	BlendKind = Kind;
+	BlendFrom = Me->GetActorLocation();
+	BlendTo = Target;
+	BlendTime = 0.f;
+	BlendDuration = FMath::Max(Duration, KINDA_SMALL_NUMBER);
+}
+
+void UPlayerCoverComponent::TickBlend(float DeltaTime)
+{
+	BlendTime += DeltaTime;
+	const float Linear = FMath::Clamp(BlendTime / BlendDuration, 0.f, 1.f);
+	const float A = FMath::SmoothStep(0.f, 1.f, Linear);
+	FVector P;
+	if (BlendKind == EBlend::Corner)
+	{
+		// 모서리 점을 중심으로 각도와 반지름을 함께 보간해 호를 따라 돈다
+		const FVector From = BlendFrom - CornerPivot;
+		const FVector To = BlendTo - CornerPivot;
+		const float A0 = FMath::Atan2(From.Y, From.X);
+		const float A1 = FMath::Atan2(To.Y, To.X);
+		const float Delta = FMath::FindDeltaAngleRadians(A0, A1);
+		const float Ang = A0 + Delta * A;
+		const float MinRad = Me->GetCapsuleComponent()->GetScaledCapsuleRadius() + WallGap;
+		const float Rad = FMath::Max(FMath::Lerp(From.Size2D(), To.Size2D(), A), MinRad);
+		P = CornerPivot + FVector(FMath::Cos(Ang), FMath::Sin(Ang), 0.f) * Rad;
+
+		FRotator Rot = Me->GetActorRotation();
+		Rot.Yaw = CornerYawFrom + FMath::FindDeltaAngleDegrees(CornerYawFrom, CornerYawTo) * A;
+		Me->SetActorRotation(Rot);
+	}
+	else
+	{
+		P = FMath::Lerp(BlendFrom, BlendTo, A);
+	}
+	P.Z = Me->GetActorLocation().Z;
+	// 모서리 호는 모서리에서 캡슐 반지름보다 멀리 떨어지도록 계산한 경로다. 벽에 붙은 캡슐로 쓸면 시작부터
+	// 모서리에 닿아 막히므로 쓸지 않고 옮긴다. 붙기·내밀기는 쓸어서 다른 물체를 뚫지 않게 한다.
+	Me->SetActorLocation(P, BlendKind != EBlend::Corner);
+
+	if (Linear >= 1.f)
+	{
+		if (BlendKind == EBlend::Corner)
+			Info = PendingInfo;
+		BlendKind = EBlend::None;
+	}
+}
+
+bool UPlayerCoverComponent::HandleMoveInput(const FVector& WorldInput)
+{
+	const uint64 Frame = GFrameCounter;
+	const bool bNewInputFrame = LastInputFrame != Frame;
+	LastInputFrame = Frame;
+
+	FVector Input = FVector(WorldInput.X, WorldInput.Y, 0.f);
+	const FVector Dir = Input.GetSafeNormal();
+	LastRawInputDir = Dir;
+	if (bCornerRemap)
+	{
+		if (FVector::DotProduct(Dir, CornerRemapFrom) > 0.7f)
+			Input = Input.RotateAngleAxis(CornerRemapYaw, FVector::UpVector);
+		else
+			bCornerRemap = false;
+	}
+	LastInputDir = Input.GetSafeNormal();
+
+	if (!bInCover)
+		return false;
+	if (BlendKind == EBlend::Attach || BlendKind == EBlend::Corner)
+		return true;
+
+	const ECoverMove MoveKind = FCoverMath::DecideMove(Input, Info);
+	const UPlayerMoveComponent* Move = Me->GetMoveComp();
+	// 벽에서 멀어지거나, 전력질주 키를 누른 채 벽 쪽이 아닌 방향으로 움직이면 엄폐를 풀고 평소처럼 이동한다
+	if (MoveKind == ECoverMove::Leave || (Move && Move->bSprintHeld && MoveKind != ECoverMove::Stay))
+	{
+		LeaveCover();
+		return false;
+	}
+	// 높은 엄폐 끝에서 옆으로 내민 동안은 제자리에서 쏜다
+	if (bPeeking && PeekHeight == ECoverHeight::High)
+		return true;
+
+	const FVector R = FCoverMath::WallRight(Info.WallNormal);
+	switch (MoveKind)
+	{
+	case ECoverMove::MoveLeft:
+	case ECoverMove::MoveRight:
+	{
+		const float Sign = MoveKind == ECoverMove::MoveRight ? 1.f : -1.f;
+		if (!bPeeking)
+			Facing = Sign > 0.f ? ECoverSide::Right : ECoverSide::Left;
+		const float Scale = FMath::Min(Input.Size(), 1.f);
+		Me->AddMovementInput((R * Sign - Info.WallNormal * WallHugInput).GetSafeNormal(), Scale);
+		return true;
+	}
+	case ECoverMove::BlockedLeft:
+	case ECoverMove::BlockedRight:
+	{
+		const ECoverSide Side = MoveKind == ECoverMove::BlockedRight ? ECoverSide::Right : ECoverSide::Left;
+		if (!bPeeking)
+			Facing = Side;
+		if (bNewInputFrame && LastEdgePushFrame != Frame)
+		{
+			if (EdgePushSide != Side || LastEdgePushFrame + 1 < Frame)
+				EdgePushTime = 0.f;
+			EdgePushSide = Side;
+			LastEdgePushFrame = Frame;
+			EdgePushTime += GetWorld()->GetDeltaSeconds();
+		}
+		const bool bHasCorner = Side == ECoverSide::Right ? Info.bRightCorner : Info.bLeftCorner;
+		if (!bPeeking && FCoverMath::ShouldTurnCorner(EdgePushTime, bHasCorner))
+			TryTurnCorner(Side);
+		return true;
+	}
+	default:
+		return true;
+	}
+}
+
+bool UPlayerCoverComponent::TryTurnCorner(ECoverSide Side)
+{
+	const float Sign = Side == ECoverSide::Right ? 1.f : -1.f;
+	const FVector Origin = Me->GetActorLocation();
+	FHitResult SideHit;
+	if (!TraceCorner(Origin, Info.WallNormal, Info.WallPoint, Sign, SideHit))
+		return false;
+
+	const FVector N = Info.WallNormal;
+	const FVector R = FCoverMath::WallRight(N);
+	const FVector N2 = SideHit.ImpactNormal.GetSafeNormal2D();
+	// 앞면과 옆면이 만나는 모서리 점 (수평면에서)
+	const float Denom = FVector::DotProduct(R, N2);
+	if (FMath::Abs(Denom) < 0.2f)
+		return false;
+	const FVector W(Info.WallPoint.X, Info.WallPoint.Y, Origin.Z);
+	const FVector S(SideHit.ImpactPoint.X, SideHit.ImpactPoint.Y, Origin.Z);
+	const float T = FVector::DotProduct(S - W, N2) / Denom;
+	const FVector Corner = W + R * T;
+
+	const float Radius = Me->GetCapsuleComponent()->GetScaledCapsuleRadius();
+	const FVector Target = Corner + N2 * (Radius + WallGap) - N * CornerExitMargin;
+
+	FCoverInfo NewInfo;
+	if (!ProbeWall(Target, N2, NewInfo) || NewInfo.Height == ECoverHeight::None)
+		return false;
+	// 옆면이 몸보다 좁으면(얇은 벽의 끝면) 돌지 않는다. 돌면 끝면을 지나 벽 뒤편까지 넘어가 버린다.
+	if (NewInfo.bAtLeftEdge && NewInfo.bAtRightEdge)
+		return false;
+
+	PendingInfo = NewInfo;
+	CornerPivot = Corner;
+	CornerYawFrom = Me->GetActorRotation().Yaw;
+	const FVector NewR = FCoverMath::WallRight(N2);
+	CornerYawTo = (Side == ECoverSide::Right ? NewR : -NewR).Rotation().Yaw;
+	StartBlend(EBlend::Corner, Target, CornerBlendTime);
+
+	// 같은 키를 계속 누르면 새 벽에서도 같은 쪽으로 이어 가도록 입력을 돈 각도만큼 돌린다
+	const float OldTangentYaw = (R * Sign).Rotation().Yaw;
+	const float NewTangentYaw = (NewR * Sign).Rotation().Yaw;
+	const float TurnYaw = FMath::FindDeltaAngleDegrees(OldTangentYaw, NewTangentYaw);
+	if (bCornerRemap)
+	{
+		CornerRemapYaw = FRotator::NormalizeAxis(CornerRemapYaw + TurnYaw);
+	}
+	else
+	{
+		bCornerRemap = true;
+		CornerRemapFrom = LastRawInputDir;
+		CornerRemapYaw = TurnYaw;
+	}
+	EdgePushTime = 0.f;
+	return true;
+}
+
+bool UPlayerCoverComponent::CanAimNow() const
+{
+	return !bInCover || bPeeking || FCoverMath::CanAim(Info);
+}
+
+bool UPlayerCoverComponent::CanToggleCrouch() const
+{
+	return !bInCover || FCoverMath::CanToggleCrouch(Info.Height);
+}
+
+bool UPlayerCoverComponent::HandleSprintPressed()
+{
+	if (!bInCover)
+		return true;
+	const FVector Input = LastInputFrame + 1 >= GFrameCounter ? LastInputDir : FVector::ZeroVector;
+	if (FCoverMath::DecideMove(Input, Info) == ECoverMove::Stay)
+		return false;
+	LeaveCover();
+	return true;
+}

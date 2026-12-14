@@ -71,7 +71,8 @@ public:
 	void Move(const FInputActionValue& Value);
 	void MoveByInput(const FVector2D& Input);
 	void TickDebugDrive(float DeltaTime);
-	bool IsPushingIntoWall(const FVector& MoveDir) const;
+	// 이동 방향으로 걸을 수 없는 벽을 밀고 있는지. 참이면 OutWallNormal에 벽의 수평 법선을 넣는다.
+	bool IsPushingIntoWall(const FVector& MoveDir, FVector* OutWallNormal = nullptr) const;
 	void ToggleWalk();
 	void StartSprint();
 	void StopSprint();

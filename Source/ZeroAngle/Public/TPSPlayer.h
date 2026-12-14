@@ -37,6 +37,9 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	class UAimCameraComponent* AimCameraComp;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+	class UPlayerCoverComponent* CoverComp;
+
 	// 시작 때 화면에 올리는 HUD (WBP_ShooterHUD)
 	UPROPERTY(EditAnywhere, Category = UI)
 	TSubclassOf<class UShooterHUDWidget> HUDClass;
@@ -49,6 +52,7 @@ public:
 	class USpringArmComponent* GetSpringArm() const { return SpringArm; }
 	class UPlayerMoveComponent* GetMoveComp() const { return MoveComp; }
 	class UPlayerWeaponComponent* GetWeaponComp() const { return WeaponComp; }
+	class UPlayerCoverComponent* GetCoverComp() const { return CoverComp; }
 
 	// Called every frame
 	virtual void Tick(float DeltaTime) override;

@@ -3,6 +3,7 @@
 
 #include "PlayerMoveComponent.h"
 #include "PlayerWeaponComponent.h"
+#include "PlayerCoverComponent.h"
 #include "TPSPlayer.h"
 #include "EnhancedInputComponent.h"
 #include "LocomotionSettings.h"
@@ -38,7 +39,10 @@ void UPlayerMoveComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	if (bDebugDrive)
 		TickDebugDrive(DeltaTime);
 
-	SetStrafe(IsAiming());
+	// 엄폐 중(내밀기 제외)엔 몸 방향을 엄폐 컴포넌트가 정한다
+	const UPlayerCoverComponent* Cover = Me->GetCoverComp();
+	if (!Cover || !Cover->WantsRotationControl())
+		SetStrafe(IsAiming());
 
 	// 웅크리기는 천장에 막히면 실패하거나 늦게 풀리므로, 입력 이벤트 대신 매 프레임 실제 상태에 맞춰 적용한다.
 	ApplyGaitSettings();
@@ -55,10 +59,15 @@ void UPlayerMoveComponent::TickDebugDrive(float DeltaTime)
 	bWalkToggled = DebugGait == EGait::Walk;
 	bSprintHeld = DebugGait == EGait::Sprint;
 
-	if (bDebugCrouch && !Me->bIsCrouched)
-		Me->Crouch();
-	else if (!bDebugCrouch && Me->bIsCrouched)
-		Me->UnCrouch();
+	// 엄폐 중엔 엄폐가 웅크림을 정한다 (낮은 엄폐 자동 웅크림)
+	const UPlayerCoverComponent* Cover = Me->GetCoverComp();
+	if (!Cover || !Cover->IsInCover())
+	{
+		if (bDebugCrouch && !Me->bIsCrouched)
+			Me->Crouch();
+		else if (!bDebugCrouch && Me->bIsCrouched)
+			Me->UnCrouch();
+	}
 
 	if (!DebugMoveInput.IsNearlyZero())
 		MoveByInput(DebugMoveInput);
@@ -104,16 +113,27 @@ void UPlayerMoveComponent::MoveByInput(const FVector2D& Input)
 
 	const FVector Forward = FRotationMatrix(YawRot).GetUnitAxis(EAxis::X);
 	const FVector Right   = FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y);
-	const FVector MoveDir = (Forward * Input.X + Right * Input.Y).GetSafeNormal();
-	
-	if (IsPushingIntoWall(MoveDir))
+	const FVector WorldInput = Forward * Input.X + Right * Input.Y;
+	const FVector MoveDir = WorldInput.GetSafeNormal();
+
+	// 엄폐 중이면 입력을 벽 따라 이동으로 바꿔 넣는다
+	UPlayerCoverComponent* Cover = Me->GetCoverComp();
+	if (Cover && Cover->HandleMoveInput(WorldInput))
 		return;
+	
+	FVector WallNormal;
+	if (IsPushingIntoWall(MoveDir, &WallNormal))
+	{
+		if (Cover)
+			Cover->NotifyPushingIntoWall(MoveDir, WallNormal);
+		return;
+	}
 	
 	Me->AddMovementInput(Forward, Input.X);
 	Me->AddMovementInput(Right,   Input.Y);
 }
 
-bool UPlayerMoveComponent::IsPushingIntoWall(const FVector& MoveDir) const
+bool UPlayerMoveComponent::IsPushingIntoWall(const FVector& MoveDir, FVector* OutWallNormal) const
 {
 	const UCapsuleComponent* Capsule = Me->GetCapsuleComponent();
 	const UCharacterMovementComponent* CharMove = Me->GetCharacterMovement();
@@ -146,6 +166,8 @@ bool UPlayerMoveComponent::IsPushingIntoWall(const FVector& MoveDir) const
 	
 	const FVector WallNormal = FVector(Hit.ImpactNormal.X, Hit.ImpactNormal.Y, 0.0f).GetSafeNormal();
 	const float Dot = FVector::DotProduct(-WallNormal, MoveDir);
+	if (OutWallNormal)
+		*OutWallNormal = WallNormal;
 	return Dot > FMath::Cos(FMath::DegreesToRadians(WallStopAngle));
 }
 
@@ -157,6 +179,12 @@ void UPlayerMoveComponent::ToggleWalk()
 void UPlayerMoveComponent::StartSprint()
 {
 	bSprintHeld = true;
+	// 엄폐 중: 벽에서 떨어지거나 옆으로 가는 입력이면 엄폐를 풀고 달린다. 벽 쪽·무입력이면 키만 기억하고 무시한다.
+	if (UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	{
+		if (Cover->IsInCover() && !Cover->HandleSprintPressed())
+			return;
+	}
 	if (Me->bIsCrouched)
 		Me->UnCrouch();
 	if (Me->GetWeaponComp())
@@ -170,6 +198,12 @@ void UPlayerMoveComponent::StopSprint()
 
 void UPlayerMoveComponent::ToggleCrouch()
 {
+	// 낮은 엄폐에서 일어서면 몸이 드러나므로 막는다
+	if (const UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	{
+		if (!Cover->CanToggleCrouch())
+			return;
+	}
 	if (Me->bIsCrouched)
 		Me->UnCrouch();
 	else
@@ -192,6 +226,12 @@ void UPlayerMoveComponent::SetStrafe(bool bStrafe)
 
 EGait UPlayerMoveComponent::GetGait() const
 {
+	// 엄폐 중 벽 따라 이동은 걷기 속도
+	if (const UPlayerCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr)
+	{
+		if (Cover->IsInCover())
+			return EGait::Walk;
+	}
 	if (bSprintHeld && !IsAiming())
 		return EGait::Sprint;
 	if (bWalkToggled)

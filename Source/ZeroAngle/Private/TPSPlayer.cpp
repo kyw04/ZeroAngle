@@ -8,6 +8,7 @@
 #include "PlayerMoveComponent.h"
 #include "PlayerWeaponComponent.h"
 #include "AimCameraComponent.h"
+#include "PlayerCoverComponent.h"
 #include "ShooterHUDWidget.h"
 #include "Blueprint/UserWidget.h"
 #include "Camera/CameraComponent.h"
@@ -42,6 +43,7 @@ ATPSPlayer::ATPSPlayer()
 	MoveComp = CreateDefaultSubobject<UPlayerMoveComponent>(TEXT("MoveComp"));
 	WeaponComp = CreateDefaultSubobject<UPlayerWeaponComponent>(TEXT("WeaponComp"));
 	AimCameraComp = CreateDefaultSubobject<UAimCameraComponent>(TEXT("AimCameraComp"));
+	CoverComp = CreateDefaultSubobject<UPlayerCoverComponent>(TEXT("CoverComp"));
 	
 	bUseControllerRotationYaw = false;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
