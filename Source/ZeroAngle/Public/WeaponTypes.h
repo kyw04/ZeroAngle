@@ -97,4 +97,12 @@ struct FSpreadSettings
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	float CrouchMultiplier = 0.8f;
+
+	// 조준(견착·정조준)하고 쏜 연속 첫 몇 발은 퍼짐 없이 화면 가운데 점으로 간다
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 AimedPerfectShots = 3;
+
+	// 마지막 발사 후 이 시간(초)이 지나면 조준 연속 발 수를 다시 센다
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float AimedStreakReset = 0.5f;
 };

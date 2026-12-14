@@ -176,6 +176,9 @@ void UPlayerWeaponComponent::SetAimState(EAimState NewState)
 		return;
 	}
 	AimState = NewState;
+	// 조준을 풀면 조준 연속 발 수를 다시 센다
+	if (NewState == EAimState::None)
+		AimedStreak = 0;
 	OnAimStateChanged.Broadcast(AimState);
 }
 
@@ -557,7 +560,12 @@ void UPlayerWeaponComponent::TryFire()
 	const float Speed01 = Me->GetCharacterMovement() && Me->GetCharacterMovement()->MaxWalkSpeed > 0.f
 		? Me->GetVelocity().Size2D() / Me->GetCharacterMovement()->MaxWalkSpeed
 		: 0.f;
-	const float SpreadDeg = FRecoilModel::Spread(Data->Spread, AimState, Bloom, Speed01, Me->bIsCrouched);
+	// 조준하고 쏜 연속 첫 몇 발(AimedPerfectShots)은 퍼짐 없이 화면 가운데 점으로 간다
+	AimedStreak = FRecoilModel::NextAimedStreak(Data->Spread, AimState, AimedStreak, Now - LastShotTime);
+	LastShotTime = Now;
+	const float SpreadDeg = FRecoilModel::IsPerfectAimedShot(Data->Spread, AimState, AimedStreak)
+		? 0.f
+		: FRecoilModel::Spread(Data->Spread, AimState, Bloom, Speed01, Me->bIsCrouched);
 	const FVector AimDir = RecoilRandom.VRandCone(Me->GetCamera()->GetForwardVector(), FMath::DegreesToRadians(SpreadDeg));
 	Bloom = FMath::Min(Bloom + Data->Spread.PerShot, Data->Spread.Max);
 	const FVector MuzzleLoc = Weapon->GetMuzzleTransform().GetLocation();
@@ -568,9 +576,9 @@ void UPlayerWeaponComponent::TryFire()
 	{
 		const FVector CamFwd = Me->GetCamera()->GetForwardVector();
 		const FVector ShotDirLog = (Result.TraceEnd - MuzzleLoc).GetSafeNormal();
-		UE_LOG(LogTemp, Display, TEXT("[Shot] 조준=%s 지향자세=%d 카메라Pitch=%.1f 탄Pitch=%.1f 카메라-탄 각도=%.1f 퍼짐=%.1f 맞음=%s 거리=%.0f 총구-카메라=%.0fcm"),
+		UE_LOG(LogTemp, Display, TEXT("[Shot] 조준=%s 지향자세=%d 카메라Pitch=%.1f 탄Pitch=%.1f 카메라-탄 각도=%.1f 퍼짐=%.1f 연속조준=%d 맞음=%s 거리=%.0f 총구-카메라=%.0fcm"),
 			*UEnum::GetValueAsString(AimState), IsHipAiming() ? 1 : 0, CamFwd.Rotation().Pitch, ShotDirLog.Rotation().Pitch,
-			FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(CamFwd, ShotDirLog), -1.0, 1.0))), SpreadDeg,
+			FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(CamFwd, ShotDirLog), -1.0, 1.0))), SpreadDeg, AimedStreak,
 			Result.bHit ? *GetNameSafe(Result.Hit.GetActor()) : TEXT("없음"), FVector::Dist(MuzzleLoc, Result.TraceEnd), FVector::Dist(MuzzleLoc, CameraLoc));
 	}
 

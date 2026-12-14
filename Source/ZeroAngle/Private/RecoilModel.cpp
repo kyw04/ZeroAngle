@@ -52,3 +52,15 @@ float FRecoilModel::Spread(const FSpreadSettings& Settings, EAimState Aim, float
 	}
 	return Total;
 }
+
+int32 FRecoilModel::NextAimedStreak(const FSpreadSettings& Settings, EAimState Aim, int32 Streak, double SinceLastShot)
+{
+	if (Aim == EAimState::None)
+		return 0;
+	return SinceLastShot > Settings.AimedStreakReset ? 1 : Streak + 1;
+}
+
+bool FRecoilModel::IsPerfectAimedShot(const FSpreadSettings& Settings, EAimState Aim, int32 AimedStreak)
+{
+	return Aim != EAimState::None && AimedStreak >= 1 && AimedStreak <= Settings.AimedPerfectShots;
+}

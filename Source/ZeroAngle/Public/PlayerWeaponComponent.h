@@ -166,6 +166,9 @@ private:
 	FFireGate FireGate;
 	bool bFireHeld = false;
 	int32 ShotIndex = 0;
+	// 조준하고 쏜 연속 발 수와 마지막 발사 시각 (FRecoilModel::NextAimedStreak)
+	int32 AimedStreak = 0;
+	double LastShotTime = -100.0;
 
 	// 반동·퍼짐 상태
 	FRandomStream RecoilRandom;
