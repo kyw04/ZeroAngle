@@ -18,8 +18,8 @@ AEnemyDummy::AEnemyDummy()
 
 	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
 
-	static ConstructorHelpers::FObjectFinder<USkeletalMesh> Mannequin(TEXT("/Game/UEFN_Mannequin/Model/SKM_UEFN_Mannequin.SKM_UEFN_Mannequin"));
-	static ConstructorHelpers::FObjectFinder<UPhysicsAsset> PhysAsset(TEXT("/Game/UEFN_Mannequin/Model/SKM_UEFN_Mannequin_PhysicsAsset.SKM_UEFN_Mannequin_PhysicsAsset"));
+	static ConstructorHelpers::FObjectFinder<USkeletalMesh> Mannequin(TEXT("/Game/Fab/UEFN_Mannequin/Model/SKM_UEFN_Mannequin.SKM_UEFN_Mannequin"));
+	static ConstructorHelpers::FObjectFinder<UPhysicsAsset> PhysAsset(TEXT("/Game/Fab/UEFN_Mannequin/Model/SKM_UEFN_Mannequin_PhysicsAsset.SKM_UEFN_Mannequin_PhysicsAsset"));
 	USkeletalMeshComponent* SkelMesh = GetMesh();
 	if (Mannequin.Succeeded())
 	{

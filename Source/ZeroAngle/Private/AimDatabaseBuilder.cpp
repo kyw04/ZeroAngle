@@ -68,7 +68,7 @@ namespace
 		if (Args.Num() > 0 && Args[0] == TEXT("turn"))
 		{
 			// 방향별로 나눈다: 한 DB에 왼쪽·오른쪽 돌기가 섞이면 자세가 비슷한 반대 방향 클립이 골라진다.
-			const FString Root = TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/");
+			const FString Root = TEXT("/Game/Fab/UEFN_Mannequin/Animations/_FixedPistol/");
 			for (const TCHAR* Side : { TEXT("L"), TEXT("R") })
 			{
 				FAimDbSpec Stand{ FString::Printf(TEXT("PSD_Aim_Turn_Stand_%s"), Side), TEXT("PSD_Aim_Stop_Stand_F"), { Root + TEXT("Idle/M_Neutral_Stand_Idle_Loop_Pistol") } };
@@ -87,7 +87,7 @@ namespace
 			static const FDirClip StopDirs[] = {
 				{ TEXT("F"), TEXT("F") }, { TEXT("FR"), TEXT("FR") }, { TEXT("R"), TEXT("RR") }, { TEXT("BR"), TEXT("BR") },
 				{ TEXT("B"), TEXT("B") }, { TEXT("BL"), TEXT("BL") }, { TEXT("L"), TEXT("LL") }, { TEXT("FL"), TEXT("FL") } };
-			const FString Root = TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/");
+			const FString Root = TEXT("/Game/Fab/UEFN_Mannequin/Animations/_FixedPistol/");
 			for (const FDirClip& D : StopDirs)
 			{
 				Specs.Add({ FString::Printf(TEXT("PSD_Aim_Stop_Stand_%s"), D.Dir), TEXT("PSD_Aim_Idle_Stand"), {
@@ -107,9 +107,9 @@ namespace
 		for (const FDirClip& D : Dirs)
 		{
 			Specs.Add({ FString::Printf(TEXT("PSD_Aim_Stand_%s"), D.Dir), TEXT("PSD_Stand_Run"),
-				{ FString::Printf(TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/Walk/M_Neutral_Walk_%s_Pistol"), D.Clip) } });
+				{ FString::Printf(TEXT("/Game/Fab/UEFN_Mannequin/Animations/_FixedPistol/Walk/M_Neutral_Walk_%s_Pistol"), D.Clip) } });
 			Specs.Add({ FString::Printf(TEXT("PSD_Aim_Crouch_%s"), D.Dir), TEXT("PSD_Crouch_Walk"),
-				{ FString::Printf(TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/Crouch/M_Neutral_Crouch_%s_Pistol"), D.Clip) } });
+				{ FString::Printf(TEXT("/Game/Fab/UEFN_Mannequin/Animations/_FixedPistol/Crouch/M_Neutral_Crouch_%s_Pistol"), D.Clip) } });
 		}
 
 		FAssetRegistryModule& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
@@ -165,7 +165,7 @@ namespace
 	void MeasureLoopClips(const TArray<FString>& Args)
 	{
 		FAssetRegistryModule& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
-		for (const TCHAR* Folder : { TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/Walk"), TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/Crouch"), TEXT("/Game/UEFN_Mannequin/Animations/_FixedPistol/Run") })
+		for (const TCHAR* Folder : { TEXT("/Game/Fab/UEFN_Mannequin/Animations/_FixedPistol/Walk"), TEXT("/Game/Fab/UEFN_Mannequin/Animations/_FixedPistol/Crouch"), TEXT("/Game/Fab/UEFN_Mannequin/Animations/_FixedPistol/Run") })
 		{
 			TArray<FAssetData> Assets;
 			Registry.Get().GetAssetsByPath(Folder, Assets, false);
