@@ -22,7 +22,10 @@ public class ZeroAngle : ModuleRules
 			"PhysicsCore",
 			"UMG",
 			"Slate",
-			"SlateCore"
+			"SlateCore",
+			"AIModule", 
+			"NavigationSystem", 
+			"GameplayTasks"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] { "AssetRegistry", "AnimationCore" });
