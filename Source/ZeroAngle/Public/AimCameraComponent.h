@@ -53,4 +53,6 @@ private:
 	FVector CurrentOffset = FVector::ZeroVector;
 	bool bInitialized = false;
 	bool bHeadHidden = false;
+	// 어깨 방향(-1 왼쪽 ~ +1 오른쪽). 엄폐 중엔 바라보는 쪽 어깨로 부드럽게 넘어간다.
+	float ShoulderSign = 1.f;
 };
