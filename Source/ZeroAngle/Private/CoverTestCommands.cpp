@@ -383,7 +383,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs TestHighReadyCmd(
 		TEXT("za.TestHighReady"),
-		TEXT("하이 레디 자세와 팔 뻗기 확인. za.TestHighReady <0 서기|1 걷기|2 웅크리기|3 낮은 엄폐|4 벽 앞|5 조준 후 장전|6 낮은 엄폐에서 장전|7 높은 엄폐에서 장전|8 앉는 도중 장전|9 낮은 엄폐에 붙자마자 장전> [카메라 Yaw 오프셋]"),
+		TEXT("하이 레디 자세와 팔 뻗기 확인. za.TestHighReady <0 서기|1 걷기|2 웅크리기|3 낮은 엄폐|4 벽 앞|5 조준 후 장전|6 낮은 엄폐에서 장전|7 높은 엄폐에서 장전|8 앉는 도중 장전|9 낮은 엄폐에 붙자마자 장전|10/11 낮은 엄폐에서 D/A로 걷다 멈춤|12/13 높은 엄폐에서 D/A로 걷다 멈춤> [카메라 Yaw 오프셋]"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			World = CoverResolveWorld(World);
@@ -391,7 +391,7 @@ namespace
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			const float ViewYaw = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.f;
-			if (!Player || Case < 0 || Case > 9)
+			if (!Player || Case < 0 || Case > 13)
 			{
 				UE_LOG(LogTemp, Warning, TEXT("[Ready] PIE 플레이어가 없거나 케이스가 잘못됨"));
 				return;
@@ -419,7 +419,21 @@ namespace
 					Run->WallFaceX = Origin.X - Extent.X;
 				}
 			}
-			if (Case == 9)
+			if (Case >= 10)
+			{
+				// 엄폐에서 한쪽으로 걷다 멈춰 그쪽을 보는 대기 자세 (오른쪽을 보면 좌우 반전 클립)
+				if (AActor* Wall = FindTagged(World, Case >= 12 ? TEXT("CoverTest_High") : TEXT("CoverTest_Low")))
+					PlaceInFront(Player, Wall, 0.f, 60.f);
+				const float Side = (Case % 2 == 0) ? 1.f : -1.f;
+				Run->Phases.Add({ 1.2f, FVector2D(1, 0) });
+				Run->Phases.Add({ 0.3f, FVector2D::ZeroVector });
+				Run->Phases.Add({ 0.8f, FVector2D(0, Side) });
+				Run->Phases.Add({ 4.0f, FVector2D::ZeroVector, [](ATPSPlayer* P)
+				{
+					UE_LOG(LogTemp, Display, TEXT("[Ready] 멈춤 위치=%s Yaw=%.0f"), *P->GetActorLocation().ToString(), P->GetActorRotation().Yaw);
+				} });
+			}
+			else if (Case == 9)
 			{
 				// 낮은 엄폐에 붙자마자(다 앉기 전) 장전
 				if (AActor* Wall = FindTagged(World, TEXT("CoverTest_Low")))
