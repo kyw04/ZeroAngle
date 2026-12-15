@@ -596,14 +596,14 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs TestCoverTransitionCmd(
 		TEXT("za.TestCoverTransition"),
-		TEXT("엄폐 전환 클립 확인. za.TestCoverTransition <0 낮은 붙기|1 높은 붙기|2 낮은 떼기|3 높은 떼기|4 벽 앞 10cm 붙기|5 뒤에 상자 두고 떼기|6 낮은 엄폐 D로 걷고 멈춘 뒤 A(좌우 전환)|7 낮은 엄폐 A 뒤 D|8 높은 엄폐 D 뒤 A>"),
+		TEXT("엄폐 전환 클립 확인. za.TestCoverTransition <0 낮은 붙기|1 높은 붙기|2 낮은 떼기|3 높은 떼기|4 벽 앞 10cm 붙기|5 뒤에 상자 두고 떼기|6 낮은 엄폐 D로 걷고 멈춘 뒤 A(좌우 전환)|7 낮은 엄폐 A 뒤 D|8 높은 엄폐 D 뒤 A|9 낮은 엄폐 -Y 끝에서 A 2.5초(옆 벽으로 건너감)|10 같은 끝에서 A 0.2초(안 건너감)|11 옆 벽 없이 같은 끝에서 A 2.5초(안 건너감)>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
-			if (!Player || Case < 0 || Case > 8)
+			if (!Player || Case < 0 || Case > 11)
 			{
 				UE_LOG(LogTemp, Warning, TEXT("[Trans] PIE 플레이어가 없거나 케이스가 잘못됨"));
 				return;
@@ -625,6 +625,30 @@ namespace
 				// 멀리서 걸어와 붙고, 붙는 동안 D를 눌러 무시되는지 본다
 				PlaceInFront(Player, Wall, 0.f, 150.f);
 				Run->Phases = { { 1.2f, FVector2D(1, 0) }, { 2.5f, FVector2D(0, 1) }, { 0.5f, FVector2D(0, 0) } };
+			}
+			else if (Case >= 9)
+			{
+				// 낮은 벽의 -Y 끝에서 200cm 떨어진 곳에 같은 벽을 하나 더 세운다 (테스트가 끝나면 지운다). +Y 쪽엔 높은 엄폐물이 있다.
+				FVector Origin, Extent;
+				Wall->GetActorBounds(true, Origin, Extent);
+				const UStaticMeshComponent* WallMesh = Wall->FindComponentByClass<UStaticMeshComponent>();
+				AStaticMeshActor* Gap = WallMesh && Case != 11 ? World->SpawnActor<AStaticMeshActor>(WallMesh->GetComponentLocation() - FVector(0.f, Extent.Y * 2.f + 200.f, 0.f), WallMesh->GetComponentRotation()) : nullptr;
+				if (Gap)
+				{
+					Gap->SetMobility(EComponentMobility::Movable);
+					Gap->GetStaticMeshComponent()->SetStaticMesh(WallMesh->GetStaticMesh());
+					Gap->GetStaticMeshComponent()->SetWorldScale3D(WallMesh->GetComponentScale());
+					FVector GapOrigin, GapExtent;
+					Gap->GetActorBounds(true, GapOrigin, GapExtent);
+					UE_LOG(LogTemp, Display, TEXT("[Trans] 옆 벽: 원래 벽 중심=(%.0f,%.0f,%.0f) 크기=(%.0f,%.0f,%.0f), 새 벽 중심=(%.0f,%.0f,%.0f) 크기=(%.0f,%.0f,%.0f)"),
+						Origin.X, Origin.Y, Origin.Z, Extent.X, Extent.Y, Extent.Z, GapOrigin.X, GapOrigin.Y, GapOrigin.Z, GapExtent.X, GapExtent.Y, GapExtent.Z);
+					Gap->GetStaticMeshComponent()->SetCollisionProfileName(WallMesh->GetCollisionProfileName());
+					T->TempBox = Gap;
+				}
+				// -Y 끝에서 20cm 안쪽에 붙는다. 붙으면 +Y 쪽을 보므로 A를 처음 누르면 좌우 전환(0.94초)부터 하고, 계속 밀면 건너간다.
+				PlaceInFront(Player, Wall, -(Extent.Y - 20.f), 60.f);
+				const float Push = Case == 10 ? 0.2f : 2.5f;
+				Run->Phases = { { 0.8f, FVector2D(1, 0) }, { 2.2f, FVector2D(0, 0) }, { Push, FVector2D(0, -1) }, { 2.2f, FVector2D(0, 0) } };
 			}
 			else if (Case >= 6 && Case <= 8)
 			{
