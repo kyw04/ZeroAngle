@@ -720,6 +720,10 @@ void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
 	CoverPelvisTarget = CVarCoverLowPelvisHeight.GetValueOnGameThread();
 	CoverPelvisStrength = CVarCoverLowPelvisDrop.GetValueOnGameThread();
 	bCaptureTransitionPose = Anim->bCoverTransitioning;
+	CoverReloadAlpha = UpperPoseAnim ? FMath::SmoothStep(0.0f, 1.0f, Anim->CoverReloadUpperAlpha) : 0.0f;
+	ReloadAdditiveAnim = Anim->ReloadAdditiveSeq.Get();
+	ReloadAdditiveTime = Anim->ReloadAdditiveTime;
+	ReloadAdditiveWeight = Anim->ReloadAdditiveWeight;
 	FreezeSerial = Anim->PoseFreezeSerial;
 	FreezeYaw = Anim->PoseFreezeYaw;
 	FreezeAlpha = Anim->PoseFreezeAlpha;
@@ -755,6 +759,54 @@ void FPlayerAnimProxy::ApplyUpperBodyPose(FPoseContext& Output)
 			continue;
 		FTransform& Bone = Output.Pose[Index];
 		Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(), UpperPose[Index].GetRotation(), UpperAlpha).GetNormalized());
+	}
+}
+
+void FPlayerAnimProxy::ApplyCoverReloadUpperBody(FPoseContext& Output)
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	const int32 MeshIndex = Bones.GetReferenceSkeleton().FindBoneIndex(TEXT("spine_01"));
+	if (MeshIndex == INDEX_NONE)
+		return;
+	const FCompactPoseBoneIndex UpperRoot = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshIndex));
+	if (UpperRoot == INDEX_NONE)
+		return;
+
+	// 상체 바탕: 평소 권총 대기 자세(서기/앉기)
+	FCompactPose UpperPose;
+	UpperPose.SetBoneContainer(&Bones);
+	FBlendedCurve Curve;
+	Curve.InitFrom(Output.Curve);
+	UE::Anim::FStackAttributeContainer Attributes;
+	FAnimationPoseData PoseData(UpperPose, Curve, Attributes);
+	UpperPoseAnim->GetAnimationPose(PoseData, FAnimExtractContext(double(UpperPoseTime), false));
+
+	// 그 위에 장전 가산을 몽타주와 같은 위치·무게로 얹는다 (몽타주는 엄폐 클립 위에 얹혀 있어 상체가 낮게 나온다)
+	if (ReloadAdditiveAnim && ReloadAdditiveWeight > 0.0f)
+	{
+		FCompactPose AddPose;
+		AddPose.SetBoneContainer(&Bones);
+		AddPose.ResetToAdditiveIdentity();
+		FBlendedCurve AddCurve;
+		AddCurve.InitFrom(Output.Curve);
+		UE::Anim::FStackAttributeContainer AddAttributes;
+		FAnimationPoseData AddData(AddPose, AddCurve, AddAttributes);
+		ReloadAdditiveAnim->GetAnimationPose(AddData, FAnimExtractContext(double(ReloadAdditiveTime), false));
+		FAnimationRuntime::AccumulateAdditivePose(PoseData, AddData, ReloadAdditiveWeight, AAT_LocalSpaceBase);
+		UpperPose.NormalizeRotations();
+	}
+
+	// spine_01과 그 자식(허리 위·팔·머리) 로컬 회전만 바꾼다. 하체(골반·다리)는 엄폐 클립 그대로.
+	TArray<bool, TInlineAllocator<128>> bUpper;
+	bUpper.SetNumZeroed(Output.Pose.GetNumBones());
+	for (const FCompactPoseBoneIndex Index : Output.Pose.ForEachBoneIndex())
+	{
+		const FCompactPoseBoneIndex Parent = Bones.GetParentBoneIndex(Index);
+		bUpper[Index.GetInt()] = Index == UpperRoot || (Parent != INDEX_NONE && bUpper[Parent.GetInt()]);
+		if (!bUpper[Index.GetInt()])
+			continue;
+		FTransform& Bone = Output.Pose[Index];
+		Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(), UpperPose[Index].GetRotation(), CoverReloadAlpha).GetNormalized());
 	}
 }
 
@@ -826,6 +878,8 @@ bool FPlayerAnimProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* I
 		EvaluateAnimationNode_WithRoot(Output, InRootNode);
 	if (InRootNode == GetRootNode() && CoverPelvisAlpha > 0.0f && CoverPelvisStrength > 0.0f)
 		ApplyCoverPelvisDrop(Output);
+	if (InRootNode == GetRootNode() && CoverReloadAlpha > 0.0f && UpperPoseAnim)
+		ApplyCoverReloadUpperBody(Output);
 	if (InRootNode == GetRootNode() && UpperAlpha > 0.0f && UpperPoseAnim)
 		ApplyUpperBodyPose(Output);
 	if (InRootNode == GetRootNode() && bAimActive)
@@ -1200,9 +1254,11 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 			}
 		}
 	}
-	// 장전 중(장전 몽타주가 빠져나가는 동안 포함)에도 엄폐 클립 대신 평소 권총 자세를 쓴다. 엄폐 클립은 한 손으로 총을 낮게 들어
-	// 그 위에 장전 동작을 얹으면 손이 허리 아래로 내려간다. 평소 자세 위에서 팔을 뻗고 장전한다 (UpdateReadyPose).
+	// 엄폐 중 장전(장전 몽타주가 빠져나가는 동안 포함): 하체는 엄폐 클립을 그대로 쓰고, 상체만 평소 권총 자세 위에 장전 동작을 얹는다.
+	// 엄폐 클립은 한 손으로 총을 낮게 들어 그 위에 장전 동작을 얹으면 손이 허리 아래로 내려간다 (FPlayerAnimProxy::ApplyCoverReloadUpperBody).
 	bool bCoverReloading = false;
+	ReloadAdditiveSeq = nullptr;
+	ReloadAdditiveWeight = 0.0f;
 	if (bInCover)
 	{
 		const ATPSPlayer* ReloadPlayer = Cast<ATPSPlayer>(Character);
@@ -1212,10 +1268,26 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 		bCoverReloading = ReloadWeapons && ReloadWeapons->IsReloading();
 		if (ReloadData && ReloadData->ReloadMontage)
 			for (const FAnimMontageInstance* Instance : MontageInstances)
-				if (Instance && Instance->Montage == ReloadData->ReloadMontage && Instance->GetWeight() > 0.05f)
-					bCoverReloading = true;
+				if (Instance && Instance->Montage == ReloadData->ReloadMontage)
+				{
+					if (Instance->GetWeight() > 0.05f)
+						bCoverReloading = true;
+					// 몽타주의 가산 시퀀스와 재생 위치. 상체를 따로 만들 때 직접 얹는다.
+					const FSlotAnimationTrack* Track = Instance->Montage->SlotAnimTracks.Num() > 0 ? &Instance->Montage->SlotAnimTracks[0] : nullptr;
+					const FAnimSegment* Segment = Track && Track->AnimTrack.AnimSegments.Num() > 0 ? &Track->AnimTrack.AnimSegments[0] : nullptr;
+					if (Segment && Segment->GetAnimReference())
+					{
+						ReloadAdditiveSeq = Segment->GetAnimReference();
+						ReloadAdditiveTime = FMath::Clamp(Instance->GetPosition() - Segment->StartPos + Segment->AnimStartTime, 0.0f, ReloadAdditiveSeq->GetPlayLength());
+						ReloadAdditiveWeight = Instance->GetWeight();
+					}
+				}
 	}
-	bUsingCoverDatabase = bInCover && !bCoverPeeking && !bIsAiming && !bIsFalling && !bCoverReloading;
+	bUsingCoverDatabase = bInCover && !bCoverPeeking && !bIsAiming && !bIsFalling;
+	{
+		const bool bSplit = bUsingCoverDatabase && bCoverReloading && !bCoverTransitioning;
+		CoverReloadUpperAlpha = FMath::FInterpConstantTo(CoverReloadUpperAlpha, bSplit ? 1.0f : 0.0f, DeltaSeconds, 1.0f / 0.2f);
+	}
 	// 낮은 엄폐에서 걸을 때 몸이 올라오지 않게 골반을 내린다 (FPlayerAnimProxy::ApplyCoverPelvisDrop). 내다보기·조준 중에는 끈다.
 	{
 		const bool bWantPelvisDrop = bInCover && CoverHeight == ECoverHeight::Low && !bCoverPeeking && !bIsAiming && !bIsFalling && !bCoverTransitioning;

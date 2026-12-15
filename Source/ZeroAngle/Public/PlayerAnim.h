@@ -36,6 +36,11 @@ struct FPlayerAnimProxy : public FAnimInstanceProxy
 	float UpperPoseTime = 0.0f;
 	float UpperAlpha = 0.0f;
 	bool bCrouching = false;	// 앉은 자세면 척추 좌우 보정을 상체 축으로 건다
+	// 엄폐 중 장전: 하체는 엄폐 클립 그대로 두고 상체(spine_01부터 위)만 평소 권총 대기 자세 + 장전 가산으로 바꾼다
+	float CoverReloadAlpha = 0.0f;
+	const class UAnimSequenceBase* ReloadAdditiveAnim = nullptr;
+	float ReloadAdditiveTime = 0.0f;
+	float ReloadAdditiveWeight = 0.0f;
 	// 하이 레디: 조준하지 않을 때 총을 오른쪽 어깨 앞에 세운다. ExtendAlpha 1이면 조준 자세(팔 뻗음).
 	float ReadyAlpha = 0.0f;
 	float ExtendAlpha = 1.0f;
@@ -65,6 +70,7 @@ protected:
 private:
 	void SolveAimSpine(FPoseContext& Output);
 	void ApplyUpperBodyPose(FPoseContext& Output);
+	void ApplyCoverReloadUpperBody(FPoseContext& Output);
 	void ApplyReadyPose(FPoseContext& Output);
 	void ApplyCoverPelvisDrop(FPoseContext& Output);
 	void ApplyPoseFreeze(FPoseContext& Output);
@@ -339,5 +345,11 @@ private:
 	TObjectPtr<UAnimSequenceBase> UpperPoseCrouch;
 	float UpperPoseTime = 0.0f;
 	float UpperBodyAlpha = 0.0f;
+	// 엄폐 중 장전 상체 나누기 (FPlayerAnimProxy::ApplyCoverReloadUpperBody)
+	float CoverReloadUpperAlpha = 0.0f;
+	UPROPERTY(Transient)
+	TObjectPtr<const UAnimSequenceBase> ReloadAdditiveSeq;
+	float ReloadAdditiveTime = 0.0f;
+	float ReloadAdditiveWeight = 0.0f;
 	const FStructProperty* MotionMatchingNodeProperty = nullptr;
 };
