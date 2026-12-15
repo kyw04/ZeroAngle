@@ -620,19 +620,19 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs TestCoverTransitionCmd(
 		TEXT("za.TestCoverTransition"),
-		TEXT("엄폐 전환 클립 확인. za.TestCoverTransition <0 낮은 붙기|1 높은 붙기|2 낮은 떼기|3 높은 떼기|4 벽 앞 10cm 붙기|5 뒤에 상자 두고 떼기|6 낮은 엄폐 D로 걷고 멈춘 뒤 A(좌우 전환)|7 낮은 엄폐 A 뒤 D|8 높은 엄폐 D 뒤 A|9 낮은 엄폐 -Y 끝에서 A 2.5초(옆 벽으로 건너감)|10 같은 끝에서 A 0.2초(안 건너감)|11 옆 벽 없이 같은 끝에서 A 2.5초(안 건너감)|12 낮은 엄폐에서 D로 걸으며 장전|13 엄폐 밖에서 옆으로 걸으며 장전|14 13과 같은데 장전 없이(비교용)|15 낮은 엄폐 6m 앞에서 W로 달려가 붙기(속도 줄이기)|16 높은 엄폐에서 D로 걸으며 장전|17 낮은 엄폐에서 조준했다 풀기|18 높은 엄폐 끝에서 조준했다 풀기|19 18인데 푼 뒤 0.15초에 다시 조준|20 17인데 푼 뒤 0.15초에 다시 조준>"),
+		TEXT("엄폐 전환 클립 확인. za.TestCoverTransition <0 낮은 붙기|1 높은 붙기|2 낮은 떼기|3 높은 떼기|4 벽 앞 10cm 붙기|5 뒤에 상자 두고 떼기|6 낮은 엄폐 D로 걷고 멈춘 뒤 A(좌우 전환)|7 낮은 엄폐 A 뒤 D|8 높은 엄폐 D 뒤 A|9 낮은 엄폐 -Y 끝에서 A 2.5초(옆 벽으로 건너감)|10 같은 끝에서 A 0.2초(안 건너감)|11 옆 벽 없이 같은 끝에서 A 2.5초(안 건너감)|12 낮은 엄폐에서 D로 걸으며 장전|13 엄폐 밖에서 옆으로 걸으며 장전|14 13과 같은데 장전 없이(비교용)|15 낮은 엄폐 6m 앞에서 W로 달려가 붙기(속도 줄이기)|16 높은 엄폐에서 D로 걸으며 장전|17 낮은 엄폐에서 조준했다 풀기|18 높은 엄폐 끝에서 조준했다 풀기|19 18인데 푼 뒤 0.15초에 다시 조준|20 17인데 푼 뒤 0.15초에 다시 조준|21 낮은 엄폐 좌우 전환 시작 0.25초에 우클릭(75%에 조준돼야)|22 좌우 전환 0.8초에 우클릭(바로 조준)|23 높은 엄폐 끝에서 벽 쪽으로 45도 비스듬히 조준|24 반대쪽으로 45도|25 반대쪽으로 30도>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
-			if (!Player || Case < 0 || Case > 20)
+			if (!Player || Case < 0 || Case > 25)
 			{
 				UE_LOG(LogTemp, Warning, TEXT("[Trans] PIE 플레이어가 없거나 케이스가 잘못됨"));
 				return;
 			}
-			const bool bHigh = Case == 1 || Case == 3 || Case == 8 || Case == 16 || Case == 18 || Case == 19;
+			const bool bHigh = Case == 1 || Case == 3 || Case == 8 || Case == 16 || Case == 18 || Case == 19 || Case == 23 || Case == 24 || Case == 25;
 			AActor* Wall = FindTagged(World, bHigh ? TEXT("CoverTest_High") : TEXT("CoverTest_Low"));
 			if (!Wall)
 			{
@@ -650,22 +650,36 @@ namespace
 				PlaceInFront(Player, Wall, 0.f, 150.f);
 				Run->Phases = { { 1.2f, FVector2D(1, 0) }, { 2.5f, FVector2D(0, 1) }, { 0.5f, FVector2D(0, 0) } };
 			}
-			else if (Case >= 17 && Case <= 20)
+			else if ((Case >= 17 && Case <= 20) || Case >= 23)
 			{
+				const float AimYaw = Case == 23 ? 45.f : Case == 24 ? -45.f : Case == 25 ? -30.f : 0.f;
 				// 붙고, 우클릭으로 조준(벽 쪽으로 돈다)했다가 떼고 돌아오는 동안 발이 미끄러지는지 본다
 				FVector Origin, Extent;
 				Wall->GetActorBounds(true, Origin, Extent);
 				PlaceInFront(Player, Wall, bHigh ? Extent.Y - 30.f : 0.f, 60.f);
 				Run->Phases = { { 0.8f, FVector2D(1, 0) }, { 2.0f, FVector2D(0, 0) },
-					{ 1.2f, FVector2D(0, 0), [](ATPSPlayer* P) { if (AController* Ctl = P->GetController()) Ctl->SetControlRotation(FRotator(0.f, P->GetActorRotation().Yaw + 180.f, 0.f)); P->GetWeaponComp()->PressAim(); } },
+					{ 1.2f, FVector2D(0, 0), [AimYaw](ATPSPlayer* P) { if (AController* Ctl = P->GetController()) Ctl->SetControlRotation(FRotator(0.f, P->GetActorRotation().Yaw + 180.f + AimYaw, 0.f)); P->GetWeaponComp()->PressAim(); } },
 					{ 2.0f, FVector2D(0, 0), [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); } } };
 				// 돌아오는 도중 다시 조준: 돌기를 끊고 바로 조준해야 하고 엄폐가 풀리면 안 된다
-				if (Case >= 19)
+				if (Case == 19 || Case == 20)
 				{
 					Run->Phases[3].Duration = 0.15f;
 					Run->Phases.Add({ 1.0f, FVector2D(0, 0), [](ATPSPlayer* P) { P->GetWeaponComp()->PressAim(); } });
 					Run->Phases.Add({ 2.0f, FVector2D(0, 0), [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); } });
 				}
+			}
+			else if (Case == 21 || Case == 22)
+			{
+				// 붙고 D로 걸어 오른쪽을 보게 한 뒤 A로 좌우 전환(0.94초). 전환 중 우클릭: 75% 전엔 기다렸다 조준, 뒤엔 바로 조준.
+				PlaceInFront(Player, Wall, 0.f, 60.f);
+				auto Press = [](ATPSPlayer* P) { P->GetWeaponComp()->PressAim(); };
+				auto Release = [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); };
+				if (Case == 21)
+					Run->Phases = { { 0.8f, FVector2D(1, 0) }, { 2.2f, FVector2D(0, 0) }, { 0.5f, FVector2D(0, 1) }, { 0.6f, FVector2D(0, 0) },
+						{ 0.15f, FVector2D(0, -1) }, { 0.1f, FVector2D(0, 0) }, { 1.5f, FVector2D(0, 0), Press }, { 1.0f, FVector2D(0, 0), Release } };
+				else
+					Run->Phases = { { 0.8f, FVector2D(1, 0) }, { 2.2f, FVector2D(0, 0) }, { 0.5f, FVector2D(0, 1) }, { 0.6f, FVector2D(0, 0) },
+						{ 0.15f, FVector2D(0, -1) }, { 0.65f, FVector2D(0, 0) }, { 1.5f, FVector2D(0, 0), Press }, { 1.0f, FVector2D(0, 0), Release } };
 			}
 			else if (Case == 15)
 			{
