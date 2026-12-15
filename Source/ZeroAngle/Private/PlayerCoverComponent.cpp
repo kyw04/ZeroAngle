@@ -298,8 +298,20 @@ void UPlayerCoverComponent::UpdateCoverTick(float DeltaTime)
 	// 전환 중엔 벽 정보·내밀기·회전을 그대로 두고 클립을 따라 옮기기만 한다
 	if (IsTransitioning())
 	{
-		const UPlayerWeaponComponent* Weapon = Me->GetWeaponComp();
-		if (TransKind == ECoverTransition::AimReturn && Weapon && Weapon->GetAimState() != EAimState::None)
+		UPlayerWeaponComponent* Weapon = Me->GetWeaponComp();
+		if (IsTurnLateEnough())
+		{
+			// 좌우 전환이 거의 끝났으면 카메라 어깨(조준점)를 먼저 새 쪽으로 옮기고, 눌러 둔 우클릭이 있으면 조준한다
+			Facing = TransEndFacing;
+			if (Weapon)
+				Weapon->RetryPendingAim();
+		}
+		if (IsTurnLateEnough() && Weapon && Weapon->GetAimState() != EAimState::None)
+		{
+			// 남은 부분은 자세 붙잡기로 섞으며 끝내고, 이번 프레임에 바로 내민다
+			FinishTransition();
+		}
+		else if (TransKind == ECoverTransition::AimReturn && Weapon && Weapon->GetAimState() != EAimState::None)
 		{
 			// 돌아오던 도중이라 아직 벽 옆으로 덜 돌아왔다. 다시 내밀 때 기준 위치는 원래 자리(돌아가던 목표)를 그대로 쓴다.
 			// 지금 자리를 기준으로 잡으면 다음에 풀 때 벽 밖 어중간한 곳으로 돌아가 엄폐가 풀린다.
@@ -318,6 +330,7 @@ void UPlayerCoverComponent::UpdateCoverTick(float DeltaTime)
 
 	UpdatePeek();
 	bKeepPeekBase = false;
+	UpdatePeekClearance(DeltaTime);
 	// 조준을 풀며 돌아오기 클립을 틀었으면 이번 프레임은 벽을 다시 재지 않는다 (높은 엄폐 끝에선 아직 벽 밖이라 엄폐가 풀린다)
 	if (!bInCover || IsTransitioning())
 		return;
@@ -366,6 +379,7 @@ void UPlayerCoverComponent::UpdatePeek()
 			Facing = bRight ? ECoverSide::Right : ECoverSide::Left;
 			if (!bKeepPeekBase)
 				PeekBase = Me->GetActorLocation();
+			PeekExtra = 0.f;
 			PeekOffset = FCoverMath::WallRight(Info.WallNormal) * (bRight ? 1.f : -1.f) * PeekSideDistance;
 			StartBlend(EBlend::Peek, PeekBase + PeekOffset, PeekBlendTime);
 		}
@@ -626,9 +640,47 @@ bool UPlayerCoverComponent::TryTurnCorner(ECoverSide Side)
 bool UPlayerCoverComponent::CanAimNow() const
 {
 	// 조준 후 돌아오는 중엔 다시 조준하면 돌기를 끊고 바로 조준한다
+	// 좌우 전환은 거의 다 돈 뒤(TurnAimAllowAt)부터 조준할 수 있다. 누르면 남은 부분을 끊고 조준한다.
 	if (IsTransitioning())
-		return TransKind == ECoverTransition::AimReturn;
+		return TransKind == ECoverTransition::AimReturn || (IsTurnLateEnough() && FCoverMath::CanAim(Info));
 	return !bInCover || bPeeking || FCoverMath::CanAim(Info);
+}
+
+void UPlayerCoverComponent::UpdatePeekClearance(float DeltaTime)
+{
+	bPeekClearing = false;
+	if (!bInCover || !bPeeking || PeekHeight != ECoverHeight::High || BlendKind != EBlend::None || IsTransitioning())
+		return;
+	const UPlayerWeaponComponent* Weapon = Me->GetWeaponComp();
+	if (!Weapon || PeekExtra >= PeekMaxExtraDistance)
+		return;
+	// 몸이 조준 방향으로 다 돌기 전엔 총이 돌면서 벽을 스치므로 보지 않는다 (다 돈 뒤 걸리는 것만 본다)
+	const AController* Ctl = Me->GetController();
+	if (!Ctl || FMath::Abs(FMath::FindDeltaAngleDegrees(Me->GetActorRotation().Yaw, Ctl->GetControlRotation().Yaw)) > 15.f)
+		return;
+	if (!Weapon->IsMuzzleBlocked(PeekBlockCheckDistance))
+		return;
+	// 총이 벽 모서리에 걸린다: 내민 쪽으로 조금씩 더 나간다 (막히는 게 없어질 때까지, 최대 PeekMaxExtraDistance)
+	const FVector Dir = FVector(PeekOffset.X, PeekOffset.Y, 0.f).GetSafeNormal();
+	if (Dir.IsNearlyZero())
+		return;
+	const float Step = FMath::Min(PeekExtraSpeed * DeltaTime, PeekMaxExtraDistance - PeekExtra);
+	FHitResult Hit;
+	Me->SetActorLocation(Me->GetActorLocation() + Dir * Step, true, &Hit);
+	if (Hit.bBlockingHit)
+	{
+		// 옆에 다른 게 있어 더 못 나간다
+		PeekExtra = PeekMaxExtraDistance;
+		return;
+	}
+	PeekExtra += Step;
+	bPeekClearing = true;
+	UE_LOG(LogTemp, Verbose, TEXT("[Cover] 총이 벽에 걸려 더 나간다 (더 나간 거리 %.0fcm)"), PeekExtra);
+}
+
+bool UPlayerCoverComponent::IsTurnLateEnough() const
+{
+	return TransKind == ECoverTransition::Turn && TransTime >= TransCurve.Duration * TurnAimAllowAt;
 }
 
 bool UPlayerCoverComponent::CanToggleCrouch() const

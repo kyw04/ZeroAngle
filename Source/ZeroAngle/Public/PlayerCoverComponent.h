@@ -57,6 +57,8 @@ public:
 
 	// 지금 조준을 시작해도 되는지. 엄폐 밖이면 항상 true.
 	bool CanAimNow() const;
+	// 총이 벽에 걸려 몸을 더 내미는 중 (쏘기를 잠깐 미룬다)
+	bool IsPeekClearing() const { return bPeekClearing; }
 
 	// 엄폐 중 전력질주 입력. 엄폐를 풀었으면 true(그대로 달린다), 벽 쪽·무입력이라 무시하면 false.
 	bool HandleSprintPressed();
@@ -86,6 +88,15 @@ public:
 	// 높은 엄폐 끝에서 옆으로 내미는 거리
 	UPROPERTY(EditAnywhere, Category = Cover)
 	float PeekSideDistance = 50.f;
+	// 내민 뒤에도 총구에서 화면 가운데 쪽으로 이 거리 안에 벽이 걸리면 더 나간다
+	UPROPERTY(EditAnywhere, Category = "Cover")
+	float PeekBlockCheckDistance = 100.f;
+	// 총이 걸려 더 나갈 수 있는 최대 거리 (벽 쪽으로 30도면 약 40cm, 45도면 약 75cm 필요)
+	UPROPERTY(EditAnywhere, Category = "Cover")
+	float PeekMaxExtraDistance = 80.f;
+	// 더 나가는 속도 (cm/s)
+	UPROPERTY(EditAnywhere, Category = "Cover")
+	float PeekExtraSpeed = 300.f;
 	// 붙을 때 캡슐 표면과 벽 사이 간격
 	UPROPERTY(EditAnywhere, Category = Cover)
 	float WallGap = 2.f;
@@ -163,6 +174,9 @@ public:
 	// 조준 후 돌아오는 클립 재생 속도 (1.5면 앉기 0.6초, 서기 0.8초에 돌아온다)
 	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
 	float AimReturnPlayRate = 1.5f;
+	// 좌우 전환 클립이 이 비율만큼 지나면 카메라 어깨를 새 쪽으로 옮기고 조준할 수 있게 한다
+	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
+	float TurnAimAllowAt = 0.75f;
 	// 클립의 몸 방향이 이 비율만큼 돌면 돌기가 끝난 것으로 보고 거기까지만 쓴다 (뒤는 서서 쉬는 부분)
 	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
 	float AimReturnTurnDone = 0.95f;
@@ -198,6 +212,10 @@ private:
 		float ClipEnd = -1.f, float PlayRate = 1.f, bool bYawFromClip = false);
 	// 조준을 풀 때 제자리 180도 돌기 클립으로 벽을 다시 등진다. 못 틀면 false (호출자가 예전처럼 처리)
 	bool StartAimReturn(const FVector& Target);
+	// 좌우 전환이 TurnAimAllowAt만큼 지났나 (조준·카메라 어깨 전환 허용)
+	bool IsTurnLateEnough() const;
+	// 높은 엄폐 끝에서 내민 동안 총이 벽에 걸리면 더 나간다
+	void UpdatePeekClearance(float DeltaTime);
 	void TickTransition(float DeltaTime);
 	void FinishTransition();
 	// 엄폐가 갑자기 풀릴 때(추락 등) 전환을 멈춘다
@@ -236,6 +254,9 @@ private:
 	FVector PeekBase = FVector::ZeroVector;
 	// 조준 후 돌아오기를 다시 조준해 끊었으면 이번 내밀기는 PeekBase를 새로 잡지 않는다
 	bool bKeepPeekBase = false;
+	// 총이 벽에 걸려 PeekSideDistance보다 더 나간 거리
+	float PeekExtra = 0.f;
+	bool bPeekClearing = false;
 	FVector PeekOffset = FVector::ZeroVector;
 
 	// 위치 보간 (수평만, 높이는 웅크리기가 정한다)

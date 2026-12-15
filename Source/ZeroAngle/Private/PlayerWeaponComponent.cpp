@@ -188,8 +188,13 @@ void UPlayerWeaponComponent::AimPressed()
 	if (const UPlayerCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr)
 	{
 		if (!Cover->CanAimNow())
+		{
+			// 전환 클립 중이면 눌린 걸 기억해 둔다. 조준할 수 있게 되면(좌우 전환 75%) 엄폐 컴포넌트가 다시 누른다.
+			bAimPressPending = Cover->IsTransitioning();
 			return;
+		}
 	}
+	bAimPressPending = false;
 	CancelSprint();
 	AimPressTime = GetWorld()->GetTimeSeconds();
 	SetAimState(AimResolver.OnPressed(AimState));
@@ -197,6 +202,7 @@ void UPlayerWeaponComponent::AimPressed()
 
 void UPlayerWeaponComponent::AimReleased()
 {
+	bAimPressPending = false;
 	const float Held = static_cast<float>(GetWorld()->GetTimeSeconds() - AimPressTime);
 	SetAimState(AimResolver.OnReleased(AimState, Held));
 }
@@ -243,6 +249,39 @@ void UPlayerWeaponComponent::BeginPlay()
 AWeapon* UPlayerWeaponComponent::GetCurrentWeapon() const
 {
 	return Weapons.IsValidIndex(CurrentSlot) ? Weapons[CurrentSlot].Get() : nullptr;
+}
+
+bool UPlayerWeaponComponent::IsMuzzleBlocked(float NearDist) const
+{
+	const AWeapon* W = GetCurrentWeapon();
+	if (!Me || !W || !Me->GetCamera() || !GetWorld())
+		return false;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(MuzzleBlock), true);
+	Params.AddIgnoredActor(Me);
+	for (const AWeapon* X : Weapons)
+		Params.AddIgnoredActor(X);
+	// 화면 가운데가 가리키는 곳 (쏠 때와 같은 방법)
+	const FVector CamLoc = Me->GetCamera()->GetComponentLocation();
+	const FVector CamEnd = CamLoc + Me->GetCamera()->GetForwardVector() * 10000.f;
+	FHitResult Hit;
+	const FVector Target = GetWorld()->LineTraceSingleByChannel(Hit, CamLoc, CamEnd, ECC_Visibility, Params) ? FVector(Hit.ImpactPoint) : CamEnd;
+	const FVector Muzzle = W->GetMuzzleTransform().GetLocation();
+	// 총구가 벽 속에 들어가 있으면 총구에서 시작한 선은 벽을 못 맞힌다. 어깨에서 총구까지도 본다.
+	const FVector Shoulder = Me->GetMesh()->GetSocketLocation(TEXT("upperarm_r"));
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Shoulder, Muzzle, ECC_Visibility, Params))
+	{
+		UE_LOG(LogTemp, Verbose, TEXT("[Weapon] 총 막힘: 어깨→총구 %s (어깨에서 %.0fcm)"), *GetNameSafe(Hit.GetActor()), Hit.Distance);
+		return true;
+	}
+	// 겨눈 곳이 가까우면(벽 자체를 겨눔) 막힌 게 아니다
+	if (FVector::Dist(Muzzle, Target) <= NearDist + 20.f)
+		return false;
+	const FVector End = Muzzle + (Target - Muzzle).GetSafeNormal() * NearDist;
+	if (!GetWorld()->LineTraceSingleByChannel(Hit, Muzzle, End, ECC_Visibility, Params))
+		return false;
+	UE_LOG(LogTemp, Verbose, TEXT("[Weapon] 총 막힘: 총구→조준점 %s (총구에서 %.0fcm, 조준점까지 %.0fcm) 총구=(%.0f,%.0f,%.0f)"), *GetNameSafe(Hit.GetActor()), Hit.Distance,
+		FVector::Dist(Muzzle, Target), Muzzle.X, Muzzle.Y, Muzzle.Z);
+	return true;
 }
 
 void UPlayerWeaponComponent::EquipSlot(int32 Index)
@@ -561,6 +600,15 @@ void UPlayerWeaponComponent::TryFire()
 	if (!PrepareHipShot())
 	{
 		return;
+	}
+	// 엄폐 끝에서 총이 벽에 걸려 몸을 더 내미는 중이면 다 나간 뒤에 쏜다
+	if (const UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	{
+		if (Cover->IsPeekClearing())
+		{
+			bHipFireQueued = true;
+			return;
+		}
 	}
 	// 하이 레디에서 팔을 다 뻗은 뒤에만 쏜다 (벽 앞이면 허용된 만큼 뻗은 것이 다 뻗은 것). 안 됐으면 기다렸다가 쏜다.
 	if (const UPlayerAnim* ArmAnim = Me->GetMesh() ? Cast<UPlayerAnim>(Me->GetMesh()->GetAnimInstance()) : nullptr)

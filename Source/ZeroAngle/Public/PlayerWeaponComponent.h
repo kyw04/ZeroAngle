@@ -59,6 +59,8 @@ public:
 
 	UFUNCTION(BlueprintPure)
 	AWeapon* GetCurrentWeapon() const;
+	// 화면 가운데를 향해 총구에서 쏘면 NearDist 안에서 벽 같은 데 막히나 (엄폐 끝에서 총이 벽에 걸렸는지)
+	bool IsMuzzleBlocked(float NearDist) const;
 
 	UFUNCTION(BlueprintCallable)
 	void EquipSlot(int32 Index);
@@ -107,6 +109,8 @@ public:
 	// 테스트용: 우클릭 누름/뗌과 같은 경로 (엄폐 조준 제한 포함)
 	void PressAim() { AimPressed(); }
 	void ReleaseAim() { AimReleased(); }
+	// 전환 중이라 막혔던 우클릭을 아직 누르고 있으면 다시 눌러 조준한다
+	void RetryPendingAim() { if (bAimPressPending) AimPressed(); }
 
 protected:
 	// 표면별 탄착 효과
@@ -194,4 +198,6 @@ private:
 	bool bDebugAimApplied = false;
 	FAimInputResolver AimResolver;
 	double AimPressTime = 0.0;
+	// 전환 중 우클릭이 막혔고 아직 떼지 않았다
+	bool bAimPressPending = false;
 };
