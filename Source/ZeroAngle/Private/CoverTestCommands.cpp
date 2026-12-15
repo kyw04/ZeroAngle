@@ -605,19 +605,19 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs TestCoverTransitionCmd(
 		TEXT("za.TestCoverTransition"),
-		TEXT("엄폐 전환 클립 확인. za.TestCoverTransition <0 낮은 붙기|1 높은 붙기|2 낮은 떼기|3 높은 떼기|4 벽 앞 10cm 붙기|5 뒤에 상자 두고 떼기|6 낮은 엄폐 D로 걷고 멈춘 뒤 A(좌우 전환)|7 낮은 엄폐 A 뒤 D|8 높은 엄폐 D 뒤 A|9 낮은 엄폐 -Y 끝에서 A 2.5초(옆 벽으로 건너감)|10 같은 끝에서 A 0.2초(안 건너감)|11 옆 벽 없이 같은 끝에서 A 2.5초(안 건너감)|12 낮은 엄폐에서 D로 걸으며 장전|13 엄폐 밖에서 옆으로 걸으며 장전|14 13과 같은데 장전 없이(비교용)|15 낮은 엄폐 6m 앞에서 W로 달려가 붙기(속도 줄이기)>"),
+		TEXT("엄폐 전환 클립 확인. za.TestCoverTransition <0 낮은 붙기|1 높은 붙기|2 낮은 떼기|3 높은 떼기|4 벽 앞 10cm 붙기|5 뒤에 상자 두고 떼기|6 낮은 엄폐 D로 걷고 멈춘 뒤 A(좌우 전환)|7 낮은 엄폐 A 뒤 D|8 높은 엄폐 D 뒤 A|9 낮은 엄폐 -Y 끝에서 A 2.5초(옆 벽으로 건너감)|10 같은 끝에서 A 0.2초(안 건너감)|11 옆 벽 없이 같은 끝에서 A 2.5초(안 건너감)|12 낮은 엄폐에서 D로 걸으며 장전|13 엄폐 밖에서 옆으로 걸으며 장전|14 13과 같은데 장전 없이(비교용)|15 낮은 엄폐 6m 앞에서 W로 달려가 붙기(속도 줄이기)|16 높은 엄폐에서 D로 걸으며 장전>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
-			if (!Player || Case < 0 || Case > 15)
+			if (!Player || Case < 0 || Case > 16)
 			{
 				UE_LOG(LogTemp, Warning, TEXT("[Trans] PIE 플레이어가 없거나 케이스가 잘못됨"));
 				return;
 			}
-			const bool bHigh = Case == 1 || Case == 3 || Case == 8;
+			const bool bHigh = Case == 1 || Case == 3 || Case == 8 || Case == 16;
 			AActor* Wall = FindTagged(World, bHigh ? TEXT("CoverTest_High") : TEXT("CoverTest_Low"));
 			if (!Wall)
 			{
@@ -640,7 +640,7 @@ namespace
 				PlaceInFront(Player, Wall, 0.f, 600.f);
 				Run->Phases = { { 3.5f, FVector2D(1, 0) }, { 1.5f, FVector2D(0, 0) } };
 			}
-			else if (Case >= 12)
+			else if (Case >= 12 && Case != 15)
 			{
 				// 탄을 줄여 두고 걷기 시작할 때 장전한다. [CoverAnim] 로그로 고른 클립을 본다.
 				auto StartReload = [](ATPSPlayer* P)
@@ -653,7 +653,7 @@ namespace
 						UE_LOG(LogTemp, Display, TEXT("[Trans] 장전 시작 Reloading=%d"), W->IsReloading() ? 1 : 0);
 					}
 				};
-				if (Case == 12)
+				if (Case == 12 || Case == 16)
 				{
 					PlaceInFront(Player, Wall, 0.f, 60.f);
 					Run->Phases = { { 0.8f, FVector2D(1, 0) }, { 2.2f, FVector2D(0, 0) }, { 2.5f, FVector2D(0, 1), StartReload }, { 0.5f, FVector2D(0, 0) } };
