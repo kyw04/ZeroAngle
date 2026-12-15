@@ -13,7 +13,9 @@
 #include "EnemyWeaponComponent.h"
 #include "PatrolRouteComponent.h"
 #include "Engine/DamageEvents.h"
+#include "Camera/CameraComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/SpringArmComponent.h"
 
 AEnemy::AEnemy()
 {
@@ -21,14 +23,17 @@ AEnemy::AEnemy()
 
 	Tags.Add(EnemyAI::EnemyTag);
 
+	AutoPossessPlayer = EAutoReceiveInput::Disabled;
 	AIControllerClass = AAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 
-	bUseControllerRotationYaw = false;
-	UCharacterMovementComponent* Movement = GetCharacterMovement();
-	Movement->bOrientRotationToMovement = true;
-	Movement->RotationRate = FRotator(0.f, 540.f, 0.f);
-	Movement->bUseRVOAvoidance = true;	// 적끼리 겹침 방지
+	// 몸 회전·속도는 플레이어와 같은 이동 컴포넌트(PlayerMoveComponent)가 정한다
+	GetCharacterMovement()->bUseRVOAvoidance = true;
+
+	// 적은 카메라를 쓰지 않는다
+	GetSpringArm()->PrimaryComponentTick.bStartWithTickEnabled = false;
+	GetCamera()->PrimaryComponentTick.bStartWithTickEnabled = false;
+	GetCamera()->SetAutoActivate(false);	// 적끼리 겹침 방지
 
 	// 이름 "EnemyFSM" 유지 (기존 코드 호환)
 	FSM = CreateDefaultSubobject<UEnemyFSM>(TEXT("EnemyFSM"));
@@ -40,6 +45,12 @@ AEnemy::AEnemy()
 	Stagger = CreateDefaultSubobject<UEnemyStaggerComponent>(TEXT("Stagger"));
 	Weapon = CreateDefaultSubobject<UEnemyWeaponComponent>(TEXT("Weapon"));
 	CombatPosition = CreateDefaultSubobject<UEnemyCombatPositionComponent>(TEXT("CombatPosition"));
+}
+
+void AEnemy::GetAimView(FVector& OutLoc, FVector& OutDir) const
+{
+	OutLoc = GetMesh() ? GetMesh()->GetSocketLocation(TEXT("head")) : GetPawnViewLocation();
+	OutDir = GetControlRotation().Vector();
 }
 
 float AEnemy::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent,

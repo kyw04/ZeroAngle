@@ -4,7 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "EnemyFSM.h"
-#include "GameFramework/Character.h"
+#include "TPSPlayer.h"
 #include "Enemy.generated.h"
 
 class UEnemyNavigatorComponent;
@@ -16,9 +16,10 @@ class UEnemyWeaponComponent;
 class UEnemyCombatPositionComponent;
 class UPatrolRouteComponent;
 
-/** 조립만 담당: 컴포넌트 생성 + 데미지 입력을 체력/저지력으로 전달 */
+/** 조립만 담당: 컴포넌트 생성 + 데미지 입력을 체력/저지력으로 전달.
+ *  몸(이동·엄폐·무기·애니메이션)은 플레이어와 같은 ATPSPlayer를 쓰고, AI 컴포넌트가 그 몸을 조종한다. */
 UCLASS()
-class ZEROANGLE_API AEnemy : public ACharacter
+class ZEROANGLE_API AEnemy : public ATPSPlayer
 {
 	GENERATED_BODY()
 
@@ -27,6 +28,9 @@ public:
 
 	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent,
 							 AController* EventInstigator, AActor* DamageCauser) override;
+
+	// 적은 카메라가 없다: 머리에서 컨트롤 회전(AI가 보는 방향) 쪽으로 본다
+	virtual void GetAimView(FVector& OutLoc, FVector& OutDir) const override;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
 	TObjectPtr<UEnemyFSM> FSM;
