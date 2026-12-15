@@ -536,6 +536,63 @@ namespace
 		}
 	}
 
+	// za.CoverClipTurn <이름 일부...>: 이름이 맞는 엄폐 클립을 0.05초마다 샘플해 몸 방향(양 허벅지를 잇는 선의 수평 방향)과
+	// 골반·발 위치를 로그로 남긴다. 붙기 클립에서 몸을 돌리기 시작하는 시점을 찾는 데 쓴다.
+	void CoverClipTurn(const TArray<FString>& Args)
+	{
+		FAssetRegistryModule& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
+		TArray<FAssetData> Assets;
+		Registry.Get().GetAssetsByClass(UAnimSequence::StaticClass()->GetClassPathName(), Assets);
+		for (const FAssetData& Asset : Assets)
+		{
+			const FString Name = Asset.AssetName.ToString();
+			bool bMatch = false;
+			for (const FString& A : Args)
+				bMatch |= Name == A;
+			if (!bMatch)
+				continue;
+			const UAnimSequence* Seq = Cast<UAnimSequence>(Asset.GetAsset());
+			if (!Seq || !Seq->GetSkeleton())
+				continue;
+			const FReferenceSkeleton& Ref = Seq->GetSkeleton()->GetReferenceSkeleton();
+			const double Len = Seq->GetPlayLength();
+			UE_LOG(LogTemp, Display, TEXT("[ClipTurn] %s len=%.2f"), *Name, Len);
+			for (double T = 0.0; T <= Len + 1e-3; T += 0.05)
+			{
+				const double TT = FMath::Min(T, Len);
+				auto CompSpace = [&](const TCHAR* Bone) -> FVector
+				{
+					int32 Idx = Ref.FindBoneIndex(Bone);
+					FTransform Acc = FTransform::Identity;
+					while (Idx != INDEX_NONE)
+					{
+						FTransform Local;
+						Seq->GetBoneTransform(Local, FSkeletonPoseBoneIndex(Idx), FAnimExtractContext(TT), true);
+						Acc = Acc * Local;
+						Idx = Ref.GetParentIndex(Idx);
+					}
+					return Acc.GetLocation();
+				};
+				const FVector L = CompSpace(TEXT("thigh_l"));
+				const FVector R = CompSpace(TEXT("thigh_r"));
+				const FVector Pelvis = CompSpace(TEXT("pelvis"));
+				const FVector FootL = CompSpace(TEXT("foot_l"));
+				const FVector FootR = CompSpace(TEXT("foot_r"));
+				// 몸 정면 = 왼→오 허벅지 선을 위에서 봐 90도 돌린 방향
+				const FVector Side = (R - L).GetSafeNormal2D();
+				const FVector Fwd = FVector::CrossProduct(FVector::UpVector, Side);
+				const float Heading = FMath::RadiansToDegrees(FMath::Atan2(Fwd.Y, Fwd.X));
+				UE_LOG(LogTemp, Display, TEXT("[ClipTurn]   t=%.2f 몸방향=%4.0f 골반=(%.0f,%.0f,%.0f) 왼발=(%.0f,%.0f,%.0f) 오른발=(%.0f,%.0f,%.0f)"),
+					TT, Heading, Pelvis.X, Pelvis.Y, Pelvis.Z, FootL.X, FootL.Y, FootL.Z, FootR.X, FootR.Y, FootR.Z);
+			}
+		}
+	}
+
+	FAutoConsoleCommand GCoverClipTurn(
+		TEXT("za.CoverClipTurn"),
+		TEXT("엄폐 클립의 몸 방향과 골반·발 위치를 0.05초마다 로그로 남긴다. <클립 이름...>"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&CoverClipTurn));
+
 	// 패키지를 디스크에 저장한다
 	bool SaveCoverAsset(UObject* Asset)
 	{
