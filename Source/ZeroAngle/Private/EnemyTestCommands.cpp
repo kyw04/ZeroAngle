@@ -1,5 +1,7 @@
 ﻿// 적(AI 몸)을 사람 입력 없이 확인하는 디버그 콘솔 명령. PIE 중에 쓴다.
 // za.TestEnemy <0 생성 확인> : 플레이어 앞 6m에 BP_Enemy를 띄우고 몸 구성(애님·무기·컨트롤러·카메라)을 [EnemyTest] 로그로 남긴다
+// za.TestEnemyDrive <0 걷기|1 갈 수 없는 곳|2 조준·사격|3 낮은 엄폐 붙기 중 명령|4 높은 엄폐 끝 내밀기> : AI 조종 계층(UShooterAIDriver)만으로 몸을 움직인다.
+//   적의 상태 머신은 끈다. [EnemyDrive] 로그
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
 #include "Containers/Ticker.h"
@@ -15,6 +17,12 @@
 #include "PlayerWeaponComponent.h"
 #include "Weapon.h"
 #include "WeaponData.h"
+#include "ShooterAIDriver.h"
+#include "PlayerCoverComponent.h"
+#include "EnemyFSM.h"
+#include "EnemyNavigatorComponent.h"
+#include "AIController.h"
+#include "Components/CapsuleComponent.h"
 
 namespace EnemyTest
 {
@@ -102,6 +110,320 @@ namespace EnemyTest
 			Cam && Cam->IsComponentTickEnabled() ? 1 : 0,
 			Cam && Cam->IsActive() ? 1 : 0);
 	}
+
+	AActor* FindTagged(UWorld* World, FName Tag)
+	{
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (It->ActorHasTag(Tag))
+				return *It;
+		}
+		return nullptr;
+	}
+
+	// 상태 머신·길찾기 컴포넌트를 꺼서 드라이버만 몸을 조종하게 한다
+	void IsolateDriver(AEnemy* Enemy)
+	{
+		if (!Enemy)
+			return;
+		if (Enemy->FSM)
+			Enemy->FSM->SetComponentTickEnabled(false);
+		if (Enemy->Navigator)
+			Enemy->Navigator->SetComponentTickEnabled(false);
+		if (AAIController* AI = Cast<AAIController>(Enemy->GetController()))
+			AI->StopMovement();
+	}
+
+	// 매 프레임 Step(T)를 부른다. false를 돌려주거나 Timeout이 지나면 끝.
+	void RunFrames(float Timeout, TFunction<bool(float)> Step)
+	{
+		float* T = new float(0.f);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([T, Timeout, Step](float Dt)
+		{
+			*T += Dt;
+			const bool bGo = *T < Timeout && Step(*T);
+			if (!bGo)
+				delete T;
+			return bGo;
+		}));
+	}
+
+	// 엄폐물 앞면(-X) 한가운데에서 Y로 OffsetY, 앞면에서 Gap만큼 떨어진 곳 (캡슐 중심 높이)
+	FVector CoverFront(AActor* Cover, float OffsetY, float Gap, float Z)
+	{
+		FVector Origin, Extent;
+		Cover->GetActorBounds(true, Origin, Extent);
+		return FVector(Origin.X - Extent.X - Gap, Origin.Y + OffsetY, Z);
+	}
+
+	struct FDriveStats
+	{
+		FVector Start = FVector::ZeroVector;
+		float MaxSpeed = 0.f;
+		bool bWasInCover = false;
+		float CoverAt = -1.f;
+		int32 CoverDrops = 0;
+		float BusyFrom = -1.f;
+		float BusyTo = -1.f;
+		float AimAppliedAt = -1.f;
+		float SettledAt = -1.f;
+		int32 AmmoStart = 0;
+		int32 Fired = 0;
+		int32 Phase = 0;
+		float PhaseAt = 0.f;
+		bool bSawReturn = false;
+		float PeekAt = -1.f;
+		FVector Mark = FVector::ZeroVector;
+	};
+
+	void TrackCover(AEnemy* E, FDriveStats& S, float T)
+	{
+		const bool bIn = E->Driver->IsInCover();
+		if (bIn && S.CoverAt < 0.f)
+			S.CoverAt = T;
+		if (S.bWasInCover && !bIn)
+			++S.CoverDrops;
+		S.bWasInCover = bIn;
+		if (E->Driver->IsBusy())
+		{
+			if (S.BusyFrom < 0.f)
+				S.BusyFrom = T;
+			S.BusyTo = T;
+		}
+		const UPlayerWeaponComponent* W = E->GetWeaponComp();
+		if (S.AimAppliedAt < 0.f && W && W->GetAimState() != EAimState::None)
+			S.AimAppliedAt = T;
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs TestEnemyDriveCmd(
+		TEXT("za.TestEnemyDrive"),
+		TEXT("za.TestEnemyDrive <0 걷기|1 갈 수 없는 곳|2 조준·사격|3 낮은 엄폐 붙기 중 명령|4 높은 엄폐 끝 내밀기>"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
+		{
+			UWorld* World = ResolveWorld(InWorld);
+			ATPSPlayer* Player = GetPlayer(World);
+			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
+			if (!Player)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[EnemyDrive] PIE 플레이어 없음"));
+				return;
+			}
+			ClearSpawned(World);
+			const FVector Fwd = Player->GetActorForwardVector().GetSafeNormal2D();
+			const FVector Right = FVector::CrossProduct(FVector::UpVector, Fwd);
+			const float Z = Player->GetActorLocation().Z;
+			AActor* Low = FindTagged(World, TEXT("CoverTest_Low"));
+			AActor* High = FindTagged(World, TEXT("CoverTest_High"));
+
+			FTransform Where((-Fwd).Rotation(), Player->GetActorLocation() + Fwd * 600.f);
+			if (Case == 0)
+				Where = FTransform(Fwd.Rotation(), Player->GetActorLocation() + Right * 300.f);
+			else if (Case == 2)
+				Where = FTransform(Fwd.Rotation(), Player->GetActorLocation() + Fwd * 800.f);	// 플레이어 반대쪽을 보고 시작
+			else if (Case == 3 || Case == 4)
+			{
+				AActor* Cover = Case == 3 ? Low : High;
+				if (!Cover)
+				{
+					UE_LOG(LogTemp, Warning, TEXT("[EnemyDrive] 엄폐물 태그 없음"));
+					return;
+				}
+				FVector Origin, Extent;
+				Cover->GetActorBounds(true, Origin, Extent);
+				const float OffY = Case == 4 ? Extent.Y - 30.f : 0.f;
+				Where = FTransform(FRotator(0.f, 180.f, 0.f), CoverFront(Cover, OffY, 260.f, Z));
+				// 플레이어가 가리지 않게 멀리 둔다
+				Player->SetActorLocation(CoverFront(Cover, 0.f, 900.f, Z));
+			}
+			AEnemy* Enemy = SpawnEnemy(World, Where);
+			if (!Enemy || !Enemy->Driver)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[EnemyDrive] 적 생성 실패"));
+				return;
+			}
+			TWeakObjectPtr<AEnemy> WeakE(Enemy);
+			TWeakObjectPtr<ATPSPlayer> WeakP(Player);
+			TSharedRef<FDriveStats> S = MakeShared<FDriveStats>();
+			UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 시작 case %d 적=%s 위치=%s"), Case, *Enemy->GetName(), *Enemy->GetActorLocation().ToCompactString());
+
+			// 붙고 한 프레임 뒤 시작 (컨트롤러 빙의·무기 생성 대기)
+			After(0.3f, [WeakE, WeakP, S, Case, Low, High]()
+			{
+				AEnemy* E = WeakE.Get();
+				ATPSPlayer* P = WeakP.Get();
+				if (!E || !P)
+					return;
+				IsolateDriver(E);
+				UShooterAIDriver* D = E->Driver;
+				S->Start = E->GetActorLocation();
+				switch (Case)
+				{
+				case 0:
+				{
+					const FVector Goal = S->Start + E->GetActorForwardVector() * 800.f;
+					const bool bOk = D->MoveTo(Goal, 60.f);
+					UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] MoveTo 8m = %d"), bOk ? 1 : 0);
+					RunFrames(12.f, [WeakE, S, Goal](float T)
+					{
+						AEnemy* E = WeakE.Get();
+						if (!E) return false;
+						S->MaxSpeed = FMath::Max(S->MaxSpeed, (float)E->GetVelocity().Size2D());
+						if (E->Driver->IsMoving())
+							return true;
+						UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 끝 case 0: 도착=%d 실패=%d 시간=%.2f 도착 오차=%.0fcm 최대 속도=%.0f"),
+							E->Driver->HasArrived() ? 1 : 0, E->Driver->MoveFailed() ? 1 : 0, T, FVector::Dist2D(E->GetActorLocation(), Goal), S->MaxSpeed);
+						return false;
+					});
+					break;
+				}
+				case 1:
+				{
+					const bool bOk = D->MoveTo(S->Start + FVector(0.f, 0.f, 5000.f), 60.f);
+					RunFrames(1.0f, [WeakE, S, bOk](float T)
+					{
+						AEnemy* E = WeakE.Get();
+						if (!E) return false;
+						if (T < 0.98f)
+							return true;
+						UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 끝 case 1: MoveTo=%d 실패=%d 1초 이동=%.1fcm"),
+							bOk ? 1 : 0, E->Driver->MoveFailed() ? 1 : 0, FVector::Dist2D(E->GetActorLocation(), S->Start));
+						return false;
+					});
+					break;
+				}
+				case 2:
+				{
+					const AWeapon* Gun = E->GetWeaponComp() ? E->GetWeaponComp()->GetCurrentWeapon() : nullptr;
+					S->AmmoStart = Gun ? Gun->AmmoInMag : 0;
+					D->SetAimLocation(P->GetActorLocation() + FVector(0.f, 0.f, 40.f));
+					D->SetAiming(true);
+					RunFrames(6.f, [WeakE, WeakP, S](float T)
+					{
+						AEnemy* E = WeakE.Get();
+						ATPSPlayer* P = WeakP.Get();
+						if (!E || !P) return false;
+						E->Driver->SetAimLocation(P->GetActorLocation() + FVector(0.f, 0.f, 40.f));
+						if (S->SettledAt < 0.f && E->Driver->IsAimSettled(3.f))
+						{
+							S->SettledAt = T;
+							UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 조준 안정 t=%.2f 조준상태=%s"), T, *UEnum::GetValueAsString(E->GetWeaponComp()->GetAimState()));
+						}
+						// 안정 뒤 0.4초마다 한 발씩 3발
+						if (S->SettledAt >= 0.f && S->Fired < 3 && T >= S->SettledAt + 0.2f + 0.4f * S->Fired)
+						{
+							E->Driver->PullTrigger();
+							++S->Fired;
+						}
+						const AWeapon* Gun = E->GetWeaponComp()->GetCurrentWeapon();
+						const int32 Shot = Gun ? S->AmmoStart - Gun->AmmoInMag : 0;
+						if (Shot < 3 && T < 5.5f)
+							return true;
+						UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 끝 case 2: 조준 안정 시각=%.2f 누른 수=%d 나간 탄=%d 끝 시각=%.2f"), S->SettledAt, S->Fired, Shot, T);
+						return false;
+					});
+					break;
+				}
+				case 3:
+				case 4:
+				{
+					AActor* Cover = Case == 3 ? Low : High;
+					FCoverInfo Info;
+					FVector Origin, Extent;
+					Cover->GetActorBounds(true, Origin, Extent);
+					const float OffY = Case == 4 ? Extent.Y - 30.f : 0.f;
+					const float Radius = E->GetCapsuleComponent()->GetScaledCapsuleRadius();
+					const bool bProbe = E->GetCoverComp()->ProbeWall(CoverFront(Cover, OffY, Radius + 10.f, E->GetActorLocation().Z), FVector(-1.f, 0.f, 0.f), Info);
+					const bool bOk = bProbe && D->EnterCoverAt(Info);
+					UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 엄폐 찾기=%d 높이=%s EnterCoverAt=%d"), bProbe ? 1 : 0, *UEnum::GetValueAsString(Info.Height), bOk ? 1 : 0);
+					// 조준점: 벽 너머 (4는 끝 바깥쪽 비스듬히)
+					const FVector AimAt = Case == 3 ? Origin + FVector(800.f, 0.f, 0.f) : Origin + FVector(800.f, Extent.Y + 250.f, 0.f);
+					// 벽 따라 120cm (벽 앞 선 위)
+					const FVector WallGoal = CoverFront(Cover, OffY + 120.f, Radius + 10.f, E->GetActorLocation().Z);
+					RunFrames(Case == 3 ? 9.f : 11.f, [WeakE, S, Case, AimAt, Origin, WallGoal](float T)
+					{
+						AEnemy* E = WeakE.Get();
+						if (!E) return false;
+						UShooterAIDriver* D = E->Driver;
+						TrackCover(E, *S, T);
+						const UPlayerCoverComponent* C = E->GetCoverComp();
+						if (Case == 3)
+						{
+							// 붙기 전환 중에 조준·벽 따라 이동 명령을 넣는다: 전환이 끝난 뒤에 적용돼야 한다
+							if (S->Phase == 0 && D->IsBusy())
+							{
+								S->Phase = 1;
+								S->Mark = E->GetActorLocation();
+								const bool bMove = D->MoveTo(WallGoal, 40.f);
+								D->SetAimLocation(AimAt);
+								D->SetAiming(true);
+								UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 전환 중 명령 t=%.2f 벽 따라 이동=%d"), T, bMove ? 1 : 0);
+							}
+							if (S->Phase == 1 && S->AimAppliedAt >= 0.f)
+							{
+								S->Phase = 2;
+								S->PhaseAt = T;
+								UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 조준 적용 t=%.2f (전환 %.2f~%.2f) 엄폐=%d 내밀기=%d"), T, S->BusyFrom, S->BusyTo, D->IsInCover() ? 1 : 0, C->IsPeeking() ? 1 : 0);
+							}
+							if (S->Phase == 2 && T > S->PhaseAt + 2.0f)
+							{
+								S->Phase = 3;
+								S->PhaseAt = T;
+								D->SetAiming(false);
+								D->ClearAimLocation();
+							}
+							if (S->Phase == 3 && T > S->PhaseAt + 2.5f)
+							{
+								UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 끝 case 3: 붙은 시각=%.2f 엄폐 끊김=%d 조준 적용=%.2f 전환 끝=%.2f 마지막 엄폐=%d 벽 따라 이동=%.0fcm"),
+									S->CoverAt, S->CoverDrops, S->AimAppliedAt, S->BusyTo, D->IsInCover() ? 1 : 0, E->GetActorLocation().Y - S->Mark.Y);
+								return false;
+							}
+							return true;
+						}
+						// case 4: 높은 엄폐 끝에서 내밀어 조준했다 푼다
+						if (S->Phase == 0 && D->IsInCover() && !D->IsBusy())
+						{
+							S->Phase = 1;
+							S->PhaseAt = T;
+							D->SetAimLocation(AimAt);
+							D->SetAiming(true);
+							UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 붙음 t=%.2f 위치Y=%.0f 끝 L%d R%d 바라봄=%s 조준가능=%d"), T, E->GetActorLocation().Y - Origin.Y,
+								C->GetCoverInfo().bAtLeftEdge ? 1 : 0, C->GetCoverInfo().bAtRightEdge ? 1 : 0, *UEnum::GetValueAsString(C->GetFacingSide()), C->CanAimNow() ? 1 : 0);
+						}
+						if (S->Phase == 1 && S->Fired == 0 && T > S->PhaseAt + 0.5f)
+						{
+							S->Fired = 1;
+							UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 조준 0.5초 뒤 조준상태=%s 내밀기=%d"), *UEnum::GetValueAsString(E->GetWeaponComp()->GetAimState()), C->IsPeeking() ? 1 : 0);
+						}
+						if (S->Phase >= 1 && C->IsPeeking() && S->PeekAt < 0.f)
+							S->PeekAt = T;
+						if (S->Phase == 1 && T > S->PhaseAt + 2.0f)
+						{
+							S->Phase = 2;
+							S->PhaseAt = T;
+							S->BusyFrom = -1.f;
+							UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 조준 풀기 t=%.2f 내밀기=%d 엄폐=%d"), T, C->IsPeeking() ? 1 : 0, D->IsInCover() ? 1 : 0);
+							D->SetAiming(false);
+							D->ClearAimLocation();
+						}
+						if (S->Phase == 2 && D->IsBusy())
+							S->bSawReturn = true;
+						if (S->Phase == 2 && T > S->PhaseAt + 2.5f)
+						{
+							UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 끝 case 4: 붙은 시각=%.2f 내민 시각=%.2f 돌아오기 전환=%d 엄폐 끊김=%d 마지막 엄폐=%d"),
+								S->CoverAt, S->PeekAt, S->bSawReturn ? 1 : 0, S->CoverDrops, D->IsInCover() ? 1 : 0);
+							return false;
+						}
+						if (T > 10.5f)
+							UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 끝 case 4: 시간 초과 단계=%d 붙은 시각=%.2f 엄폐=%d"), S->Phase, S->CoverAt, D->IsInCover() ? 1 : 0);
+						return true;
+					});
+					break;
+				}
+				default:
+					break;
+				}
+			});
+		}));
 
 	FAutoConsoleCommandWithWorldAndArgs TestEnemyCmd(
 		TEXT("za.TestEnemy"),
