@@ -76,6 +76,12 @@ void ATPSPlayer::BeginPlay()
 	}
 }
 
+void ATPSPlayer::GetAimView(FVector& OutLoc, FVector& OutDir) const
+{
+	OutLoc = Camera->GetComponentLocation();
+	OutDir = Camera->GetForwardVector();
+}
+
 // Called every frame
 void ATPSPlayer::Tick(float DeltaTime)
 {
@@ -86,6 +92,8 @@ void ATPSPlayer::Tick(float DeltaTime)
 		HUD->UpdateHUD(DeltaTime);
 	}
 	
+	if (!IsPlayerControlled())
+		return;
 	GEngine->AddOnScreenDebugMessage(
 		5,
 		0.1f,

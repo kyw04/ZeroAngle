@@ -254,15 +254,16 @@ AWeapon* UPlayerWeaponComponent::GetCurrentWeapon() const
 bool UPlayerWeaponComponent::IsMuzzleBlocked(float NearDist) const
 {
 	const AWeapon* W = GetCurrentWeapon();
-	if (!Me || !W || !Me->GetCamera() || !GetWorld())
+	if (!Me || !W || !GetWorld())
 		return false;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(MuzzleBlock), true);
 	Params.AddIgnoredActor(Me);
 	for (const AWeapon* X : Weapons)
 		Params.AddIgnoredActor(X);
 	// 화면 가운데가 가리키는 곳 (쏠 때와 같은 방법)
-	const FVector CamLoc = Me->GetCamera()->GetComponentLocation();
-	const FVector CamEnd = CamLoc + Me->GetCamera()->GetForwardVector() * 10000.f;
+	FVector CamLoc, CamDir;
+	Me->GetAimView(CamLoc, CamDir);
+	const FVector CamEnd = CamLoc + CamDir * 10000.f;
 	FHitResult Hit;
 	const FVector Target = GetWorld()->LineTraceSingleByChannel(Hit, CamLoc, CamEnd, ECC_Visibility, Params) ? FVector(Hit.ImpactPoint) : CamEnd;
 	const FVector Muzzle = W->GetMuzzleTransform().GetLocation();
@@ -533,8 +534,8 @@ bool UPlayerWeaponComponent::PrepareHipShot()
 	if (!IsHipAiming())
 		HipFireDeadline = Now + CVarHipAimMaxWait.GetValueOnGameThread(); // 새로 자세를 잡는다: 몸이 돌아올 때까지 첫 발을 기다린다
 	HipAimUntil = Now + HipAimHoldTime;
-	const APlayerController* PC = Cast<APlayerController>(Me->GetController());
-	const float YawGap = PC ? FMath::Abs(FMath::FindDeltaAngleDegrees(Me->GetActorRotation().Yaw, PC->GetControlRotation().Yaw)) : 0.f;
+	// 컨트롤러 종류와 상관없이(플레이어·AI) 컨트롤 회전과 몸 방향 차이를 본다
+	const float YawGap = Me->GetController() ? FMath::Abs(FMath::FindDeltaAngleDegrees(Me->GetActorRotation().Yaw, Me->GetControlRotation().Yaw)) : 0.f;
 	// 캡슐이 돌아와도 보이는 몸·총열은 조금 늦으므로 총열이 조준선에 들어올 때(지난 프레임 오차)까지 기다린다
 	const UPlayerAnim* Anim = Me->GetMesh() ? Cast<UPlayerAnim>(Me->GetMesh()->GetAnimInstance()) : nullptr;
 	const bool bBarrelOnTarget = !Anim || (Anim->AimSpineAlpha > 0.9f && Anim->DebugAimError.GetAbsMax() <= CVarHipAimFireBarrelError.GetValueOnGameThread());
@@ -631,7 +632,8 @@ void UPlayerWeaponComponent::TryFire()
 		Ignore.Add(W);
 	}
 
-	const FVector CameraLoc = Me->GetCamera()->GetComponentLocation();
+	FVector CameraLoc, CameraDir;
+	Me->GetAimView(CameraLoc, CameraDir);
 	const float Speed01 = Me->GetCharacterMovement() && Me->GetCharacterMovement()->MaxWalkSpeed > 0.f
 		? Me->GetVelocity().Size2D() / Me->GetCharacterMovement()->MaxWalkSpeed
 		: 0.f;
@@ -641,7 +643,7 @@ void UPlayerWeaponComponent::TryFire()
 	const float SpreadDeg = FRecoilModel::IsPerfectAimedShot(Data->Spread, AimState, AimedStreak)
 		? 0.f
 		: FRecoilModel::Spread(Data->Spread, AimState, Bloom, Speed01, Me->bIsCrouched);
-	const FVector AimDir = RecoilRandom.VRandCone(Me->GetCamera()->GetForwardVector(), FMath::DegreesToRadians(SpreadDeg));
+	const FVector AimDir = RecoilRandom.VRandCone(CameraDir, FMath::DegreesToRadians(SpreadDeg));
 	Bloom = FMath::Min(Bloom + Data->Spread.PerShot, Data->Spread.Max);
 	const FVector MuzzleLoc = Weapon->GetMuzzleTransform().GetLocation();
 	const FHitscanResult Result = UHitscanLibrary::Trace(GetWorld(), CameraLoc, AimDir, MuzzleLoc, Data->Range, Ignore);
@@ -649,12 +651,20 @@ void UPlayerWeaponComponent::TryFire()
 	DrawDebugLine(GetWorld(), MuzzleLoc, Result.TraceEnd, Result.bHit ? FColor::Red : FColor::Yellow, false, 1.0f, 0, 0.5f);
 	// 탄이 엉뚱한 방향(예: 하늘)으로 나가는지 추적용: 카메라 정면과 실제 탄 방향(총구→끝점)의 차이
 	{
-		const FVector CamFwd = Me->GetCamera()->GetForwardVector();
+		const FVector CamFwd = CameraDir;
 		const FVector ShotDirLog = (Result.TraceEnd - MuzzleLoc).GetSafeNormal();
-		UE_LOG(LogTemp, Display, TEXT("[Shot] 조준=%s 지향자세=%d 카메라Pitch=%.1f 탄Pitch=%.1f 카메라-탄 각도=%.1f 퍼짐=%.1f 연속조준=%d 맞음=%s 거리=%.0f 총구-카메라=%.0fcm"),
-			*UEnum::GetValueAsString(AimState), IsHipAiming() ? 1 : 0, CamFwd.Rotation().Pitch, ShotDirLog.Rotation().Pitch,
+		const FString ShotLog = FString::Printf(TEXT("[Shot] %s 조준=%s 지향자세=%d 카메라Pitch=%.1f 탄Pitch=%.1f 카메라-탄 각도=%.1f 퍼짐=%.1f 연속조준=%d 맞음=%s 거리=%.0f 총구-카메라=%.0fcm"),
+			*Me->GetName(), *UEnum::GetValueAsString(AimState), IsHipAiming() ? 1 : 0, CamFwd.Rotation().Pitch, ShotDirLog.Rotation().Pitch,
 			FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(CamFwd, ShotDirLog), -1.0, 1.0))), SpreadDeg, AimedStreak,
 			Result.bHit ? *GetNameSafe(Result.Hit.GetActor()) : TEXT("없음"), FVector::Dist(MuzzleLoc, Result.TraceEnd), FVector::Dist(MuzzleLoc, CameraLoc));
+		if (Me->IsBodyLogVerbose())
+		{
+			UE_LOG(LogTemp, Verbose, TEXT("%s"), *ShotLog);
+		}
+		else
+		{
+			UE_LOG(LogTemp, Display, TEXT("%s"), *ShotLog);
+		}
 	}
 
 	Weapon->PlayFireEffects();
@@ -738,7 +748,8 @@ void UPlayerWeaponComponent::PlayFireFeedback(AWeapon* Weapon, const UWeaponData
 
 void UPlayerWeaponComponent::TickShake(float DeltaTime)
 {
-	UCameraComponent* Camera = Me ? Me->GetCamera() : nullptr;
+	// 화면 흔들림은 플레이어 카메라에만
+	UCameraComponent* Camera = Me && Me->IsPlayerControlled() ? Me->GetCamera() : nullptr;
 	if (!Camera)
 	{
 		return;

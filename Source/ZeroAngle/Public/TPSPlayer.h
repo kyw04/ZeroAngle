@@ -54,6 +54,12 @@ public:
 	class UPlayerWeaponComponent* GetWeaponComp() const { return WeaponComp; }
 	class UPlayerCoverComponent* GetCoverComp() const { return CoverComp; }
 
+	// 조준 시점: 사격 트레이스·조준 상체·총이 벽에 걸렸나 판정이 쓰는 눈 위치와 방향.
+	// 플레이어는 카메라, 적(AI)은 머리 위치와 컨트롤 회전을 쓴다.
+	virtual void GetAimView(FVector& OutLoc, FVector& OutDir) const;
+	// 몸 컴포넌트 로그를 Verbose로 낮출지 (AI가 조종하는 몸이면 true: 여러 명 로그가 쏟아지지 않게)
+	bool IsBodyLogVerbose() const { return !IsPlayerControlled(); }
+
 	// Called every frame
 	virtual void Tick(float DeltaTime) override;
 

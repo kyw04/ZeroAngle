@@ -521,8 +521,7 @@ void UPlayerAnim::UpdateAimSpine(float DeltaSeconds)
 	const UPlayerWeaponComponent* WeaponComp = Player ? Player->GetWeaponComp() : nullptr;
 	const AWeapon* Weapon = WeaponComp ? WeaponComp->GetCurrentWeapon() : nullptr;
 	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
-	const UCameraComponent* Camera = Player ? Player->GetCamera() : nullptr;
-	const bool bActive = bIsAiming && Weapon && Mesh && Camera && !WeaponComp->IsSwitching();
+	const bool bActive = bIsAiming && Weapon && Mesh && Player && !WeaponComp->IsSwitching();
 
 	// 지향 사격으로 자세를 잡을 땐 상체가 한 번에 휙 돌지 않도록 일정한 속도로 올린다(za.HipAimBlendRate, 1/초)
 	if (bActive && bHipAimAligning)
@@ -546,8 +545,8 @@ void UPlayerAnim::UpdateAimSpine(float DeltaSeconds)
 	}
 
 	// 조준점: 카메라에서 정면으로 쏜 트레이스가 닿는 곳 (사격 판정과 같은 기준)
-	const FVector CamLoc = Camera->GetComponentLocation();
-	const FVector CamDir = Camera->GetForwardVector();
+	FVector CamLoc, CamDir;
+	Player->GetAimView(CamLoc, CamDir);
 	const float Range = Weapon->GetData() ? Weapon->GetData()->Range : 10000.0f;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(AimSpine), false, Player);
 	Params.AddIgnoredActor(Weapon);
@@ -1567,7 +1566,6 @@ void UPlayerAnim::UpdateReadyPose(float DeltaSeconds)
 	const UPlayerWeaponComponent* WeaponComp = Player ? Player->GetWeaponComp() : nullptr;
 	const AWeapon* Weapon = WeaponComp ? WeaponComp->GetCurrentWeapon() : nullptr;
 	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
-	const UCameraComponent* Camera = Player ? Player->GetCamera() : nullptr;
 
 	// 장전·교체 몽타주 중엔 그 동작이 보이도록 하이 레디를 그만큼 푼다.
 	// 빠져나가는(blend out) 중인 몽타주도 무게를 센다. 사격 반동 몽타주는 팔을 다 뻗은 뒤에만 나오므로 빼고 센다.
@@ -1585,7 +1583,7 @@ void UPlayerAnim::UpdateReadyPose(float DeltaSeconds)
 			continue;
 		MontageWeight = FMath::Max(MontageWeight, Instance->GetWeight());
 	}
-	const bool bHasGun = Weapon && Mesh && Camera && !WeaponComp->IsSwitching();
+	const bool bHasGun = Weapon && Mesh && Player && !WeaponComp->IsSwitching();
 	const float ReadyTarget = (CVarHighReady.GetValueOnGameThread() != 0 && bHasGun) ? 1.0f - MontageWeight : 0.0f;
 	// 몽타주가 들어올 땐 그 섞임을 그대로 따르고, 하이 레디로 돌아올 땐 몽타주가 한 번에 끝나도 천천히(0.2초) 돌아온다
 	ReadyAlpha = ReadyTarget < ReadyAlpha ? ReadyTarget : FMath::FInterpConstantTo(ReadyAlpha, ReadyTarget, DeltaSeconds, 1.0f / 0.2f);
@@ -1612,7 +1610,8 @@ void UPlayerAnim::UpdateReadyPose(float DeltaSeconds)
 
 	// 조준 방향으로 잰 총구 거리 (쇄골 기준). 벽 앞 뻗기 허용량 계산에 쓴다.
 	const FVector Clavicle = Mesh->GetSocketLocation(TEXT("clavicle_r"));
-	const FVector CamDir = Camera->GetForwardVector();
+	FVector AimViewLoc, CamDir;
+	Player->GetAimView(AimViewLoc, CamDir);
 	const float MuzzleDist = FVector::DotProduct(Muzzle.GetLocation() - Clavicle, CamDir);
 	if (ExtendAlpha < 0.05f && ExtendTarget <= 0.0f)
 		ReadyMuzzleDist = MuzzleDist;

@@ -44,7 +44,8 @@ void UAimCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
-	if (!bInitialized || !Me->GetWeaponComp())
+	// 카메라 연출은 사람이 조종하는 몸에만 (AI 몸은 카메라를 쓰지 않는다)
+	if (!bInitialized || !Me->GetWeaponComp() || !Me->IsPlayerControlled())
 	{
 		return;
 	}
