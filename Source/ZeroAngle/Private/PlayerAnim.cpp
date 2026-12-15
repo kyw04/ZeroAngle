@@ -1445,6 +1445,18 @@ void UPlayerAnim::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 }
 
 // ---- 하이 레디와 팔 뻗기 ----
+// 엄폐 컴포넌트가 PlaySlotAnimationAsDynamicMontage로 튼 전환 클립(A_Cover_<높이>_<종류>[_Mirror])인지
+static bool IsCoverTransitionMontage(const UAnimMontage* Montage)
+{
+	if (!Montage || Montage->SlotAnimTracks.Num() == 0 || Montage->SlotAnimTracks[0].AnimTrack.AnimSegments.Num() == 0)
+		return false;
+	const UAnimSequenceBase* Anim = Montage->SlotAnimTracks[0].AnimTrack.AnimSegments[0].GetAnimReference();
+	if (!Anim)
+		return false;
+	const FString Name = Anim->GetName();
+	return Name.StartsWith(TEXT("A_Cover_")) && (Name.Contains(TEXT("_Enter")) || Name.Contains(TEXT("_Exit")) || Name.Contains(TEXT("_Turn")) || Name.Contains(TEXT("_ToCover")));
+}
+
 void UPlayerAnim::UpdateReadyPose(float DeltaSeconds)
 {
 	const ATPSPlayer* Player = Cast<ATPSPlayer>(Character);
@@ -1463,6 +1475,9 @@ void UPlayerAnim::UpdateReadyPose(float DeltaSeconds)
 		if (!Instance || !Instance->Montage)
 			continue;
 		if (Data && (Instance->Montage == Data->FireMontage || Instance->Montage == Data->CrouchFireMontage || Instance->Montage == Data->ReloadMontage))
+			continue;
+		// 엄폐 전환 클립(붙기·떼기·좌우 전환·건너가기) 중에도 손은 하이 레디로 든다
+		if (IsCoverTransitionMontage(Instance->Montage))
 			continue;
 		MontageWeight = FMath::Max(MontageWeight, Instance->GetWeight());
 	}
