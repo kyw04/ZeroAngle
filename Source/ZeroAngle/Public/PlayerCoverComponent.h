@@ -136,6 +136,15 @@ public:
 	// 전환이 끝날 때 클립 끝 자세를 다음 자세로 섞는 시간
 	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
 	float TransitionFreezeBlend = 0.3f;
+	// 끝에서 이만큼(cm) 안에 떨어진 벽이 있으면 건너간다
+	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
+	float MaxCoverGap = 400.f;
+	// 건너갈 벽은 지금 벽과 방향이 이 각도(도) 안이어야 한다
+	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
+	float GapNormalMaxAngle = 30.f;
+	// 건너간 벽의 가까운 끝에서 이만큼 안쪽에 선다
+	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
+	float GapArriveMargin = 40.f;
 	// 전환 중 캡슐을 클립 방향으로 돌리는 속도(도/초)
 	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
 	float TransitionTurnRate = 720.f;
@@ -170,6 +179,8 @@ private:
 	void FinishTransition();
 	// 엄폐가 갑자기 풀릴 때(추락 등) 전환을 멈춘다
 	void CancelTransition();
+	// 끝에서 계속 밀 때 옆에 떨어진 벽이 있으면 건너가기 클립을 튼다. 틀었으면 true.
+	bool TryCrossToCover(ECoverSide Side);
 	// 멈춰 있을 때 보던 쪽 반대 키를 새로 누르면 좌우 전환 클립을 튼다. 틀었으면 true.
 	bool TryStartTurn(ECoverSide Pressed);
 	// 떼기 클립을 튼다. 못 틀면 false (호출자가 바로 LeaveCover)
