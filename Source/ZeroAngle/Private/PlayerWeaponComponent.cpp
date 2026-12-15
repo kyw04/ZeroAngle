@@ -43,12 +43,12 @@ namespace
 		Anim->Montage_Play(Montage, Rate);
 	}
 
-	void StopCharacterMontage(const ACharacter* Character, UAnimMontage* Montage)
+	void StopCharacterMontage(const ACharacter* Character, UAnimMontage* Montage, float BlendOut = 0.2f)
 	{
 		UAnimInstance* Anim = Character && Character->GetMesh() ? Character->GetMesh()->GetAnimInstance() : nullptr;
 		if (Anim && Montage)
 		{
-			Anim->Montage_Stop(0.2f, Montage);
+			Anim->Montage_Stop(BlendOut, Montage);
 		}
 	}
 }
@@ -251,6 +251,10 @@ void UPlayerWeaponComponent::EquipSlot(int32 Index)
 	{
 		return;
 	}
+	// 엄폐 전환 클립 중엔 무기를 바꾸지 않는다 (꺼내기 몽타주가 같은 슬롯이라 전환 클립을 끊는다)
+	if (const UPlayerCoverComponent* Cover = Me->GetCoverComp())
+		if (Cover->IsTransitioning())
+			return;
 
 	StopFire();
 	CancelReload();
@@ -329,7 +333,7 @@ void UPlayerWeaponComponent::FinishReload()
 	}
 }
 
-void UPlayerWeaponComponent::CancelReload()
+void UPlayerWeaponComponent::CancelReload(float BlendOut)
 {
 	if (!bReloading)
 	{
@@ -342,7 +346,7 @@ void UPlayerWeaponComponent::CancelReload()
 		Weapon->StopReloadAnimation();
 		if (Weapon->GetData())
 		{
-			StopCharacterMontage(Me, Weapon->GetData()->ReloadMontage);
+			StopCharacterMontage(Me, Weapon->GetData()->ReloadMontage, BlendOut);
 		}
 	}
 }

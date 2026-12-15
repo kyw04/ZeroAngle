@@ -86,6 +86,9 @@ public:
 
 	UFUNCTION(BlueprintPure)
 	bool IsReloading() const { return bReloading; }
+	// 장전을 멈춘다 (탄은 그대로). BlendOut은 장전 몽타주를 빼는 시간: 엄폐 전환 클립은 같은 슬롯이라 0으로 바로 뺀다
+	// (가산 장전이 빠지는 동안 전환 클립이 섞이면 몸이 40cm 꺼졌다 올라온다).
+	void CancelReload(float BlendOut = 0.2f);
 
 	// 사격 시작. Semi는 한 발, Auto는 StopFire까지 연사한다. 사격 시 전력질주를 해제한다.
 	UFUNCTION(BlueprintCallable)
@@ -139,7 +142,6 @@ private:
 	void AttachToSocket(AWeapon* Weapon, FName Socket);
 	void EndSwitch() { bSwitching = false; }
 	void FinishReload();
-	void CancelReload();
 	void TryFire();
 	// 지금 상태(정지·걷기)에서 지향 사격 자세를 쓸 수 있는지. 전력질주나 달려서 이동 중이면 false.
 	bool CanHipAim() const;
