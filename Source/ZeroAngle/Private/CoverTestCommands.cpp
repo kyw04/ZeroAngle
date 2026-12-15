@@ -22,6 +22,7 @@
 #include "Weapon.h"
 #include "PlayerAnim.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimInstance.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/StaticMesh.h"
 
@@ -591,19 +592,27 @@ namespace
 		float TransStart = 0.f;
 		TArray<FString> Results;
 		TWeakObjectPtr<AActor> TempBox;
+		// 카메라: 매 프레임 이동량. 캐릭터 이동량을 빼고 남는 튐을 본다.
+		FVector PrevCam = FVector::ZeroVector;
+		FVector PrevActor = FVector::ZeroVector;
+		float MaxCamJump = 0.f;
+		float MaxCamJumpAt = 0.f;
+		float PrevSpeed = 0.f;
+		float LastTransAt = -10.f;
+		float SpeedBeforeTrans = 0.f;
 		int32 Case = 0;
 	};
 
 	FAutoConsoleCommandWithWorldAndArgs TestCoverTransitionCmd(
 		TEXT("za.TestCoverTransition"),
-		TEXT("엄폐 전환 클립 확인. za.TestCoverTransition <0 낮은 붙기|1 높은 붙기|2 낮은 떼기|3 높은 떼기|4 벽 앞 10cm 붙기|5 뒤에 상자 두고 떼기|6 낮은 엄폐 D로 걷고 멈춘 뒤 A(좌우 전환)|7 낮은 엄폐 A 뒤 D|8 높은 엄폐 D 뒤 A|9 낮은 엄폐 -Y 끝에서 A 2.5초(옆 벽으로 건너감)|10 같은 끝에서 A 0.2초(안 건너감)|11 옆 벽 없이 같은 끝에서 A 2.5초(안 건너감)>"),
+		TEXT("엄폐 전환 클립 확인. za.TestCoverTransition <0 낮은 붙기|1 높은 붙기|2 낮은 떼기|3 높은 떼기|4 벽 앞 10cm 붙기|5 뒤에 상자 두고 떼기|6 낮은 엄폐 D로 걷고 멈춘 뒤 A(좌우 전환)|7 낮은 엄폐 A 뒤 D|8 높은 엄폐 D 뒤 A|9 낮은 엄폐 -Y 끝에서 A 2.5초(옆 벽으로 건너감)|10 같은 끝에서 A 0.2초(안 건너감)|11 옆 벽 없이 같은 끝에서 A 2.5초(안 건너감)|12 낮은 엄폐에서 D로 걸으며 장전|13 엄폐 밖에서 옆으로 걸으며 장전|14 13과 같은데 장전 없이(비교용)|15 낮은 엄폐 6m 앞에서 W로 달려가 붙기(속도 줄이기)>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
-			if (!Player || Case < 0 || Case > 11)
+			if (!Player || Case < 0 || Case > 15)
 			{
 				UE_LOG(LogTemp, Warning, TEXT("[Trans] PIE 플레이어가 없거나 케이스가 잘못됨"));
 				return;
@@ -625,6 +634,35 @@ namespace
 				// 멀리서 걸어와 붙고, 붙는 동안 D를 눌러 무시되는지 본다
 				PlaceInFront(Player, Wall, 0.f, 150.f);
 				Run->Phases = { { 1.2f, FVector2D(1, 0) }, { 2.5f, FVector2D(0, 1) }, { 0.5f, FVector2D(0, 0) } };
+			}
+			else if (Case == 15)
+			{
+				PlaceInFront(Player, Wall, 0.f, 600.f);
+				Run->Phases = { { 3.5f, FVector2D(1, 0) }, { 1.5f, FVector2D(0, 0) } };
+			}
+			else if (Case >= 12)
+			{
+				// 탄을 줄여 두고 걷기 시작할 때 장전한다. [CoverAnim] 로그로 고른 클립을 본다.
+				auto StartReload = [](ATPSPlayer* P)
+				{
+					if (UPlayerWeaponComponent* W = P->GetWeaponComp())
+					{
+						if (AWeapon* Gun = W->GetCurrentWeapon())
+							Gun->AmmoInMag = 1;
+						W->Reload();
+						UE_LOG(LogTemp, Display, TEXT("[Trans] 장전 시작 Reloading=%d"), W->IsReloading() ? 1 : 0);
+					}
+				};
+				if (Case == 12)
+				{
+					PlaceInFront(Player, Wall, 0.f, 60.f);
+					Run->Phases = { { 0.8f, FVector2D(1, 0) }, { 2.2f, FVector2D(0, 0) }, { 2.5f, FVector2D(0, 1), StartReload }, { 0.5f, FVector2D(0, 0) } };
+				}
+				else
+				{
+					PlaceInFront(Player, Wall, 0.f, 300.f);
+					Run->Phases = { { 0.3f, FVector2D(0, 0) }, { 2.5f, FVector2D(0, 1), Case == 13 ? TFunction<void(ATPSPlayer*)>(StartReload) : nullptr }, { 0.5f, FVector2D(0, 0) } };
+				}
 			}
 			else if (Case >= 9)
 			{
@@ -701,11 +739,29 @@ namespace
 				const ECoverTransition Kind = C->GetTransition();
 				const FVector Head = P->GetMesh()->GetSocketLocation(TEXT("head"));
 				const float HeadStep = T->Prev != ECoverTransition::None || Kind != ECoverTransition::None ? FVector::Dist(Head, T->PrevHead) : 0.f;
+				if (Kind != ECoverTransition::None || T->Total - T->LastTransAt < 0.4f)
+				{
+					// 머리가 크게 움직인 프레임엔 그때 재생 중인 몽타주와 장전 상태를 남긴다
+					if (Kind != ECoverTransition::None)
+						T->LastTransAt = T->Total;
+					if (HeadStep > 8.f)
+					{
+						FString Montages;
+						if (const UAnimInstance* Anim = P->GetMesh()->GetAnimInstance())
+							for (const FAnimMontageInstance* Inst : Anim->MontageInstances)
+								if (Inst && Inst->Montage)
+									Montages += FString::Printf(TEXT(" %s(%.2f@%.2f)"), *Inst->Montage->GetName(), Inst->GetWeight(), Inst->GetPosition());
+						const UPlayerWeaponComponent* W = P->GetWeaponComp();
+						UE_LOG(LogTemp, Display, TEXT("[Trans] 머리 튐 t=%.2f %.1fcm %s Reloading=%d 몽타주:%s"), T->Total, HeadStep, *UEnum::GetValueAsString(Kind),
+							W && W->IsReloading() ? 1 : 0, *Montages);
+					}
+				}
 				if (Kind != ECoverTransition::None)
 				{
 					if (T->Prev == ECoverTransition::None)
 					{
 						T->TransStart = T->Total;
+						T->SpeedBeforeTrans = T->PrevSpeed;
 						T->MaxSpeedInTrans = 0.f;
 						T->MaxHeadStepInTrans = 0.f;
 					}
@@ -715,25 +771,55 @@ namespace
 					}
 					T->MaxSpeedInTrans = FMath::Max(T->MaxSpeedInTrans, P->GetVelocity().Size2D());
 					T->PrevTarget = C->GetTransitionTarget();
-					UE_LOG(LogTemp, Display, TEXT("[Trans] t=%.2f %s 위치=(%.0f,%.0f) 목표까지=%.1f 머리=(%.0f,%.0f,%.0f) Yaw=%.0f 속도=%.0f"),
+					FString Mont;
+					if (const UAnimInstance* Anim = P->GetMesh()->GetAnimInstance())
+						for (const FAnimMontageInstance* Inst : Anim->MontageInstances)
+							if (Inst && Inst->Montage)
+								Mont += FString::Printf(TEXT(" %s(%.2f@%.2f%s)"), *Inst->Montage->GetName(), Inst->GetWeight(), Inst->GetPosition(), Inst->IsPlaying() ? TEXT("") : TEXT(" 멈춤"));
+					UE_LOG(LogTemp, Display, TEXT("[Trans] t=%.2f %s 위치=(%.0f,%.0f) 목표까지=%.1f 머리=(%.0f,%.0f,%.0f) Yaw=%.0f 속도=%.0f 몽타주:%s"),
 						T->Total, *UEnum::GetValueAsString(Kind), P->GetActorLocation().X, P->GetActorLocation().Y, FVector::Dist2D(P->GetActorLocation(), T->PrevTarget),
-						Head.X, Head.Y, Head.Z, P->GetActorRotation().Yaw, P->GetVelocity().Size2D());
+						Head.X, Head.Y, Head.Z, P->GetActorRotation().Yaw, P->GetVelocity().Size2D(), *Mont);
 				}
 				else if (T->Prev != ECoverTransition::None)
 				{
-					const FString R = FString::Printf(TEXT("%s 길이=%.2f초 목표 오차=%.1fcm 끝프레임 머리 이동=%.1fcm(전환 중 최대 %.1f) 전환 중 최대 속도=%.0f InCover=%d Face=%s"),
-						*UEnum::GetValueAsString(T->Prev), T->Total - T->TransStart, FVector::Dist2D(P->GetActorLocation(), T->PrevTarget), HeadStep, T->MaxHeadStepInTrans,
+					const FString R = FString::Printf(TEXT("%s 시작 직전 속도=%.0f 길이=%.2f초 목표 오차=%.1fcm 끝프레임 머리 이동=%.1fcm(전환 중 최대 %.1f) 전환 중 최대 속도=%.0f InCover=%d Face=%s"),
+						*UEnum::GetValueAsString(T->Prev), T->SpeedBeforeTrans, T->Total - T->TransStart, FVector::Dist2D(P->GetActorLocation(), T->PrevTarget), HeadStep, T->MaxHeadStepInTrans,
 						T->MaxSpeedInTrans, C->IsInCover() ? 1 : 0, C->GetFacingSide() == ECoverSide::Left ? TEXT("L") : TEXT("R"));
 					UE_LOG(LogTemp, Display, TEXT("[Trans] 전환 끝: %s"), *R);
 					T->Results.Add(R);
 				}
+				const FVector Cam = P->GetCamera()->GetComponentLocation();
+				if (T->Total > 0.1f)
+				{
+					// 카메라가 캐릭터보다 더 움직인 양 (캐릭터를 따라가는 건 튐이 아니다)
+					// 캡슐 높이 변화(웅크리기)는 빼지 않는다: 카메라가 그만큼 같이 떨어지면 화면이 튄 것이다
+					FVector ActorMove = P->GetActorLocation() - T->PrevActor;
+					ActorMove.Z = 0.f;
+					const float Jump = ((Cam - T->PrevCam) - ActorMove).Size();
+					if (Jump > 5.f)
+					{
+						const USpringArmComponent* Arm = P->GetSpringArm();
+						UE_LOG(LogTemp, Display, TEXT("[Trans] 카메라 튐 t=%.2f %.1fcm Cam=(%.0f,%.0f,%.0f) Unfixed=(%.0f,%.0f,%.0f) ArmRel=(%.0f,%.0f,%.0f) Yaw=%.0f Ctrl=%.0f Half=%.0f Trans=%s"),
+							T->Total, Jump, Cam.X, Cam.Y, Cam.Z, Arm->GetUnfixedCameraPosition().X, Arm->GetUnfixedCameraPosition().Y, Arm->GetUnfixedCameraPosition().Z,
+							Arm->GetRelativeLocation().X, Arm->GetRelativeLocation().Y, Arm->GetRelativeLocation().Z, P->GetActorRotation().Yaw, P->GetControlRotation().Yaw,
+							P->GetCapsuleComponent()->GetScaledCapsuleHalfHeight(), *UEnum::GetValueAsString(Kind));
+					}
+					if (Jump > T->MaxCamJump)
+					{
+						T->MaxCamJump = Jump;
+						T->MaxCamJumpAt = T->Total;
+					}
+				}
+				T->PrevCam = Cam;
+				T->PrevSpeed = P->GetVelocity().Size2D();
+				T->PrevActor = P->GetActorLocation();
 				T->Prev = Kind;
 				T->PrevHead = Head;
 				if (T->Total < T->Duration + 0.1f)
 					return true;
 				if (AActor* Box = T->TempBox.Get())
 					Box->Destroy();
-				UE_LOG(LogTemp, Display, TEXT("[Trans] 끝 case %d: 전환 %d번"), T->Case, T->Results.Num());
+				UE_LOG(LogTemp, Display, TEXT("[Trans] 끝 case %d: 전환 %d번, 카메라 최대 튐=%.1fcm (t=%.2f)"), T->Case, T->Results.Num(), T->MaxCamJump, T->MaxCamJumpAt);
 				for (const FString& R : T->Results)
 					UE_LOG(LogTemp, Display, TEXT("[Trans]   %s"), *R);
 				return false;
