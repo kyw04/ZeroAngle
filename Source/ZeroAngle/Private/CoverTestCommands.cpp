@@ -606,6 +606,13 @@ namespace
 		float ChestMaxDev = 0.f;
 		float ChestMaxStep = 0.f;
 		float PelvisMaxDev = 0.f;
+		// 발 미끄러짐: 바닥에 닿은 발(볼이 바닥에서 3cm 아래. 앉아 딛는 걸음은 4~6cm만 든다)이 프레임마다 수평으로 움직인 양. 조준을 푼 뒤부터 센다.
+		FVector PrevFoot[2] = { FVector::ZeroVector, FVector::ZeroVector };
+		bool bPrevFootDown[2] = { false, false };
+		float FootSlideSum = 0.f;
+		float FootSlideMax = 0.f;
+		bool bPrevPeek = false;
+		bool bAimReleased = false;
 		FQuat PelvisRef = FQuat::Identity;
 		float SpeedBeforeTrans = 0.f;
 		int32 Case = 0;
@@ -613,19 +620,19 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs TestCoverTransitionCmd(
 		TEXT("za.TestCoverTransition"),
-		TEXT("엄폐 전환 클립 확인. za.TestCoverTransition <0 낮은 붙기|1 높은 붙기|2 낮은 떼기|3 높은 떼기|4 벽 앞 10cm 붙기|5 뒤에 상자 두고 떼기|6 낮은 엄폐 D로 걷고 멈춘 뒤 A(좌우 전환)|7 낮은 엄폐 A 뒤 D|8 높은 엄폐 D 뒤 A|9 낮은 엄폐 -Y 끝에서 A 2.5초(옆 벽으로 건너감)|10 같은 끝에서 A 0.2초(안 건너감)|11 옆 벽 없이 같은 끝에서 A 2.5초(안 건너감)|12 낮은 엄폐에서 D로 걸으며 장전|13 엄폐 밖에서 옆으로 걸으며 장전|14 13과 같은데 장전 없이(비교용)|15 낮은 엄폐 6m 앞에서 W로 달려가 붙기(속도 줄이기)|16 높은 엄폐에서 D로 걸으며 장전>"),
+		TEXT("엄폐 전환 클립 확인. za.TestCoverTransition <0 낮은 붙기|1 높은 붙기|2 낮은 떼기|3 높은 떼기|4 벽 앞 10cm 붙기|5 뒤에 상자 두고 떼기|6 낮은 엄폐 D로 걷고 멈춘 뒤 A(좌우 전환)|7 낮은 엄폐 A 뒤 D|8 높은 엄폐 D 뒤 A|9 낮은 엄폐 -Y 끝에서 A 2.5초(옆 벽으로 건너감)|10 같은 끝에서 A 0.2초(안 건너감)|11 옆 벽 없이 같은 끝에서 A 2.5초(안 건너감)|12 낮은 엄폐에서 D로 걸으며 장전|13 엄폐 밖에서 옆으로 걸으며 장전|14 13과 같은데 장전 없이(비교용)|15 낮은 엄폐 6m 앞에서 W로 달려가 붙기(속도 줄이기)|16 높은 엄폐에서 D로 걸으며 장전|17 낮은 엄폐에서 조준했다 풀기|18 높은 엄폐 끝에서 조준했다 풀기|19 18인데 푼 뒤 0.15초에 다시 조준|20 17인데 푼 뒤 0.15초에 다시 조준>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
-			if (!Player || Case < 0 || Case > 16)
+			if (!Player || Case < 0 || Case > 20)
 			{
 				UE_LOG(LogTemp, Warning, TEXT("[Trans] PIE 플레이어가 없거나 케이스가 잘못됨"));
 				return;
 			}
-			const bool bHigh = Case == 1 || Case == 3 || Case == 8 || Case == 16;
+			const bool bHigh = Case == 1 || Case == 3 || Case == 8 || Case == 16 || Case == 18 || Case == 19;
 			AActor* Wall = FindTagged(World, bHigh ? TEXT("CoverTest_High") : TEXT("CoverTest_Low"));
 			if (!Wall)
 			{
@@ -642,6 +649,23 @@ namespace
 				// 멀리서 걸어와 붙고, 붙는 동안 D를 눌러 무시되는지 본다
 				PlaceInFront(Player, Wall, 0.f, 150.f);
 				Run->Phases = { { 1.2f, FVector2D(1, 0) }, { 2.5f, FVector2D(0, 1) }, { 0.5f, FVector2D(0, 0) } };
+			}
+			else if (Case >= 17 && Case <= 20)
+			{
+				// 붙고, 우클릭으로 조준(벽 쪽으로 돈다)했다가 떼고 돌아오는 동안 발이 미끄러지는지 본다
+				FVector Origin, Extent;
+				Wall->GetActorBounds(true, Origin, Extent);
+				PlaceInFront(Player, Wall, bHigh ? Extent.Y - 30.f : 0.f, 60.f);
+				Run->Phases = { { 0.8f, FVector2D(1, 0) }, { 2.0f, FVector2D(0, 0) },
+					{ 1.2f, FVector2D(0, 0), [](ATPSPlayer* P) { if (AController* Ctl = P->GetController()) Ctl->SetControlRotation(FRotator(0.f, P->GetActorRotation().Yaw + 180.f, 0.f)); P->GetWeaponComp()->PressAim(); } },
+					{ 2.0f, FVector2D(0, 0), [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); } } };
+				// 돌아오는 도중 다시 조준: 돌기를 끊고 바로 조준해야 하고 엄폐가 풀리면 안 된다
+				if (Case >= 19)
+				{
+					Run->Phases[3].Duration = 0.15f;
+					Run->Phases.Add({ 1.0f, FVector2D(0, 0), [](ATPSPlayer* P) { P->GetWeaponComp()->PressAim(); } });
+					Run->Phases.Add({ 2.0f, FVector2D(0, 0), [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); } });
+				}
 			}
 			else if (Case == 15)
 			{
@@ -784,9 +808,16 @@ namespace
 						for (const FAnimMontageInstance* Inst : Anim->MontageInstances)
 							if (Inst && Inst->Montage)
 								Mont += FString::Printf(TEXT(" %s(%.2f@%.2f%s)"), *Inst->Montage->GetName(), Inst->GetWeight(), Inst->GetPosition(), Inst->IsPlaying() ? TEXT("") : TEXT(" 멈춤"));
-					UE_LOG(LogTemp, Display, TEXT("[Trans] t=%.2f %s 위치=(%.0f,%.0f) 목표까지=%.1f 머리=(%.0f,%.0f,%.0f) Yaw=%.0f 속도=%.0f 몽타주:%s"),
+					// 루트 본이 메시 안에서 돈 각도와 몸(허벅지 선) 방향. 클립 루트 회전이 캡슐과 메시 양쪽에 들어가면 여기서 보인다.
+					const float RootYaw = P->GetMesh()->GetBoneQuaternion(TEXT("root"), EBoneSpaces::ComponentSpace).Rotator().Yaw;
+					const FVector ThighSide = (P->GetMesh()->GetSocketLocation(TEXT("thigh_r")) - P->GetMesh()->GetSocketLocation(TEXT("thigh_l"))).GetSafeNormal2D();
+					const float BodyYaw = FVector::CrossProduct(FVector::UpVector, ThighSide).Rotation().Yaw;
+					const FVector BL = P->GetMesh()->GetSocketLocation(TEXT("ball_l"));
+					const FVector BR = P->GetMesh()->GetSocketLocation(TEXT("ball_r"));
+					UE_LOG(LogTemp, Display, TEXT("[Trans] t=%.2f %s 위치=(%.0f,%.0f) 목표까지=%.1f 머리=(%.0f,%.0f,%.0f) Yaw=%.0f 몸=%.0f 루트본=%.0f 왼발=(%.0f,%.0f,%.0f) 오른발=(%.0f,%.0f,%.0f) 속도=%.0f 몽타주:%s"),
 						T->Total, *UEnum::GetValueAsString(Kind), P->GetActorLocation().X, P->GetActorLocation().Y, FVector::Dist2D(P->GetActorLocation(), T->PrevTarget),
-						Head.X, Head.Y, Head.Z, P->GetActorRotation().Yaw, P->GetVelocity().Size2D(), *Mont);
+						Head.X, Head.Y, Head.Z, P->GetActorRotation().Yaw, BodyYaw, RootYaw, BL.X, BL.Y, BL.Z - (P->GetActorLocation().Z - P->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()),
+						BR.X, BR.Y, BR.Z - (P->GetActorLocation().Z - P->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()), P->GetVelocity().Size2D(), *Mont);
 				}
 				else if (T->Prev != ECoverTransition::None)
 				{
@@ -819,6 +850,30 @@ namespace
 					}
 				}
 				T->PrevCam = Cam;
+				{
+					const float FloorZ = P->GetActorLocation().Z - P->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+					const TCHAR* FootNames[2] = { TEXT("ball_l"), TEXT("ball_r") };
+					// 조준을 푼 뒤부터 끝까지 센다 (그 뒤엔 가만히 있으므로 돌아오는 동작만 잡힌다)
+					if (T->bPrevPeek && !C->IsPeeking())
+						T->bAimReleased = true;
+					const bool bWatch = T->bAimReleased;
+					for (int32 i = 0; i < 2; ++i)
+					{
+						const FVector Foot = P->GetMesh()->GetSocketLocation(FootNames[i]);
+						const bool bDown = Foot.Z - FloorZ < 3.f;
+						if (bWatch && bDown && T->bPrevFootDown[i])
+						{
+							const float Slide = FVector::Dist2D(Foot, T->PrevFoot[i]);
+							T->FootSlideSum += Slide;
+							T->FootSlideMax = FMath::Max(T->FootSlideMax, Slide);
+							if (Slide > 1.5f)
+								UE_LOG(LogTemp, Display, TEXT("[Trans] 발 미끄러짐 t=%.2f %s %.1fcm %s Yaw=%.0f"), T->Total, FootNames[i], Slide, *UEnum::GetValueAsString(Kind), P->GetActorRotation().Yaw);
+						}
+						T->PrevFoot[i] = Foot;
+						T->bPrevFootDown[i] = bDown;
+					}
+					T->bPrevPeek = C->IsPeeking();
+				}
 				if (const UPlayerWeaponComponent* RW = P->GetWeaponComp(); RW && RW->IsReloading() && C->IsInCover() && P->GetVelocity().Size2D() > 50.f)
 				{
 					const FQuat Chest = P->GetMesh()->GetSocketTransform(TEXT("spine_05"), RTS_Component).GetRotation();
@@ -844,6 +899,8 @@ namespace
 				if (AActor* Box = T->TempBox.Get())
 					Box->Destroy();
 				UE_LOG(LogTemp, Display, TEXT("[Trans] 끝 case %d: 전환 %d번, 카메라 최대 튐=%.1fcm (t=%.2f)"), T->Case, T->Results.Num(), T->MaxCamJump, T->MaxCamJumpAt);
+				if (T->Case >= 17 && T->Case <= 20)
+					UE_LOG(LogTemp, Display, TEXT("[Trans] 조준 풀고 돌아오기: 디딘 발 미끄러짐 합계 %.1fcm, 프레임당 최대 %.1fcm"), T->FootSlideSum, T->FootSlideMax);
 				if (T->bChestRef)
 					UE_LOG(LogTemp, Display, TEXT("[Trans] 걸으며 장전: 가슴 흔들림 최대 %.1f도(프레임당 최대 %.1f도), 골반 흔들림 최대 %.1f도"), T->ChestMaxDev, T->ChestMaxStep, T->PelvisMaxDev);
 				for (const FString& R : T->Results)
