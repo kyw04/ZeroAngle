@@ -715,6 +715,7 @@ void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
 	ReadyPoleOut = CVarReadyPoleOut.GetValueOnGameThread();
 	ReadyPoleDown = CVarReadyPoleDown.GetValueOnGameThread();
 	bReadyMuzzleValid = Anim->bReadyMuzzleValid;
+	bReadyInCover = Anim->bInCover;
 	CoverPelvisAlpha = FMath::SmoothStep(0.0f, 1.0f, Anim->LowCoverPelvisAlpha);
 	CoverPelvisTarget = CVarCoverLowPelvisHeight.GetValueOnGameThread();
 	CoverPelvisStrength = CVarCoverLowPelvisDrop.GetValueOnGameThread();
@@ -1463,6 +1464,9 @@ bool UPlayerAnim::IsArmExtended() const
 	return FReadyPoseMath::IsExtended(ExtendAlpha, ExtendTarget);
 }
 
+static TAutoConsoleVariable<float> CVarReadyClavicleRef(TEXT("za.ReadyClavicleRef"), 1.0f,
+	TEXT("엄폐 중 하이 레디일 때 쇄골을 기본 자세 쪽으로 돌리는 정도(0~1). 0이면 끈다"));
+
 void FPlayerAnimProxy::ApplyReadyPose(FPoseContext& Output)
 {
 	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
@@ -1479,6 +1483,13 @@ void FPlayerAnimProxy::ApplyReadyPose(FPoseContext& Output)
 	for (const FCompactPoseBoneIndex I : { UpperR, LowerR, HandR, UpperL, LowerL, HandL, Chest, ClavL, ClavR, Spine3, Neck })
 		if (I == INDEX_NONE)
 			return;
+
+	// 엄폐 중엔 쇄골을 기본 자세 쪽으로 돌린다. 한 손으로 총을 든 엄폐 클립을 좌우 반전하면 왼쪽 쇄골이 총 든 팔 자세(앞으로 나옴)를 받아
+	// 왼팔 위쪽이 가슴 앞을 가로지르며 파고든다.
+	const float ClavicleRef = !bReadyInCover ? 0.0f : FMath::Clamp(CVarReadyClavicleRef.GetValueOnAnyThread(), 0.0f, 1.0f) * ReadyAlpha * (1.0f - ExtendAlpha);
+	if (ClavicleRef > 0.0f)
+		for (const FCompactPoseBoneIndex I : { ClavL, ClavR })
+			Output.Pose[I].SetRotation(FQuat::Slerp(Output.Pose[I].GetRotation(), Bones.GetRefPoseTransform(I).GetRotation(), ClavicleRef).GetNormalized());
 
 	FCSPose<FCompactPose> CS;
 	CS.InitPose(Output.Pose);

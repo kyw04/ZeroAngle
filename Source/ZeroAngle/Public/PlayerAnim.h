@@ -44,6 +44,7 @@ struct FPlayerAnimProxy : public FAnimInstanceProxy
 	float ReadyPoleOut = 30.0f;
 	float ReadyPoleDown = 40.0f;
 	bool bReadyMuzzleValid = false;
+	bool bReadyInCover = false;	// 엄폐 중 하이 레디면 쇄골을 기본 자세 쪽으로 돌린다 (za.ReadyClavicleRef)
 	// 낮은 엄폐: 골반이 이 높이(컴포넌트 공간 cm)보다 높으면 내리고, 다리 IK로 발은 제자리에 둔다
 	float CoverPelvisAlpha = 0.0f;
 	float CoverPelvisTarget = 55.0f;
