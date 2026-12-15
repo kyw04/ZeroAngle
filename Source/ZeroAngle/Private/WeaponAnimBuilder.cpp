@@ -14,6 +14,8 @@
 #include "Engine/SkeletalMesh.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "AnimationRuntime.h"
+#include "Animation/AnimData/IAnimationDataController.h"
+#include "Animation/AnimData/IAnimationDataModel.h"
 
 namespace
 {
@@ -207,6 +209,56 @@ namespace
 				*(RefPose.GetLocation() * Scale).ToString());
 		}
 	}
+
+	// za.MaskAdditiveUpperBody <가산 시퀀스 경로> [기준 본=spine_01] : 기준 본과 그 자식이 아닌 본(루트·골반·다리)의 트랙을 지운다.
+	// 트랙이 없는 본은 기준 자세와 차이가 없어 가산이 0이 된다. 걸으며 장전할 때 장전 클립의 다리·골반 움직임이 걷기 위에 얹히지 않게 한다.
+	void MaskAdditiveUpperBody(const TArray<FString>& Args)
+	{
+		if (Args.Num() < 1)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("사용법: za.MaskAdditiveUpperBody <가산 시퀀스 경로> [기준 본]"));
+			return;
+		}
+		UAnimSequence* Seq = LoadObject<UAnimSequence>(nullptr, *(Args[0] + TEXT(".") + FPackageName::GetShortName(Args[0])));
+		if (!Seq || !Seq->GetSkeleton() || !Seq->IsValidAdditive())
+		{
+			UE_LOG(LogTemp, Error, TEXT("[MaskUpper] 가산 시퀀스가 아님: %s"), *Args[0]);
+			return;
+		}
+		const FName RootName = Args.Num() > 1 ? FName(*Args[1]) : FName(TEXT("spine_01"));
+		const FReferenceSkeleton& Ref = Seq->GetSkeleton()->GetReferenceSkeleton();
+		const int32 RootIndex = Ref.FindBoneIndex(RootName);
+		if (RootIndex == INDEX_NONE)
+		{
+			UE_LOG(LogTemp, Error, TEXT("[MaskUpper] 본 없음: %s"), *RootName.ToString());
+			return;
+		}
+		TArray<FName> Tracks;
+		Seq->GetDataModel()->GetBoneTrackNames(Tracks);
+		IAnimationDataController& Controller = Seq->GetController();
+		Controller.OpenBracket(FText::FromString(TEXT("Mask additive to upper body")));
+		int32 Removed = 0;
+		for (const FName& Name : Tracks)
+		{
+			const int32 Index = Ref.FindBoneIndex(Name);
+			if (Index == INDEX_NONE || Index == RootIndex || Ref.BoneIsChildOf(Index, RootIndex))
+				continue;
+			if (Controller.RemoveBoneTrack(Name))
+			{
+				++Removed;
+				UE_LOG(LogTemp, Display, TEXT("[MaskUpper] 트랙 지움: %s"), *Name.ToString());
+			}
+		}
+		Controller.CloseBracket();
+		Seq->PostEditChange();
+		const bool bSaved = SaveAsset(Seq);
+		UE_LOG(LogTemp, Display, TEXT("[MaskUpper] %s: 트랙 %d개 중 %d개 지움, 저장=%d"), *Seq->GetName(), Tracks.Num(), Removed, bSaved);
+	}
+
+	FAutoConsoleCommand MaskAdditiveUpperBodyCmd(
+		TEXT("za.MaskAdditiveUpperBody"),
+		TEXT("가산 시퀀스에서 기준 본(기본 spine_01) 아래가 아닌 본 트랙을 지워 상체에만 가산되게 한다. <가산 시퀀스 경로> [기준 본]"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&MaskAdditiveUpperBody));
 
 	FAutoConsoleCommand DumpMeshBonesCmd(
 		TEXT("za.DumpMeshBones"),
