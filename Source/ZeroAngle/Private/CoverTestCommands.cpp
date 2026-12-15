@@ -599,6 +599,14 @@ namespace
 		float MaxCamJumpAt = 0.f;
 		float PrevSpeed = 0.f;
 		float LastTransAt = -10.f;
+		// 장전 중 가슴(spine_05) 회전이 캡슐 기준으로 얼마나 흔들리는지 (첫 프레임 기준 최대 각도, 프레임당 최대 변화)
+		bool bChestRef = false;
+		FQuat ChestRef = FQuat::Identity;
+		FQuat PrevChest = FQuat::Identity;
+		float ChestMaxDev = 0.f;
+		float ChestMaxStep = 0.f;
+		float PelvisMaxDev = 0.f;
+		FQuat PelvisRef = FQuat::Identity;
 		float SpeedBeforeTrans = 0.f;
 		int32 Case = 0;
 	};
@@ -811,6 +819,22 @@ namespace
 					}
 				}
 				T->PrevCam = Cam;
+				if (const UPlayerWeaponComponent* RW = P->GetWeaponComp(); RW && RW->IsReloading() && C->IsInCover() && P->GetVelocity().Size2D() > 50.f)
+				{
+					const FQuat Chest = P->GetMesh()->GetSocketTransform(TEXT("spine_05"), RTS_Component).GetRotation();
+					const FQuat Pelvis = P->GetMesh()->GetSocketTransform(TEXT("pelvis"), RTS_Component).GetRotation();
+					if (!T->bChestRef)
+					{
+						T->bChestRef = true;
+						T->ChestRef = Chest;
+						T->PelvisRef = Pelvis;
+						T->PrevChest = Chest;
+					}
+					T->ChestMaxDev = FMath::Max(T->ChestMaxDev, FMath::RadiansToDegrees(Chest.AngularDistance(T->ChestRef)));
+					T->PelvisMaxDev = FMath::Max(T->PelvisMaxDev, FMath::RadiansToDegrees(Pelvis.AngularDistance(T->PelvisRef)));
+					T->ChestMaxStep = FMath::Max(T->ChestMaxStep, FMath::RadiansToDegrees(Chest.AngularDistance(T->PrevChest)));
+					T->PrevChest = Chest;
+				}
 				T->PrevSpeed = P->GetVelocity().Size2D();
 				T->PrevActor = P->GetActorLocation();
 				T->Prev = Kind;
@@ -820,6 +844,8 @@ namespace
 				if (AActor* Box = T->TempBox.Get())
 					Box->Destroy();
 				UE_LOG(LogTemp, Display, TEXT("[Trans] 끝 case %d: 전환 %d번, 카메라 최대 튐=%.1fcm (t=%.2f)"), T->Case, T->Results.Num(), T->MaxCamJump, T->MaxCamJumpAt);
+				if (T->bChestRef)
+					UE_LOG(LogTemp, Display, TEXT("[Trans] 걸으며 장전: 가슴 흔들림 최대 %.1f도(프레임당 최대 %.1f도), 골반 흔들림 최대 %.1f도"), T->ChestMaxDev, T->ChestMaxStep, T->PelvisMaxDev);
 				for (const FString& R : T->Results)
 					UE_LOG(LogTemp, Display, TEXT("[Trans]   %s"), *R);
 				return false;
