@@ -49,6 +49,11 @@ struct FPlayerAnimProxy : public FAnimInstanceProxy
 	float CoverPelvisAlpha = 0.0f;
 	float CoverPelvisTarget = 55.0f;
 	float CoverPelvisStrength = 1.0f;
+	// 전환 클립이 끝나며 캡슐 방향이 바뀌는 순간, 마지막 자세를 붙잡아 두었다가 새 자세로 서서히 넘긴다 (UPlayerAnim::StartPoseFreeze)
+	bool bCaptureTransitionPose = false;
+	int32 FreezeSerial = 0;
+	float FreezeYaw = 0.0f;
+	float FreezeAlpha = 0.0f;
 	// 디버그: 이번 프레임 보정 전 오차와 보정 후 남은 오차 (도)
 	FVector2D SolvedError = FVector2D::ZeroVector;
 	FVector2D SolvedTotal = FVector2D::ZeroVector;
@@ -62,6 +67,10 @@ private:
 	void ApplyUpperBodyPose(FPoseContext& Output);
 	void ApplyReadyPose(FPoseContext& Output);
 	void ApplyCoverPelvisDrop(FPoseContext& Output);
+	void ApplyPoseFreeze(FPoseContext& Output);
+	TArray<FTransform> CapturedPose;
+	TArray<FTransform> FrozenPose;
+	int32 FreezeSerialSeen = 0;
 };
 
 UCLASS()
@@ -74,6 +83,10 @@ public:
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 	virtual void NativeThreadSafeUpdateAnimation(float DeltaSeconds) override;
+
+	// 지난 프레임에 보인 자세를 붙잡아 BlendTime 동안 새 자세로 넘긴다. 캡슐 Yaw를 YawDelta만큼 막 돌렸으면
+	// 붙잡은 자세를 그만큼 되돌려 월드에서 같은 자세로 보이게 한다 (엄폐 전환이 끝나며 몸 방향이 바뀔 때).
+	void StartPoseFreeze(float YawDelta, float BlendTime);
 	
 	UPROPERTY(BlueprintReadOnly, Category = MotionMatching)
 	FTransformTrajectory Trajectory;
@@ -205,6 +218,13 @@ public:
 	bool bInCover = false;
 	UPROPERTY(BlueprintReadOnly, Category = Cover)
 	bool bCoverPeeking = false;
+	// 엄폐 전환 클립 재생 중 (골반 내리기 등 엄폐 보정을 끈다)
+	bool bCoverTransitioning = false;
+	int32 PoseFreezeSerial = 0;
+	float PoseFreezeYaw = 0.0f;
+	float PoseFreezeTime = 0.0f;
+	float PoseFreezeDuration = 0.0f;
+	float PoseFreezeAlpha = 0.0f;
 	UPROPERTY(BlueprintReadOnly, Category = Cover)
 	ECoverHeight CoverHeight = ECoverHeight::None;
 	// 엄폐 이동 클립 원래 속도(cm/s). 클립을 실제 속도에 맞춰 재생한다

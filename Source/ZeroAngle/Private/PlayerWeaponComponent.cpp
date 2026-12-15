@@ -293,6 +293,12 @@ void UPlayerWeaponComponent::Reload()
 	{
 		return;
 	}
+	// 엄폐 전환 클립(붙기·떼기 등) 중엔 장전하지 않는다. 같은 슬롯이라 장전 몽타주가 전환 클립을 끊는다.
+	if (const UPlayerCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr)
+	{
+		if (Cover->IsTransitioning())
+			return;
+	}
 	const UWeaponData* Data = Weapon->GetData();
 	if (Weapon->AmmoInMag >= Data->MagazineSize)
 	{

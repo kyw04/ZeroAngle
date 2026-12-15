@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "PlayerBaseComponent.h"
 #include "CoverTypes.h"
+#include "CoverMath.h"
 #include "PlayerCoverComponent.generated.h"
 
 // 자동 엄폐. 벽 쪽으로 잠깐 밀면 붙고, 벽 따라 이동·끝 멈춤·바깥 모서리 돌기·내밀어 쏘기를 맡는다.
@@ -117,6 +118,28 @@ public:
 	float GetEdgePushTime() const { return EdgePushTime; }
 	bool IsBlending() const { return BlendKind != EBlend::None; }
 
+	// 전환 클립(붙기·떼기·좌우 전환·건너가기)을 재생 중인지. 그동안 이동·조준·장전·웅크리기·달리기 입력을 무시한다.
+	bool IsTransitioning() const { return TransKind != ECoverTransition::None; }
+	ECoverTransition GetTransition() const { return TransKind; }
+	// 지금 전환이 끝날 때 캡슐이 설 자리 (테스트용)
+	FVector GetTransitionTarget() const { return TransTo; }
+
+	// 전환 클립 폴더. 이름은 A_Cover_<Crouch|Stand>_<Enter|Exit|Turn|ToCover>[_Mirror]
+	// 원본은 몸 기준 왼쪽(엄폐 오른쪽, Facing Right)을 보는 자세로 시작하거나 끝나고, _Mirror는 반대쪽이다(za.BuildCoverMirrorClips).
+	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
+	FString TransitionClipFolder = TEXT("/Game/Fab/UEFN_Mannequin/Animations/Cover/");
+	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
+	float TransitionBlendIn = 0.15f;
+	// 끝에 몸 방향이 바뀌지 않는 전환(좌우 전환·건너가기)의 블렌드 아웃. 몸 방향이 바뀌는 붙기·떼기는 0이다.
+	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
+	float TransitionBlendOut = 0.2f;
+	// 몸 방향이 바뀌는 전환(붙기·떼기)이 끝날 때 클립 끝 자세를 다음 자세로 섞는 시간
+	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
+	float TransitionFreezeBlend = 0.3f;
+	// 전환 중 캡슐을 클립 방향으로 돌리는 속도(도/초)
+	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
+	float TransitionTurnRate = 720.f;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -137,6 +160,20 @@ private:
 	bool TraceCorner(const FVector& Origin, const FVector& WallNormal, const FVector& WallPoint, float Sign, FHitResult& OutHit) const;
 	bool TraceWall(const FVector& Start, const FVector& Dir, float Length, FHitResult& OutHit) const;
 	void DrawDebug(const FCoverInfo& Shown, bool bValid) const;
+
+	// 전환 클립을 찾는다. 없으면 nullptr (호출자는 클립 없이 예전처럼 바로 처리한다).
+	UAnimSequence* FindTransitionClip(ECoverTransition Kind, ECoverHeight Height, bool bMirror);
+	// 클립을 전신 슬롯에 재생하고, 클립 길이 동안 캡슐을 Target까지 옮긴다. 전환 중엔 캡슐 방향을 DuringYaw로 돌리고,
+	// bSetEndYaw면 끝나는 프레임에 EndYaw로 바꾼다. 끝나면 Facing = EndFacing.
+	bool StartTransition(ECoverTransition Kind, UAnimSequence* Clip, const FVector& Target, float DuringYaw, bool bSetEndYaw, float EndYaw, ECoverSide EndFacing);
+	void TickTransition(float DeltaTime);
+	void FinishTransition();
+	// 엄폐가 갑자기 풀릴 때(추락 등) 전환을 멈춘다
+	void CancelTransition();
+	// 떼기 클립을 튼다. 못 틀면 false (호출자가 바로 LeaveCover)
+	bool StartExit();
+	// 장전 중엔 전환 클립이 장전 몽타주를 끊으므로 틀지 않는다
+	bool CanPlayTransition() const;
 
 	bool bInCover = false;
 	FCoverInfo Info;
@@ -181,4 +218,19 @@ private:
 	FVector LastInputDir = FVector::ZeroVector;		// 모서리 보정을 거친 입력 방향
 	FVector LastRawInputDir = FVector::ZeroVector;	// 키 입력 그대로의 방향
 	uint64 LastInputFrame = 0;
+
+	// 전환
+	ECoverTransition TransKind = ECoverTransition::None;
+	FVector TransFrom = FVector::ZeroVector;
+	FVector TransTo = FVector::ZeroVector;
+	float TransTime = 0.f;
+	FCoverMoveCurve TransCurve;
+	float TransDuringYaw = 0.f;
+	bool bTransSetEndYaw = false;
+	float TransEndYaw = 0.f;
+	ECoverSide TransEndFacing = ECoverSide::Right;
+	UPROPERTY(Transient)
+	TObjectPtr<class UAnimMontage> TransMontage;
+	UPROPERTY(Transient)
+	TMap<FName, TObjectPtr<class UAnimSequence>> TransitionClips;
 };

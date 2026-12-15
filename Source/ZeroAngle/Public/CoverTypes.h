@@ -20,6 +20,17 @@ enum class ECoverSide : uint8
 	Right
 };
 
+// 엄폐 전환 클립 종류. 재생하는 동안 조작을 막는다.
+UENUM(BlueprintType)
+enum class ECoverTransition : uint8
+{
+	None,
+	Enter,		// 벽에 붙기
+	Exit,		// 벽에서 떨어지기
+	Turn,		// 벽에 붙은 채 보는 쪽 바꾸기
+	ToCover		// 옆에 떨어진 다른 벽으로 건너가기
+};
+
 // 엄폐 중 이동 입력을 해석한 결과.
 UENUM(BlueprintType)
 enum class ECoverMove : uint8

@@ -719,6 +719,10 @@ void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
 	CoverPelvisAlpha = FMath::SmoothStep(0.0f, 1.0f, Anim->LowCoverPelvisAlpha);
 	CoverPelvisTarget = CVarCoverLowPelvisHeight.GetValueOnGameThread();
 	CoverPelvisStrength = CVarCoverLowPelvisDrop.GetValueOnGameThread();
+	bCaptureTransitionPose = Anim->bCoverTransitioning;
+	FreezeSerial = Anim->PoseFreezeSerial;
+	FreezeYaw = Anim->PoseFreezeYaw;
+	FreezeAlpha = Anim->PoseFreezeAlpha;
 }
 
 void FPlayerAnimProxy::ApplyUpperBodyPose(FPoseContext& Output)
@@ -831,7 +835,47 @@ bool FPlayerAnimProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* I
 	}
 	if (InRootNode == GetRootNode() && ReadyAlpha > 0.0f && ExtendAlpha < 1.0f && bReadyMuzzleValid)
 		ApplyReadyPose(Output);
+	if (InRootNode == GetRootNode())
+		ApplyPoseFreeze(Output);
 	return true;
+}
+
+void FPlayerAnimProxy::ApplyPoseFreeze(FPoseContext& Output)
+{
+	FCompactPose& Pose = Output.Pose;
+	const int32 Num = Pose.GetNumBones();
+	if (FreezeSerial != FreezeSerialSeen)
+	{
+		FreezeSerialSeen = FreezeSerial;
+		FrozenPose = CapturedPose;
+		// 캡슐이 FreezeYaw만큼 돌았으니 붙잡은 자세를 루트 바로 아래 본에서 그만큼 되돌린다. 루트에서 돌리면
+		// 새 자세와 섞을 때 루트가 180도를 돌며 몸이 한 바퀴 도는 것처럼 보인다.
+		if (FrozenPose.Num() == Num && Num > 0)
+		{
+			const FTransform Root = FrozenPose[0];
+			const FTransform Undo(FQuat(FVector::UpVector, FMath::DegreesToRadians(-FreezeYaw)));
+			const FBoneContainer& Bones = Pose.GetBoneContainer();
+			for (int32 I = 1; I < Num; ++I)
+				if (Bones.GetParentBoneIndex(FCompactPoseBoneIndex(I)) == FCompactPoseBoneIndex(0))
+					FrozenPose[I] = FrozenPose[I] * Root * Undo * Root.Inverse();
+		}
+	}
+	if (FreezeAlpha > 0.0f && FrozenPose.Num() == Num)
+	{
+		for (int32 I = 0; I < Num; ++I)
+		{
+			FTransform& Bone = Pose[FCompactPoseBoneIndex(I)];
+			FTransform Out;
+			Out.Blend(Bone, FrozenPose[I], FreezeAlpha);
+			Bone = Out;
+		}
+	}
+	if (bCaptureTransitionPose)
+	{
+		CapturedPose.SetNum(Num, EAllowShrinking::No);
+		for (int32 I = 0; I < Num; ++I)
+			CapturedPose[I] = Pose[FCompactPoseBoneIndex(I)];
+	}
 }
 
 void FPlayerAnimProxy::SolveAimSpine(FPoseContext& Output)
@@ -961,9 +1005,25 @@ void FPlayerAnimProxy::SolveAimSpine(FPoseContext& Output)
 			Output.Pose[Spine[i]].SetRotation(FQuat::Slerp(Original[i], Output.Pose[Spine[i]].GetRotation(), AimAlpha).GetNormalized());
 }
 
+void UPlayerAnim::StartPoseFreeze(float YawDelta, float BlendTime)
+{
+	++PoseFreezeSerial;
+	PoseFreezeYaw = YawDelta;
+	PoseFreezeTime = 0.0f;
+	PoseFreezeDuration = FMath::Max(BlendTime, 0.01f);
+}
+
 void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
+	// 붙잡은 자세 비율: 첫 프레임은 1(지난 프레임 그대로), BlendTime 동안 0으로
+	if (PoseFreezeDuration > 0.0f)
+	{
+		PoseFreezeAlpha = 1.0f - FMath::SmoothStep(0.0f, 1.0f, PoseFreezeTime / PoseFreezeDuration);
+		PoseFreezeTime += DeltaSeconds;
+		if (PoseFreezeAlpha <= 0.0f)
+			PoseFreezeDuration = 0.0f;
+	}
 	if (!CharMove)
 		return;
 	
@@ -1115,6 +1175,7 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	// 몸은 벽을 등진다. 엄폐 오른쪽(벽을 마주 볼 때 오른쪽)은 몸 기준 왼쪽이라 클립 방향 L을 쓴다.
 	bInCover = false;
 	bCoverPeeking = false;
+	bCoverTransitioning = false;
 	ECoverSide CoverMoveSide = CoverFacing;	// 엄폐 이동 클립 방향: 실제 이동 방향(벽 기준). 거의 멈춰 있으면 CoverFacing
 	float CoverAlongSpeed = 0.0f;			// 벽을 따라 실제로 움직이는 속도(cm/s)
 	if (const ATPSPlayer* CoverPlayer = Cast<ATPSPlayer>(Character))
@@ -1123,6 +1184,7 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 		{
 			bInCover = Cover->IsInCover();
 			bCoverPeeking = Cover->IsPeeking();
+			bCoverTransitioning = Cover->IsTransitioning();
 			CoverHeight = Cover->GetCoverInfo().Height;
 			CoverClipSpeed = FMath::Max(Cover->GetClipSpeed(), 1.0f);
 			CoverFacing = Cover->GetFacingSide();
@@ -1156,7 +1218,7 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	bUsingCoverDatabase = bInCover && !bCoverPeeking && !bIsAiming && !bIsFalling && !bCoverReloading;
 	// 낮은 엄폐에서 걸을 때 몸이 올라오지 않게 골반을 내린다 (FPlayerAnimProxy::ApplyCoverPelvisDrop). 내다보기·조준 중에는 끈다.
 	{
-		const bool bWantPelvisDrop = bInCover && CoverHeight == ECoverHeight::Low && !bCoverPeeking && !bIsAiming && !bIsFalling;
+		const bool bWantPelvisDrop = bInCover && CoverHeight == ECoverHeight::Low && !bCoverPeeking && !bIsAiming && !bIsFalling && !bCoverTransitioning;
 		LowCoverPelvisAlpha = FMath::FInterpConstantTo(LowCoverPelvisAlpha, bWantPelvisDrop ? 1.0f : 0.0f, DeltaSeconds, 5.0f);
 	}
 	if (bUsingCoverDatabase)
