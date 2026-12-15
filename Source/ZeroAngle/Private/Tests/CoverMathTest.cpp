@@ -102,6 +102,33 @@ bool FCoverMathTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("목표보다 낮으면 그대로"), FCoverMath::LowCoverPelvisDrop(50.f, 53.f, 1.f), 0.f);
 	TestEqual(TEXT("강도는 0~1로 자름"), FCoverMath::LowCoverPelvisDrop(66.f, 53.f, 2.f), 13.f, 0.001f);
 
+	{
+		const FCoverMoveCurve Lin = FCoverMath::MakeMoveCurve({ 0.f, 50.f, 100.f }, 2.f);
+		TestEqual(TEXT("곡선: 등속이면 절반 시간에 0.5"), Lin.Evaluate(1.f), 0.5f, 0.001f);
+		TestEqual(TEXT("곡선: 시작 0"), Lin.Evaluate(0.f), 0.f, 0.001f);
+		TestEqual(TEXT("곡선: 끝을 넘으면 1"), Lin.Evaluate(5.f), 1.f, 0.001f);
+		const FCoverMoveCurve Fast = FCoverMath::MakeMoveCurve({ 0.f, 90.f, 100.f }, 2.f);
+		TestEqual(TEXT("곡선: 앞에서 빨리 가면 절반 시간에 0.9"), Fast.Evaluate(1.f), 0.9f, 0.001f);
+		const FCoverMoveCurve Still = FCoverMath::MakeMoveCurve({ 0.f, 0.f, 0.f }, 1.f);
+		TestEqual(TEXT("곡선: 이동 없는 클립은 시간 비례"), Still.Evaluate(0.25f), 0.25f, 0.001f);
+		TestEqual(TEXT("곡선: 샘플 없음 -> 1"), FCoverMoveCurve().Evaluate(0.5f), 1.f);
+	}
+	TestTrue(TEXT("Turn: 낮은 엄폐, 멈춤, 반대 키 새로 누름"), FCoverMath::ShouldStartTurn(true, false, 5.f, 138.f, ECoverSide::Left, ECoverSide::Right, true));
+	TestFalse(TEXT("Turn: 같은 쪽 키"), FCoverMath::ShouldStartTurn(true, false, 5.f, 138.f, ECoverSide::Left, ECoverSide::Left, true));
+	TestFalse(TEXT("Turn: 걷는 중"), FCoverMath::ShouldStartTurn(true, false, 140.f, 138.f, ECoverSide::Left, ECoverSide::Right, true));
+	TestFalse(TEXT("Turn: 높은 엄폐"), FCoverMath::ShouldStartTurn(false, false, 5.f, 138.f, ECoverSide::Left, ECoverSide::Right, true));
+	TestFalse(TEXT("Turn: 내미는 중"), FCoverMath::ShouldStartTurn(true, true, 5.f, 138.f, ECoverSide::Left, ECoverSide::Right, true));
+	TestFalse(TEXT("Turn: 누르고 있던 키(새로 누름 아님)"), FCoverMath::ShouldStartTurn(true, false, 5.f, 138.f, ECoverSide::Left, ECoverSide::Right, false));
+	TestTrue(TEXT("건너가기: 0.3초, 모서리 없음, 낮은 엄폐"), FCoverMath::ShouldCrossToCover(0.3f, false, true));
+	TestFalse(TEXT("건너가기: 0.29초"), FCoverMath::ShouldCrossToCover(0.29f, false, true));
+	TestFalse(TEXT("건너가기: 모서리 우선"), FCoverMath::ShouldCrossToCover(1.f, true, true));
+	TestFalse(TEXT("건너가기: 높은 엄폐"), FCoverMath::ShouldCrossToCover(1.f, false, false));
+	TestTrue(TEXT("후보 벽: 같은 방향 200cm"), FCoverMath::IsGapCoverCandidate(FVector(1, 0, 0), FVector(1, 0, 0), 200.f, 400.f, 30.f));
+	TestTrue(TEXT("후보 벽: 25도"), FCoverMath::IsGapCoverCandidate(FVector(1, 0, 0), FRotator(0, 25, 0).Vector(), 200.f, 400.f, 30.f));
+	TestFalse(TEXT("후보 벽: 40도"), FCoverMath::IsGapCoverCandidate(FVector(1, 0, 0), FRotator(0, 40, 0).Vector(), 200.f, 400.f, 30.f));
+	TestFalse(TEXT("후보 벽: 너무 멂"), FCoverMath::IsGapCoverCandidate(FVector(1, 0, 0), FVector(1, 0, 0), 401.f, 400.f, 30.f));
+	TestFalse(TEXT("후보 벽: 거리 0(같은 벽)"), FCoverMath::IsGapCoverCandidate(FVector(1, 0, 0), FVector(1, 0, 0), 0.f, 400.f, 30.f));
+
 	return true;
 }
 

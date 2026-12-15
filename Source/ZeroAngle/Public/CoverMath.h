@@ -3,6 +3,15 @@
 #include "CoreMinimal.h"
 #include "CoverTypes.h"
 
+// 전환 클립(붙기·떼기·건너가기) 동안 캡슐이 목표까지 가는 진행 곡선. Alpha는 0~Duration을 균등 샘플한 누적 진행(0→1).
+struct ZEROANGLE_API FCoverMoveCurve
+{
+	TArray<float> Alpha;
+	float Duration = 0.f;
+	// 시간(초)에서의 진행(0~1). 샘플이 2개 미만이거나 Duration이 0 이하면 1.
+	float Evaluate(float Time) const;
+};
+
 // 월드 없이 계산하는 엄폐 판정. 트레이스 결과와 입력만 받는다.
 struct ZEROANGLE_API FCoverMath
 {
@@ -43,4 +52,16 @@ struct ZEROANGLE_API FCoverMath
 	// 낮은 엄폐에서 골반을 내릴 거리(cm). 이동 클립은 대기 클립보다 골반이 13cm 높아 걷기 시작하면 몸이 올라온다.
 	// PelvisZ가 TargetZ보다 높은 만큼에 Strength(0~1)를 곱한다. 낮으면 0.
 	static float LowCoverPelvisDrop(float PelvisZ, float TargetZ, float Strength);
+
+	// 클립 루트 이동의 누적 거리(첫 값 0, 균등 시간 샘플)로 진행 곡선을 만든다. 전체 이동이 0.1cm 미만이면 시간 비례 직선.
+	static FCoverMoveCurve MakeMoveCurve(const TArray<float>& CumulativeDistance, float Duration);
+
+	// 낮은 엄폐에서 거의 멈춰 있을 때 보던 쪽과 반대 키를 새로 누르면 좌우 전환(Turn) 클립을 튼다
+	static bool ShouldStartTurn(bool bLowCover, bool bPeeking, float AlongSpeed, float StartSpeed, ECoverSide Facing, ECoverSide Pressed, bool bNewPress);
+
+	// 낮은 엄폐 끝에서 모서리가 없을 때 CornerDelay 동안 밀면 옆 벽으로 건너간다
+	static bool ShouldCrossToCover(float PushAtEdgeSeconds, bool bHasCorner, bool bLowCover);
+
+	// 건너갈 후보 벽: 지금 벽과 수평 법선 각이 MaxAngleDeg 안이고 0 < Gap <= MaxGap
+	static bool IsGapCoverCandidate(const FVector& CurNormal, const FVector& CandNormal, float Gap, float MaxGap, float MaxAngleDeg);
 };

@@ -95,3 +95,43 @@ float FCoverMath::LowCoverPelvisDrop(float PelvisZ, float TargetZ, float Strengt
 {
 	return FMath::Max(PelvisZ - TargetZ, 0.0f) * FMath::Clamp(Strength, 0.0f, 1.0f);
 }
+
+float FCoverMoveCurve::Evaluate(float Time) const
+{
+	if (Alpha.Num() < 2 || Duration <= 0.f)
+		return 1.f;
+	const float X = FMath::Clamp(Time / Duration, 0.f, 1.f) * (Alpha.Num() - 1);
+	const int32 I = FMath::Min(FMath::FloorToInt32(X), Alpha.Num() - 2);
+	return FMath::Lerp(Alpha[I], Alpha[I + 1], X - I);
+}
+
+FCoverMoveCurve FCoverMath::MakeMoveCurve(const TArray<float>& CumulativeDistance, float Duration)
+{
+	FCoverMoveCurve Curve;
+	Curve.Duration = Duration;
+	const int32 N = CumulativeDistance.Num();
+	if (N < 2)
+		return Curve;
+	const float Total = CumulativeDistance.Last();
+	Curve.Alpha.SetNum(N);
+	for (int32 i = 0; i < N; ++i)
+		Curve.Alpha[i] = Total < 0.1f ? float(i) / (N - 1) : FMath::Clamp(CumulativeDistance[i] / Total, 0.f, 1.f);
+	return Curve;
+}
+
+bool FCoverMath::ShouldStartTurn(bool bLowCover, bool bPeeking, float AlongSpeed, float StartSpeed, ECoverSide Facing, ECoverSide Pressed, bool bNewPress)
+{
+	return bLowCover && !bPeeking && bNewPress && AlongSpeed <= StartSpeed && Facing != Pressed;
+}
+
+bool FCoverMath::ShouldCrossToCover(float PushAtEdgeSeconds, bool bHasCorner, bool bLowCover)
+{
+	return !bHasCorner && bLowCover && PushAtEdgeSeconds >= CornerDelay;
+}
+
+bool FCoverMath::IsGapCoverCandidate(const FVector& CurNormal, const FVector& CandNormal, float Gap, float MaxGap, float MaxAngleDeg)
+{
+	const FVector A = CurNormal.GetSafeNormal2D();
+	const FVector B = CandNormal.GetSafeNormal2D();
+	return Gap > 0.f && Gap <= MaxGap && FVector::DotProduct(A, B) >= FMath::Cos(FMath::DegreesToRadians(MaxAngleDeg));
+}
