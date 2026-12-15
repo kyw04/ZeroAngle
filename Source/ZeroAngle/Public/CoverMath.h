@@ -62,6 +62,14 @@ struct ZEROANGLE_API FCoverMath
 	// 낮은 엄폐 끝에서 모서리가 없을 때 CornerDelay 동안 밀면 옆 벽으로 건너간다
 	static bool ShouldCrossToCover(float PushAtEdgeSeconds, bool bHasCorner, bool bLowCover);
 
+	// 달려서 벽으로 다가갈 때 속도 비율(0 = 최저 속도, 1 = 원래 속도). Travel은 붙을 자리까지 남은 거리, EnterDistance는 붙기 클립이
+	// 가는 거리, SlowDistance는 그 앞에서 속도를 줄이기 시작하는 구간 길이. 붙기 클립 거리에 들어오면 0, 그 바깥 SlowDistance부터 1.
+	static float ApproachAlpha(float Travel, float EnterDistance, float SlowDistance);
+
+	// 벽으로 계속 가고 있으면, 붙을 자리까지 남은 거리가 붙기 클립 거리 안에 들어오는 순간 붙기 클립을 튼다 (클립 걸음과 실제 거리가 맞는다).
+	// MoveDot은 이동 방향과 벽 안쪽(-법선)의 내적.
+	static bool ShouldApproachAttach(float Travel, float EnterDistance, float MoveDot, bool bAiming, bool bSprinting);
+
 	// 건너갈 후보 벽: 지금 벽과 수평 법선 각이 MaxAngleDeg 안이고 0 < Gap <= MaxGap
 	static bool IsGapCoverCandidate(const FVector& CurNormal, const FVector& CandNormal, float Gap, float MaxGap, float MaxAngleDeg);
 };

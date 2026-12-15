@@ -139,6 +139,8 @@ void UPlayerCoverComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 
 	if (bInCover)
 		UpdateCoverTick(DeltaTime);
+	else
+		UpdateApproach();
 
 	if (CVarCoverDebug.GetValueOnGameThread() != 0)
 	{
@@ -240,7 +242,7 @@ void UPlayerCoverComponent::EnterCover(const FCoverInfo& NewInfo, const FVector&
 	// 붙기 클립은 벽을 보고 걸어와 돌아서는 동작이다. 전환 중엔 캡슐이 벽을 보고, 끝나는 프레임에 벽을 등진다.
 	const FVector Stand = WallStandPoint(Info, Me->GetActorLocation());
 	const float CoverYaw = Info.WallNormal.Rotation().Yaw;
-	UAnimSequence* Clip = CanPlayTransition() ? FindTransitionClip(ECoverTransition::Enter, Info.Height, Facing == ECoverSide::Left) : nullptr;
+	UAnimSequence* Clip = CanPlayTransition(true) ? FindTransitionClip(ECoverTransition::Enter, Info.Height, Facing == ECoverSide::Left) : nullptr;
 	if (!StartTransition(ECoverTransition::Enter, Clip, Stand, (-Info.WallNormal).Rotation().Yaw, true, CoverYaw, Facing))
 		StartBlend(EBlend::Attach, Stand, AttachBlendTime);
 }
@@ -635,10 +637,13 @@ bool UPlayerCoverComponent::HandleSprintPressed()
 	return true;
 }
 
-bool UPlayerCoverComponent::CanPlayTransition() const
+bool UPlayerCoverComponent::CanPlayTransition(bool bAllowDuringReload) const
 {
 	const UPlayerWeaponComponent* Weapon = Me ? Me->GetWeaponComp() : nullptr;
-	return Me && Me->GetMesh() && Me->GetMesh()->GetAnimInstance() && !(Weapon && Weapon->IsReloading());
+	if (bAllowDuringReload)
+		Weapon = nullptr;
+	// 엿보기에서 돌아오는 중엔 아직 엄폐 끝 바깥에 있다. 거기서 클립을 틀면 돌아오기가 끊겨 밖에 남는다.
+	return Me && Me->GetMesh() && Me->GetMesh()->GetAnimInstance() && !(Weapon && Weapon->IsReloading()) && BlendKind != EBlend::Unpeek;
 }
 
 UAnimSequence* UPlayerCoverComponent::FindTransitionClip(ECoverTransition Kind, ECoverHeight Height, bool bMirror)
@@ -676,10 +681,23 @@ bool UPlayerCoverComponent::StartTransition(ECoverTransition Kind, UAnimSequence
 		Prev = P;
 		Dist.Add(Acc);
 	}
-	// 몽타주는 두 번 반복으로 걸어 두고 끝은 직접 멈춘다. 몽타주가 먼저 끝나 한 프레임 엄폐 자세가 옛 방향으로 보이는 일을 막는다.
-	UAnimMontage* Montage = Anim->PlaySlotAnimationAsDynamicMontage(Clip, TEXT("DefaultSlot"), TransitionBlendIn, 0.f, 1.f, 2);
+	// 장전 몽타주가 같은 슬롯이라 전환 클립과 같이 못 튼다. 장전은 멈췄다가 전환이 끝나면 처음부터 다시 한다.
+	bReloadAfterTransition = false;
+	if (UPlayerWeaponComponent* Weapon = Me->GetWeaponComp())
+	{
+		if (Weapon->IsReloading())
+		{
+			Weapon->CancelReload(0.f);
+			bReloadAfterTransition = true;
+		}
+	}
+	// 몽타주는 한 번만 틀고 저절로 빠지지 않게 해 끝 프레임에 머물게 한다. 끝은 직접 멈춘다.
+	// (반복으로 걸면 끝 프레임에서 첫 프레임으로 넘어가 선 자세가 한 프레임 보이고, 그 자세가 붙잡혀 머리가 40cm 튄다.
+	//  저절로 빠지게 두면 몽타주가 먼저 끝나 한 프레임 엄폐 자세가 옛 방향으로 보인다.)
+	UAnimMontage* Montage = Anim->PlaySlotAnimationAsDynamicMontage(Clip, TEXT("DefaultSlot"), TransitionBlendIn, 0.f, 1.f, 1);
 	if (!Montage)
 		return false;
+	Montage->bEnableAutoBlendOut = false;
 	TransMontage = Montage;
 	TransCurve = FCoverMath::MakeMoveCurve(Dist, Duration);
 	TransKind = Kind;
@@ -702,7 +720,28 @@ void UPlayerCoverComponent::TickTransition(float DeltaTime)
 	FVector P = FMath::Lerp(TransFrom, TransTo, TransCurve.Evaluate(TransTime));
 	P.Z = Me->GetActorLocation().Z;
 	// 건너가기는 시작할 때 길을 미리 쓸어 봤다. 벽 가까이 붙어 가는 길이라 쓸면 벽 모서리에 걸린다.
+	if (TransKind == ECoverTransition::ToCover)
+	{
+		// 건너가는 동안 사람·물체가 길에 들어오면 뚫고 지나가지 않게 멈춘다 (벽 같은 고정물은 시작할 때 쓸어 봤다)
+		FCollisionObjectQueryParams Objects;
+		Objects.AddObjectTypesToQuery(ECC_Pawn);
+		Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
+		Objects.AddObjectTypesToQuery(ECC_Vehicle);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(CoverCross), false, Me);
+		const UCapsuleComponent* Capsule = Me->GetCapsuleComponent();
+		if (GetWorld()->OverlapAnyTestByObjectType(P, FQuat::Identity, Objects, FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius() - 1.f, Capsule->GetScaledCapsuleHalfHeight() - 1.f), Params))
+		{
+			UE_LOG(LogTemp, Display, TEXT("[Cover] 건너가는 길이 막혀 멈춘다"));
+			CancelTransition();
+			return;
+		}
+	}
 	Me->SetActorLocation(P, TransKind != ECoverTransition::ToCover);
+	// 몽타주 재생 위치를 진행 시간에 맞춘다. 메시가 이 뒤에 이번 프레임만큼 몽타주를 더 진행하므로 그만큼 빼 둔다.
+	// 맞추지 않으면 엄폐 틱 안에서 시작한 전환(다가가 붙기)은 몽타주가 한 프레임 앞서, 끝 프레임에 몽타주가 먼저 끝나 머리가 36cm 튄다.
+	if (UAnimInstance* Anim = Me->GetMesh()->GetAnimInstance())
+		if (TransMontage)
+			Anim->Montage_SetPosition(TransMontage, FMath::Clamp(TransTime - DeltaTime, 0.f, TransCurve.Duration - 0.01f));
 	FRotator Rot = Me->GetActorRotation();
 	Rot.Yaw = FMath::FixedTurn(Rot.Yaw, TransDuringYaw, TransitionTurnRate * DeltaTime);
 	Me->SetActorRotation(Rot);
@@ -731,6 +770,7 @@ void UPlayerCoverComponent::FinishTransition()
 	if (UPlayerAnim* PlayerAnim = Cast<UPlayerAnim>(Anim))
 		PlayerAnim->StartPoseFreeze(YawDelta, TransitionFreezeBlend);
 	Facing = TransEndFacing;
+	ResumeReloadAfterTransition();
 	if (Kind == ECoverTransition::ToCover)
 	{
 		Info = PendingInfo;
@@ -751,6 +791,61 @@ void UPlayerCoverComponent::CancelTransition()
 	if (Anim && TransMontage)
 		Anim->Montage_Stop(TransitionBlendOut, TransMontage);
 	TransMontage = nullptr;
+	ResumeReloadAfterTransition();
+}
+
+void UPlayerCoverComponent::ResumeReloadAfterTransition()
+{
+	if (!bReloadAfterTransition)
+		return;
+	bReloadAfterTransition = false;
+	if (UPlayerWeaponComponent* Weapon = Me->GetWeaponComp())
+		Weapon->Reload();
+}
+
+void UPlayerCoverComponent::UpdateApproach()
+{
+	ApproachAlphaNow = 1.f;
+	const bool bHasInput = LastInputFrame + 1 >= GFrameCounter && !LastInputDir.IsNearlyZero();
+	const UCharacterMovementComponent* CharMove = Me->GetCharacterMovement();
+	if (!bHasInput || CharMove->IsFalling())
+		return;
+	const UPlayerMoveComponent* Move = Me->GetMoveComp();
+	const bool bAiming = Move && Move->IsAiming();
+	const bool bSprinting = Move && Move->bSprintHeld;
+	if (bAiming || bSprinting)
+		return;
+
+	// 이동 방향으로 허리 높이에서 벽을 찾는다
+	const FVector Dir = LastInputDir.GetSafeNormal2D();
+	const UCapsuleComponent* Capsule = Me->GetCapsuleComponent();
+	const float Radius = Capsule->GetScaledCapsuleRadius();
+	const FVector Loc = Me->GetActorLocation();
+	const FVector Waist(Loc.X, Loc.Y, Loc.Z - Capsule->GetScaledCapsuleHalfHeight() + WaistTraceHeight);
+	const float Look = Radius + ApproachSlowDistance + 150.f;
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(CoverApproach), false, Me);
+	if (!GetWorld()->LineTraceSingleByChannel(Hit, Waist, Waist + Dir * Look, ECC_Visibility, Params) || FMath::Abs(Hit.ImpactNormal.Z) > 0.3f)
+		return;
+	const FVector N = Hit.ImpactNormal.GetSafeNormal2D();
+	const float MoveDot = FVector::DotProduct(-N, Dir);
+	if (MoveDot < 0.7f)
+		return;
+	// 엄폐로 쓸 수 있는 벽인지: 붙을 자리에서 벽을 판정해 본다
+	FVector Stand = Hit.ImpactPoint + N * (Radius + WallGap);
+	Stand.Z = Loc.Z;
+	FCoverInfo NewInfo;
+	if (!ProbeWall(Stand, N, NewInfo) || NewInfo.Height == ECoverHeight::None)
+		return;
+	UAnimSequence* Clip = FindTransitionClip(ECoverTransition::Enter, NewInfo.Height, false);
+	const float EnterDistance = Clip ? Clip->ExtractRootMotionFromRange(0.0, Clip->GetPlayLength(), FAnimExtractContext(0.0, true)).GetTranslation().Size2D() : 0.f;
+	const float Travel = FVector::DotProduct(Loc - Stand, N);
+	ApproachAlphaNow = FCoverMath::ApproachAlpha(Travel, EnterDistance, ApproachSlowDistance);
+	if (Clip && CanPlayTransition(true) && FCoverMath::ShouldApproachAttach(Travel, EnterDistance, MoveDot, bAiming, bSprinting))
+	{
+		ApproachAlphaNow = 1.f;
+		EnterCover(NewInfo, Dir);
+	}
 }
 
 bool UPlayerCoverComponent::TryCrossToCover(ECoverSide Side)
@@ -822,7 +917,7 @@ bool UPlayerCoverComponent::TryStartTurn(ECoverSide Pressed)
 
 bool UPlayerCoverComponent::StartExit()
 {
-	if (!bInCover || bPeeking || IsTransitioning() || !CanPlayTransition())
+	if (!bInCover || bPeeking || IsTransitioning() || !CanPlayTransition(true))
 		return false;
 	UAnimSequence* Clip = FindTransitionClip(ECoverTransition::Exit, Info.Height, Facing == ECoverSide::Left);
 	if (!Clip)

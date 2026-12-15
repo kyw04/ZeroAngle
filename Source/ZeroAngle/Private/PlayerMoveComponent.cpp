@@ -280,6 +280,18 @@ void UPlayerMoveComponent::ApplyGaitSettings()
 		}
 	}
 
+	// 엄폐로 쓸 벽으로 다가가면 속도를 점점 줄인다 (붙기 클립 걸음 속도에 맞춰 들어가게)
+	if (const UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	{
+		const float Alpha = Cover->GetApproachAlpha();
+		if (!Cover->IsInCover() && Alpha < 1.0f)
+		{
+			const float Speed = FMath::Min(Settings.MaxSpeed, FMath::Lerp(Cover->ApproachMinSpeed, Settings.MaxSpeed, Alpha));
+			CharMove->MaxWalkSpeed = Speed;
+			CharMove->MaxWalkSpeedCrouched = Speed;
+		}
+	}
+
 	// 조준 이동: 이동 방향(정면/옆/뒤)에 따라 최대 속도를 클립 속도에 맞춘다
 	if (bStrafing)
 	{

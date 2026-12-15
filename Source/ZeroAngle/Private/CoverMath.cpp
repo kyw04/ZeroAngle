@@ -135,3 +135,15 @@ bool FCoverMath::IsGapCoverCandidate(const FVector& CurNormal, const FVector& Ca
 	const FVector B = CandNormal.GetSafeNormal2D();
 	return Gap > 0.f && Gap <= MaxGap && FVector::DotProduct(A, B) >= FMath::Cos(FMath::DegreesToRadians(MaxAngleDeg));
 }
+
+float FCoverMath::ApproachAlpha(float Travel, float EnterDistance, float SlowDistance)
+{
+	if (SlowDistance <= 0.f)
+		return Travel <= EnterDistance ? 0.f : 1.f;
+	return FMath::SmoothStep(0.f, 1.f, FMath::Clamp((Travel - EnterDistance) / SlowDistance, 0.f, 1.f));
+}
+
+bool FCoverMath::ShouldApproachAttach(float Travel, float EnterDistance, float MoveDot, bool bAiming, bool bSprinting)
+{
+	return !bAiming && !bSprinting && MoveDot >= 0.7f && Travel <= EnterDistance;
+}

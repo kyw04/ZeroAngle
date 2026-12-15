@@ -128,6 +128,14 @@ bool FCoverMathTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("후보 벽: 40도"), FCoverMath::IsGapCoverCandidate(FVector(1, 0, 0), FRotator(0, 40, 0).Vector(), 200.f, 400.f, 30.f));
 	TestFalse(TEXT("후보 벽: 너무 멂"), FCoverMath::IsGapCoverCandidate(FVector(1, 0, 0), FVector(1, 0, 0), 401.f, 400.f, 30.f));
 	TestFalse(TEXT("후보 벽: 거리 0(같은 벽)"), FCoverMath::IsGapCoverCandidate(FVector(1, 0, 0), FVector(1, 0, 0), 0.f, 400.f, 30.f));
+	TestEqual(TEXT("다가가기: 멀면 원래 속도"), FCoverMath::ApproachAlpha(400.f, 108.f, 200.f), 1.f, 0.001f);
+	TestEqual(TEXT("다가가기: 붙기 거리 안이면 최저 속도"), FCoverMath::ApproachAlpha(100.f, 108.f, 200.f), 0.f, 0.001f);
+	TestEqual(TEXT("다가가기: 줄이는 구간 가운데는 절반"), FCoverMath::ApproachAlpha(208.f, 108.f, 200.f), 0.5f, 0.001f);
+	TestTrue(TEXT("다가가 붙기: 붙기 거리 안, 정면"), FCoverMath::ShouldApproachAttach(100.f, 108.f, 0.95f, false, false));
+	TestFalse(TEXT("다가가 붙기: 아직 멂"), FCoverMath::ShouldApproachAttach(120.f, 108.f, 0.95f, false, false));
+	TestFalse(TEXT("다가가 붙기: 비스듬히 지나감"), FCoverMath::ShouldApproachAttach(100.f, 108.f, 0.5f, false, false));
+	TestFalse(TEXT("다가가 붙기: 조준 중"), FCoverMath::ShouldApproachAttach(100.f, 108.f, 0.95f, true, false));
+	TestFalse(TEXT("다가가 붙기: 전력질주 중"), FCoverMath::ShouldApproachAttach(100.f, 108.f, 0.95f, false, true));
 
 	return true;
 }

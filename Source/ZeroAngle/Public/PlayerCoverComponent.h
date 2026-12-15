@@ -124,6 +124,15 @@ public:
 	// 지금 전환이 끝날 때 캡슐이 설 자리 (테스트용)
 	FVector GetTransitionTarget() const { return TransTo; }
 
+	// 벽으로 다가갈 때 속도 비율 (1 = 줄이지 않음). MoveComp가 최대 속도를 Lerp(ApproachMinSpeed, 원래 속도, 이 값)으로 둔다.
+	float GetApproachAlpha() const { return ApproachAlphaNow; }
+	// 벽 바로 앞(붙기 클립을 틀 때) 속도(cm/s)
+	UPROPERTY(EditAnywhere, Category = "Cover|Approach")
+	float ApproachMinSpeed = 150.f;
+	// 붙기 클립 거리 바깥에서 이만큼(cm) 전부터 속도를 줄인다
+	UPROPERTY(EditAnywhere, Category = "Cover|Approach")
+	float ApproachSlowDistance = 200.f;
+
 	// 전환 클립 폴더. 이름은 A_Cover_<Crouch|Stand>_<Enter|Exit|Turn|ToCover>[_Mirror]
 	// 원본은 몸 기준 왼쪽(엄폐 오른쪽, Facing Right)을 보는 자세로 시작하거나 끝나고, _Mirror는 반대쪽이다(za.BuildCoverMirrorClips).
 	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
@@ -179,6 +188,8 @@ private:
 	void FinishTransition();
 	// 엄폐가 갑자기 풀릴 때(추락 등) 전환을 멈춘다
 	void CancelTransition();
+	// 엄폐 밖에서 이동 방향 앞의 벽을 보고 속도를 줄이고, 붙기 클립 거리에 들어오면 붙는다
+	void UpdateApproach();
 	// 끝에서 계속 밀 때 옆에 떨어진 벽이 있으면 건너가기 클립을 튼다. 틀었으면 true.
 	bool TryCrossToCover(ECoverSide Side);
 	// 멈춰 있을 때 보던 쪽 반대 키를 새로 누르면 좌우 전환 클립을 튼다. 틀었으면 true.
@@ -186,7 +197,9 @@ private:
 	// 떼기 클립을 튼다. 못 틀면 false (호출자가 바로 LeaveCover)
 	bool StartExit();
 	// 장전 중엔 전환 클립이 장전 몽타주를 끊으므로 틀지 않는다
-	bool CanPlayTransition() const;
+	// 붙기·떼기는 장전 중에도 튼다(장전을 멈췄다가 클립이 끝나면 다시 시작). 좌우 전환·건너가기는 장전 중엔 안 한다.
+	bool CanPlayTransition(bool bAllowDuringReload = false) const;
+	void ResumeReloadAfterTransition();
 
 	bool bInCover = false;
 	FCoverInfo Info;
@@ -232,6 +245,8 @@ private:
 	FVector LastRawInputDir = FVector::ZeroVector;	// 키 입력 그대로의 방향
 	uint64 LastInputFrame = 0;
 
+	float ApproachAlphaNow = 1.f;
+
 	// 전환
 	ECoverTransition TransKind = ECoverTransition::None;
 	FVector TransFrom = FVector::ZeroVector;
@@ -242,6 +257,8 @@ private:
 	bool bTransSetEndYaw = false;
 	float TransEndYaw = 0.f;
 	ECoverSide TransEndFacing = ECoverSide::Right;
+	// 전환을 틀며 장전을 멈췄으면 전환이 끝난 뒤 장전을 다시 시작한다
+	bool bReloadAfterTransition = false;
 	UPROPERTY(Transient)
 	TObjectPtr<class UAnimMontage> TransMontage;
 	UPROPERTY(Transient)
