@@ -90,3 +90,8 @@ bool FCoverMath::ShouldTurnCorner(float PushAtEdgeSeconds, bool bHasCorner)
 {
 	return bHasCorner && PushAtEdgeSeconds >= CornerDelay - KINDA_SMALL_NUMBER;
 }
+
+float FCoverMath::LowCoverPelvisDrop(float PelvisZ, float TargetZ, float Strength)
+{
+	return FMath::Max(PelvisZ - TargetZ, 0.0f) * FMath::Clamp(Strength, 0.0f, 1.0f);
+}

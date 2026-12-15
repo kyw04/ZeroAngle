@@ -15,6 +15,7 @@
 #include "PoseSearch/PoseSearchDatabase.h"
 #include "PlayerCoverComponent.h"
 #include "ReadyPoseMath.h"
+#include "CoverMath.h"
 #include "TwoBoneIK.h"
 #include "PoseSearch/AnimNode_MotionMatching.h"
 #include "PoseSearch/MotionMatchingAnimNodeLibrary.h"
@@ -680,6 +681,11 @@ void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
 		return;
 	}
 	bAimActive = Anim->bAimSolveActive && Anim->AimSpineAlpha > 0.0f;
+static TAutoConsoleVariable<float> CVarCoverLowPelvisHeight(TEXT("za.CoverLowPelvisHeight"), 55.0f,
+	TEXT("낮은 엄폐에서 골반을 이 높이(cm)까지 내린다. 대기 클립 53, 이동 클립 65~68"));
+static TAutoConsoleVariable<float> CVarCoverLowPelvisDrop(TEXT("za.CoverLowPelvisDrop"), 1.0f,
+	TEXT("낮은 엄폐에서 골반이 목표보다 높은 만큼 내리는 정도(0~1). 0이면 끈다"));
+
 	AimAlpha = FMath::SmoothStep(0.0f, 1.0f, Anim->AimSpineAlpha);
 	AimPointWorld = Anim->AimPointWorld;
 	MuzzleInHand = Anim->MuzzleInHand;
@@ -709,6 +715,9 @@ void FPlayerAnimProxy::ApplyUpperBodyPose(FPoseContext& Output)
 		return;
 	const FCompactPoseBoneIndex UpperRoot = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshIndex));
 	if (UpperRoot == INDEX_NONE)
+	CoverPelvisAlpha = FMath::SmoothStep(0.0f, 1.0f, Anim->LowCoverPelvisAlpha);
+	CoverPelvisTarget = CVarCoverLowPelvisHeight.GetValueOnGameThread();
+	CoverPelvisStrength = CVarCoverLowPelvisDrop.GetValueOnGameThread();
 		return;
 
 	FCompactPose UpperPose;
@@ -810,6 +819,8 @@ bool FPlayerAnimProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* I
 	if (InRootNode == GetRootNode() && ReadyAlpha > 0.0f && ExtendAlpha < 1.0f && bReadyMuzzleValid)
 		ApplyReadyPose(Output);
 	return true;
+	if (InRootNode == GetRootNode() && CoverPelvisAlpha > 0.0f && CoverPelvisStrength > 0.0f)
+		ApplyCoverPelvisDrop(Output);
 }
 
 void FPlayerAnimProxy::SolveAimSpine(FPoseContext& Output)
@@ -1142,6 +1153,11 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 		{
 			bFeetApart = true;
 		}
+	// 낮은 엄폐에서 걸을 때 몸이 올라오지 않게 골반을 내린다 (FPlayerAnimProxy::ApplyCoverPelvisDrop). 내다보기·조준 중에는 끈다.
+	{
+		const bool bWantPelvisDrop = bInCover && CoverHeight == ECoverHeight::Low && !bCoverPeeking && !bIsAiming && !bIsFalling;
+		LowCoverPelvisAlpha = FMath::FInterpConstantTo(LowCoverPelvisAlpha, bWantPelvisDrop ? 1.0f : 0.0f, DeltaSeconds, 5.0f);
+	}
 		else if (bFeetApart && FootHeightGap < CVarFootPlantTogether.GetValueOnGameThread())
 		{
 			bFeetApart = false;
@@ -1484,4 +1500,63 @@ void FPlayerAnimProxy::ApplyReadyPose(FPoseContext& Output)
 		Bone.SetRotation(FQuat::Slerp(Original[I].GetRotation(), Bone.GetRotation(), W).GetNormalized());
 		Bone.SetTranslation(Original[I].GetTranslation());
 	}
+}
+
+// 낮은 엄폐: 골반이 목표 높이보다 높으면 내리고, 두 다리를 IK로 풀어 발은 원래 자리에 둔다.
+// 엄폐 이동 클립은 대기 클립보다 골반이 13cm 높아(53 → 65~68cm) 걷기 시작하면 몸이 올라온다.
+void FPlayerAnimProxy::ApplyCoverPelvisDrop(FPoseContext& Output)
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	const FReferenceSkeleton& RefSkel = Bones.GetReferenceSkeleton();
+	const auto ToCompact = [&](const TCHAR* Name)
+	{
+		const int32 MeshIndex = RefSkel.FindBoneIndex(Name);
+		return MeshIndex == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshIndex));
+	};
+	const FCompactPoseBoneIndex Pelvis = ToCompact(TEXT("pelvis"));
+	const FCompactPoseBoneIndex Legs[2][3] = {
+		{ ToCompact(TEXT("thigh_l")), ToCompact(TEXT("calf_l")), ToCompact(TEXT("foot_l")) },
+		{ ToCompact(TEXT("thigh_r")), ToCompact(TEXT("calf_r")), ToCompact(TEXT("foot_r")) } };
+	if (Pelvis == INDEX_NONE)
+		return;
+	for (const auto& Leg : Legs)
+		for (const FCompactPoseBoneIndex I : Leg)
+			if (I == INDEX_NONE)
+				return;
+
+	FCSPose<FCompactPose> CS;
+	CS.InitPose(Output.Pose);
+	FTransform PelvisCS = CS.GetComponentSpaceTransform(Pelvis);
+	const float Drop = FCoverMath::LowCoverPelvisDrop(PelvisCS.GetLocation().Z, CoverPelvisTarget, CoverPelvisStrength) * CoverPelvisAlpha;
+	if (Drop < 0.01f)
+		return;
+
+	// 내리기 전 무릎·발 위치를 기억한다
+	FTransform KneeBefore[2], FootBefore[2];
+	for (int32 S = 0; S < 2; ++S)
+	{
+		KneeBefore[S] = CS.GetComponentSpaceTransform(Legs[S][1]);
+		FootBefore[S] = CS.GetComponentSpaceTransform(Legs[S][2]);
+	}
+
+	PelvisCS.AddToTranslation(FVector(0.0, 0.0, -Drop));
+	TArray<FBoneTransform> PelvisOut;
+	PelvisOut.Emplace(Pelvis, PelvisCS);
+	CS.SafeSetCSBoneTransforms(PelvisOut);
+
+	for (int32 S = 0; S < 2; ++S)
+	{
+		FTransform U = CS.GetComponentSpaceTransform(Legs[S][0]);
+		FTransform L = CS.GetComponentSpaceTransform(Legs[S][1]);
+		FTransform H = CS.GetComponentSpaceTransform(Legs[S][2]);
+		// 무릎은 원래 무릎이 있던 쪽(앞)으로 더 굽힌다
+		AnimationCore::SolveTwoBoneIK(U, L, H, KneeBefore[S].GetLocation(), FootBefore[S].GetLocation(), false, 1.0, 1.0);
+		H.SetRotation(FootBefore[S].GetRotation());
+		TArray<FBoneTransform> LegOut;
+		LegOut.Emplace(Legs[S][0], U);
+		LegOut.Emplace(Legs[S][1], L);
+		LegOut.Emplace(Legs[S][2], H);
+		CS.SafeSetCSBoneTransforms(LegOut);
+	}
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(CS), Output.Pose);
 }

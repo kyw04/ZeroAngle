@@ -97,6 +97,11 @@ bool FCoverMathTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("모서리 0.3초"), FCoverMath::ShouldTurnCorner(0.3f, true));
 	TestFalse(TEXT("모서리 없음"), FCoverMath::ShouldTurnCorner(1.0f, false));
 
+	TestEqual(TEXT("골반 66, 목표 53, 강도 1 -> 13 내림"), FCoverMath::LowCoverPelvisDrop(66.f, 53.f, 1.f), 13.f, 0.001f);
+	TestEqual(TEXT("강도 0.5 -> 절반"), FCoverMath::LowCoverPelvisDrop(66.f, 53.f, 0.5f), 6.5f, 0.001f);
+	TestEqual(TEXT("목표보다 낮으면 그대로"), FCoverMath::LowCoverPelvisDrop(50.f, 53.f, 1.f), 0.f);
+	TestEqual(TEXT("강도는 0~1로 자름"), FCoverMath::LowCoverPelvisDrop(66.f, 53.f, 2.f), 13.f, 0.001f);
+
 	return true;
 }
 

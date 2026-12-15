@@ -39,4 +39,8 @@ struct ZEROANGLE_API FCoverMath
 	static bool CanToggleCrouch(ECoverHeight Height);
 
 	static bool ShouldTurnCorner(float PushAtEdgeSeconds, bool bHasCorner);
+
+	// 낮은 엄폐에서 골반을 내릴 거리(cm). 이동 클립은 대기 클립보다 골반이 13cm 높아 걷기 시작하면 몸이 올라온다.
+	// PelvisZ가 TargetZ보다 높은 만큼에 Strength(0~1)를 곱한다. 낮으면 0.
+	static float LowCoverPelvisDrop(float PelvisZ, float TargetZ, float Strength);
 };

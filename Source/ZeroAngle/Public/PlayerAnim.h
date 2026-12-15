@@ -44,6 +44,10 @@ struct FPlayerAnimProxy : public FAnimInstanceProxy
 	float ReadyPoleOut = 30.0f;
 	float ReadyPoleDown = 40.0f;
 	bool bReadyMuzzleValid = false;
+	// 낮은 엄폐: 골반이 이 높이(컴포넌트 공간 cm)보다 높으면 내리고, 다리 IK로 발은 제자리에 둔다
+	float CoverPelvisAlpha = 0.0f;
+	float CoverPelvisTarget = 55.0f;
+	float CoverPelvisStrength = 1.0f;
 	// 디버그: 이번 프레임 보정 전 오차와 보정 후 남은 오차 (도)
 	FVector2D SolvedError = FVector2D::ZeroVector;
 	FVector2D SolvedTotal = FVector2D::ZeroVector;
@@ -56,6 +60,7 @@ private:
 	void SolveAimSpine(FPoseContext& Output);
 	void ApplyUpperBodyPose(FPoseContext& Output);
 	void ApplyReadyPose(FPoseContext& Output);
+	void ApplyCoverPelvisDrop(FPoseContext& Output);
 };
 
 UCLASS()
@@ -211,6 +216,8 @@ public:
 	bool bUsingCoverDatabase = false;
 
 	UFUNCTION(BlueprintCallable, Category = MotionMatching, meta = (BlueprintThreadSafe))
+	// 낮은 엄폐 골반 내리기 정도(0~1, 0.2초에 걸쳐 켜고 끈다)
+	float LowCoverPelvisAlpha = 0.0f;
 	void UpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
 
 	// 상체 조준: 총구가 조준점을 가리키도록 척추 본들을 돌린다. 애님 그래프의 Transform(Modify) Bone 노드들이
