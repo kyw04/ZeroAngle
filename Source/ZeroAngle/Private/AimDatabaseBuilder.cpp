@@ -10,6 +10,10 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
 #include "Animation/MirrorDataTable.h"
+#include "Animation/AnimationPoseData.h"
+#include "Animation/AttributesRuntime.h"
+#include "AnimationRuntime.h"
+#include "BonePose.h"
 #include "Animation/AnimationSettings.h"
 #include "Animation/AnimData/IAnimationDataController.h"
 #include "PoseSearch/PoseSearchSchema.h"
@@ -502,7 +506,7 @@ namespace
 			const FTransform Motion = Seq->ExtractRootMotionFromRange(0.0, Len, FAnimExtractContext(0.0, true));
 			UE_LOG(LogTemp, Display, TEXT("[ClipInfo] %s (%s) skel=%s len=%.2f root=(%.0f,%.0f,%.0f) yaw=%.0f"),
 				*Name, *Path, *GetNameSafe(Seq->GetSkeleton()), Len, Motion.GetTranslation().X, Motion.GetTranslation().Y, Motion.GetTranslation().Z, Motion.Rotator().Yaw);
-			for (const double T : { 0.0, Len * 0.5 })
+			for (const double T : { 0.0, Len * 0.5, Len })
 			{
 				auto CompSpace = [&](const TCHAR* Bone) -> FVector
 				{
@@ -701,6 +705,98 @@ namespace
 			UE_LOG(LogTemp, Display, TEXT("[CoverDB] %s: %s%s 저장=%d"), Spec.Name, *Spec.Clip->GetName(), Spec.bMirror ? TEXT(" (미러)") : TEXT(""), SaveCoverAsset(Db));
 		}
 	}
+
+	// za.BuildCoverMirrorClips: 엄폐 전환 클립(붙기·떼기·좌우 전환·건너가기)의 좌우 반전본을 <이름>_Mirror로 굽는다.
+	// 전환 클립은 한쪽(몸 기준 왼쪽을 보는 쪽)만 있어 반대쪽을 볼 때는 반전본을 몽타주로 튼다.
+	// 미러 테이블은 za.BuildCoverDatabases가 만든 MDT_UEFN_Mannequin. 루트 이동도 같이 반전된다.
+	void BuildCoverMirrorClips(const TArray<FString>& Args)
+	{
+		const FString Folder = TEXT("/Game/Fab/UEFN_Mannequin/Animations/Cover/");
+		auto LoadClip = [](const FString& Path) { return LoadObject<UAnimSequence>(nullptr, *(Path + TEXT(".") + FPackageName::GetShortName(Path))); };
+		const UMirrorDataTable* Mdt = LoadObject<UMirrorDataTable>(nullptr, TEXT("/Game/Animation/MotionMatching/MDT_UEFN_Mannequin.MDT_UEFN_Mannequin"));
+		if (!Mdt)
+		{
+			UE_LOG(LogTemp, Error, TEXT("[CoverMirror] 미러 테이블 없음"));
+			return;
+		}
+		for (const TCHAR* Name : { TEXT("A_Cover_Crouch_Enter"), TEXT("A_Cover_Crouch_Exit"), TEXT("A_Cover_Crouch_Turn"), TEXT("A_Cover_Crouch_ToCover"),
+		                           TEXT("A_Cover_Stand_Enter"), TEXT("A_Cover_Stand_Exit"), TEXT("A_Cover_Stand_Turn"), TEXT("A_Cover_Stand_ToCover") })
+		{
+			UAnimSequence* Src = LoadClip(Folder + Name);
+			if (!Src || !Src->GetSkeleton())
+			{
+				UE_LOG(LogTemp, Error, TEXT("[CoverMirror] %s 없음"), Name);
+				continue;
+			}
+			const FString OutName = FString(Name) + TEXT("_Mirror");
+			UAnimSequence* Dst = Cast<UAnimSequence>(StaticDuplicateObject(Src, CreatePackage(*(Folder + OutName)), *OutName, RF_Public | RF_Standalone | RF_Transactional));
+			USkeleton* Skel = Dst->GetSkeleton();
+			const FReferenceSkeleton& Ref = Skel->GetReferenceSkeleton();
+			// 루트 고정을 끈 채로 뽑아야 루트 트랙(루트 이동)이 그대로 나온다
+			Dst->bForceRootLock = false;
+			Dst->bEnableRootMotion = false;
+
+			TArray<FBoneIndexType> Required;
+			for (int32 B = 0; B < Ref.GetNum(); ++B)
+				Required.Add(B);
+			FBoneContainer Bones;
+			Bones.SetUseRAWData(true);
+			Bones.InitializeTo(Required, UE::Anim::FCurveFilterSettings(UE::Anim::ECurveFilterMode::None), *Skel);
+
+			const IAnimationDataModel* Model = Dst->GetDataModel();
+			const int32 NumKeys = Model->GetNumberOfKeys();
+			TArray<TArray<FTransform>> Frames;
+			Frames.SetNum(NumKeys);
+			for (int32 K = 0; K < NumKeys; ++K)
+			{
+				FMemMark Mark(FMemStack::Get());
+				FCompactPose Pose;
+				Pose.SetBoneContainer(&Bones);
+				FBlendedCurve Curve;
+				Curve.InitFrom(Bones);
+				UE::Anim::FStackAttributeContainer Attr;
+				FAnimationPoseData PoseData(Pose, Curve, Attr);
+				Dst->GetBonePose(PoseData, FAnimExtractContext(Model->GetFrameRate().AsSeconds(FFrameTime(FFrameNumber(K)))), true);
+				FAnimationRuntime::MirrorPose(Pose, *Mdt);
+				Frames[K].SetNum(Ref.GetNum());
+				for (FCompactPoseBoneIndex I : Pose.ForEachBoneIndex())
+					Frames[K][Bones.GetSkeletonPoseIndexFromCompactPoseIndex(I).GetInt()] = Pose[I];
+			}
+
+			TArray<FName> Tracks;
+			Model->GetBoneTrackNames(Tracks);
+			IAnimationDataController& Ctrl = Dst->GetController();
+			Ctrl.OpenBracket(FText::FromString(TEXT("Mirror cover clip")), false);
+			for (int32 B = 0; B < Ref.GetNum(); ++B)
+			{
+				const FName Bone = Ref.GetBoneName(B);
+				if (!Tracks.Contains(Bone))
+					Ctrl.AddBoneCurve(Bone, false);
+				TArray<FVector3f> Pos; TArray<FQuat4f> Rot; TArray<FVector3f> Scl;
+				for (int32 K = 0; K < NumKeys; ++K)
+				{
+					Pos.Add(FVector3f(Frames[K][B].GetLocation()));
+					Rot.Add(FQuat4f(Frames[K][B].GetRotation().GetNormalized()));
+					Scl.Add(FVector3f(Frames[K][B].GetScale3D()));
+				}
+				Ctrl.SetBoneTrackKeys(Bone, Pos, Rot, Scl, false);
+			}
+			Ctrl.CloseBracket(false);
+			Dst->bForceRootLock = Src->bForceRootLock;
+			Dst->bEnableRootMotion = Src->bEnableRootMotion;
+			Dst->bLoop = false;
+			FAssetRegistryModule::AssetCreated(Dst);
+			const FTransform A = Src->ExtractRootMotionFromRange(0.0, Src->GetPlayLength(), FAnimExtractContext(0.0, true));
+			const FTransform M = Dst->ExtractRootMotionFromRange(0.0, Dst->GetPlayLength(), FAnimExtractContext(0.0, true));
+			UE_LOG(LogTemp, Display, TEXT("[CoverMirror] %s 키 %d개 루트 이동 원본=(%.0f,%.0f,%.0f) 반전=(%.0f,%.0f,%.0f) 저장=%d"), *OutName, NumKeys,
+				A.GetTranslation().X, A.GetTranslation().Y, A.GetTranslation().Z, M.GetTranslation().X, M.GetTranslation().Y, M.GetTranslation().Z, SaveCoverAsset(Dst));
+		}
+	}
+
+	FAutoConsoleCommand GBuildCoverMirrorClips(
+		TEXT("za.BuildCoverMirrorClips"),
+		TEXT("엄폐 전환 클립 8개의 좌우 반전본(<이름>_Mirror)을 굽는다"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&BuildCoverMirrorClips));
 
 	FAutoConsoleCommand GBuildCoverDatabases(
 		TEXT("za.BuildCoverDatabases"),
