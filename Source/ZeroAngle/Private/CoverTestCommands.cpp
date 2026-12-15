@@ -2,6 +2,7 @@
 // 엄폐물 앞면은 -X 쪽을 향하게 둔다. 플레이어를 앞면 앞으로 옮긴 뒤 카메라를 +X로 두고 입력을 흘려 보낸다.
 // za.TestCover <0 low|1 high|2 box|3 step|4 parallel> : 붙기·벽 따라 이동·끝 멈춤·떠나기·모서리 돌기, [Cover] 로그
 // za.TestCoverPeek <0 low|1 high-edge|2 high-mid>     : 붙은 뒤 숨은 채 좌클릭, 표적을 보고 조준·발사, [CoverPeek] 로그
+// za.TestCoverTransition <0~5>                          : 엄폐 전환 클립(붙기·떼기) 재생·조작 막기·도착 오차, [Trans] 로그
 // za.TestHighReady <0 서기|1 걷기|2 웅크리기|3 낮은 엄폐|4 벽 앞> [카메라 Yaw 오프셋] : 하이 레디 자세와 팔 뻗기 수치, [Ready] 로그
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
@@ -21,6 +22,8 @@
 #include "Weapon.h"
 #include "PlayerAnim.h"
 #include "Animation/AnimMontage.h"
+#include "Engine/StaticMeshActor.h"
+#include "Engine/StaticMesh.h"
 
 namespace
 {
@@ -572,6 +575,136 @@ namespace
 						*UEnum::GetValueAsString(P->GetWeaponComp()->GetAimState()), P->bIsCrouched ? 1 : 0, P->GetCoverComp()->IsInCover() ? 1 : 0);
 				}
 				return true;
+			}));
+		}));
+
+	// 전환 클립 확인용 기록. 전환 중 속도(입력이 들어가면 커진다), 끝나는 프레임의 목표 오차와 머리 이동량을 잰다.
+	struct FTransRun
+	{
+		float Total = 0.f;
+		float Duration = 0.f;
+		ECoverTransition Prev = ECoverTransition::None;
+		FVector PrevTarget = FVector::ZeroVector;
+		FVector PrevHead = FVector::ZeroVector;
+		float MaxSpeedInTrans = 0.f;
+		float MaxHeadStepInTrans = 0.f;
+		float TransStart = 0.f;
+		TArray<FString> Results;
+		TWeakObjectPtr<AActor> TempBox;
+		int32 Case = 0;
+	};
+
+	FAutoConsoleCommandWithWorldAndArgs TestCoverTransitionCmd(
+		TEXT("za.TestCoverTransition"),
+		TEXT("엄폐 전환 클립 확인. za.TestCoverTransition <0 낮은 붙기|1 높은 붙기|2 낮은 떼기|3 높은 떼기|4 벽 앞 10cm 붙기|5 뒤에 상자 두고 떼기>"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
+		{
+			UWorld* World = CoverResolveWorld(InWorld);
+			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
+			if (!Player || Case < 0 || Case > 5)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[Trans] PIE 플레이어가 없거나 케이스가 잘못됨"));
+				return;
+			}
+			const bool bHigh = Case == 1 || Case == 3;
+			AActor* Wall = FindTagged(World, bHigh ? TEXT("CoverTest_High") : TEXT("CoverTest_Low"));
+			if (!Wall)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[Trans] 엄폐물 없음"));
+				return;
+			}
+			TSharedRef<FCoverRun> Run = MakeShared<FCoverRun>();
+			TSharedRef<FTransRun> T = MakeShared<FTransRun>();
+			T->Case = Case;
+			Run->Tag = FString::Printf(TEXT("case %d"), Case);
+			const float Radius = Player->GetCapsuleComponent()->GetScaledCapsuleRadius();
+			if (Case <= 1)
+			{
+				// 멀리서 걸어와 붙고, 붙는 동안 D를 눌러 무시되는지 본다
+				PlaceInFront(Player, Wall, 0.f, 150.f);
+				Run->Phases = { { 1.2f, FVector2D(1, 0) }, { 2.5f, FVector2D(0, 1) }, { 0.5f, FVector2D(0, 0) } };
+			}
+			else if (Case == 4)
+			{
+				PlaceInFront(Player, Wall, 0.f, Radius + 10.f);
+				Run->Phases = { { 0.6f, FVector2D(1, 0) }, { 2.0f, FVector2D(0, 0) } };
+			}
+			else
+			{
+				// 붙고 기다렸다가 S로 떼기
+				PlaceInFront(Player, Wall, 0.f, 60.f);
+				Run->Phases = { { 0.8f, FVector2D(1, 0) }, { 2.2f, FVector2D(0, 0) },
+					{ 2.5f, FVector2D(-1, 0), [](ATPSPlayer* P) { if (AController* C = P->GetController()) C->SetControlRotation(FRotator::ZeroRotator); } },
+					{ 0.5f, FVector2D(0, 0) } };
+				if (Case == 5)
+				{
+					// 붙을 자리에서 벽 반대쪽(-X)으로 약 70cm 떨어진 곳에 상자를 둔다 (떼기 클립은 87cm 간다)
+					FVector Origin, Extent;
+					Wall->GetActorBounds(true, Origin, Extent);
+					const FVector BoxPos(Origin.X - Extent.X - Radius - 2.f - 70.f - Radius - 50.f, Player->GetActorLocation().Y, Origin.Z - Extent.Z + 50.f);
+					AStaticMeshActor* Box = World->SpawnActor<AStaticMeshActor>(BoxPos, FRotator::ZeroRotator);
+					if (Box)
+					{
+						Box->SetMobility(EComponentMobility::Movable);
+						Box->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+						Box->GetStaticMeshComponent()->SetCollisionProfileName(TEXT("BlockAll"));
+						T->TempBox = Box;
+					}
+				}
+			}
+			for (const FCoverPhase& Ph : Run->Phases)
+				T->Duration += Ph.Duration;
+			RunCoverPhases(Player, Run, TEXT("Cover"));
+
+			TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, T](float Dt)
+			{
+				ATPSPlayer* P = WeakPlayer.Get();
+				if (!P)
+					return false;
+				UPlayerCoverComponent* C = P->GetCoverComp();
+				T->Total += Dt;
+				const ECoverTransition Kind = C->GetTransition();
+				const FVector Head = P->GetMesh()->GetSocketLocation(TEXT("head"));
+				const float HeadStep = T->Prev != ECoverTransition::None || Kind != ECoverTransition::None ? FVector::Dist(Head, T->PrevHead) : 0.f;
+				if (Kind != ECoverTransition::None)
+				{
+					if (T->Prev == ECoverTransition::None)
+					{
+						T->TransStart = T->Total;
+						T->MaxSpeedInTrans = 0.f;
+						T->MaxHeadStepInTrans = 0.f;
+					}
+					else
+					{
+						T->MaxHeadStepInTrans = FMath::Max(T->MaxHeadStepInTrans, HeadStep);
+					}
+					T->MaxSpeedInTrans = FMath::Max(T->MaxSpeedInTrans, P->GetVelocity().Size2D());
+					T->PrevTarget = C->GetTransitionTarget();
+					UE_LOG(LogTemp, Display, TEXT("[Trans] t=%.2f %s 위치=(%.0f,%.0f) 목표까지=%.1f 머리=(%.0f,%.0f,%.0f) Yaw=%.0f 속도=%.0f"),
+						T->Total, *UEnum::GetValueAsString(Kind), P->GetActorLocation().X, P->GetActorLocation().Y, FVector::Dist2D(P->GetActorLocation(), T->PrevTarget),
+						Head.X, Head.Y, Head.Z, P->GetActorRotation().Yaw, P->GetVelocity().Size2D());
+				}
+				else if (T->Prev != ECoverTransition::None)
+				{
+					const FString R = FString::Printf(TEXT("%s 길이=%.2f초 목표 오차=%.1fcm 끝프레임 머리 이동=%.1fcm(전환 중 최대 %.1f) 전환 중 최대 속도=%.0f InCover=%d Face=%s"),
+						*UEnum::GetValueAsString(T->Prev), T->Total - T->TransStart, FVector::Dist2D(P->GetActorLocation(), T->PrevTarget), HeadStep, T->MaxHeadStepInTrans,
+						T->MaxSpeedInTrans, C->IsInCover() ? 1 : 0, C->GetFacingSide() == ECoverSide::Left ? TEXT("L") : TEXT("R"));
+					UE_LOG(LogTemp, Display, TEXT("[Trans] 전환 끝: %s"), *R);
+					T->Results.Add(R);
+				}
+				T->Prev = Kind;
+				T->PrevHead = Head;
+				if (T->Total < T->Duration + 0.1f)
+					return true;
+				if (AActor* Box = T->TempBox.Get())
+					Box->Destroy();
+				UE_LOG(LogTemp, Display, TEXT("[Trans] 끝 case %d: 전환 %d번"), T->Case, T->Results.Num());
+				for (const FString& R : T->Results)
+					UE_LOG(LogTemp, Display, TEXT("[Trans]   %s"), *R);
+				return false;
 			}));
 		}));
 
