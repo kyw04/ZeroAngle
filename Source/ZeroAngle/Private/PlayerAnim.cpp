@@ -686,6 +686,9 @@ static TAutoConsoleVariable<float> CVarCoverLowPelvisHeight(TEXT("za.CoverLowPel
 static TAutoConsoleVariable<float> CVarCoverLowPelvisDrop(TEXT("za.CoverLowPelvisDrop"), 1.0f,
 	TEXT("낮은 엄폐에서 골반이 목표보다 높은 만큼 내리는 정도(0~1). 0이면 끈다"));
 
+static TAutoConsoleVariable<float> CVarCoverReloadUpperFollow(TEXT("za.CoverReloadUpperFollow"), 0.0f,
+	TEXT("낮은 엄폐(앉은 자세)에서 걸으며 장전할 때 상체가 골반(엄폐 걸음)의 흔들림을 따라가는 정도. 0=캐릭터 기준으로 고정, 1=골반을 그대로 따라감. 서 있을 땐 1."));
+
 void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
 {
 	FAnimInstanceProxy::PreEvaluateAnimation(InAnimInstance);
@@ -724,6 +727,8 @@ void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
 	ReloadAdditiveAnim = Anim->ReloadAdditiveSeq.Get();
 	ReloadAdditiveTime = Anim->ReloadAdditiveTime;
 	ReloadAdditiveWeight = Anim->ReloadAdditiveWeight;
+	// 앉은 엄폐 걸음은 골반이 좌우로 크게 기울어 상체가 같이 흔들린다. 서서 걷는 건 따라가도 자연스럽다.
+	CoverReloadFollow = Anim->bIsCrouching ? FMath::Clamp(CVarCoverReloadUpperFollow.GetValueOnGameThread(), 0.0f, 1.0f) : 1.0f;
 	FreezeSerial = Anim->PoseFreezeSerial;
 	FreezeYaw = Anim->PoseFreezeYaw;
 	FreezeAlpha = Anim->PoseFreezeAlpha;
@@ -796,6 +801,29 @@ void FPlayerAnimProxy::ApplyCoverReloadUpperBody(FPoseContext& Output)
 		UpperPose.NormalizeRotations();
 	}
 
+	// 앉은 엄폐 걸음은 골반이 크게 흔들려, 로컬 회전만 바꾸면 상체가 골반을 따라 같이 흔들린다.
+	// spine_01의 캐릭터 기준 회전을 대기 자세의 것으로 맞춰(골반 흔들림 상쇄) CoverReloadFollow만큼만 따라가게 한다.
+	FQuat SpineLocal = UpperPose[UpperRoot].GetRotation();
+	{
+		const FCompactPoseBoneIndex Pelvis = Bones.GetParentBoneIndex(UpperRoot);
+		if (Pelvis != INDEX_NONE)
+		{
+			// 골반까지의 캐릭터 기준 회전 (루트부터 차례로 곱한다)
+			FQuat OutParent = FQuat::Identity;
+			FQuat IdleParent = FQuat::Identity;
+			TArray<FCompactPoseBoneIndex, TInlineAllocator<8>> Chain;
+			for (FCompactPoseBoneIndex I = Pelvis; I != INDEX_NONE; I = Bones.GetParentBoneIndex(I))
+				Chain.Add(I);
+			for (int32 i = Chain.Num() - 1; i >= 0; --i)
+			{
+				OutParent = OutParent * Output.Pose[Chain[i]].GetRotation();
+				IdleParent = IdleParent * UpperPose[Chain[i]].GetRotation();
+			}
+			const FQuat Fixed = (OutParent.Inverse() * IdleParent * SpineLocal).GetNormalized();
+			SpineLocal = FQuat::Slerp(Fixed, SpineLocal, CoverReloadFollow).GetNormalized();
+		}
+	}
+
 	// spine_01과 그 자식(허리 위·팔·머리) 로컬 회전만 바꾼다. 하체(골반·다리)는 엄폐 클립 그대로.
 	TArray<bool, TInlineAllocator<128>> bUpper;
 	bUpper.SetNumZeroed(Output.Pose.GetNumBones());
@@ -806,7 +834,8 @@ void FPlayerAnimProxy::ApplyCoverReloadUpperBody(FPoseContext& Output)
 		if (!bUpper[Index.GetInt()])
 			continue;
 		FTransform& Bone = Output.Pose[Index];
-		Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(), UpperPose[Index].GetRotation(), CoverReloadAlpha).GetNormalized());
+		const FQuat Want = Index == UpperRoot ? SpineLocal : UpperPose[Index].GetRotation();
+		Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(), Want, CoverReloadAlpha).GetNormalized());
 	}
 }
 

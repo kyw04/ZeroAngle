@@ -41,6 +41,7 @@ struct FPlayerAnimProxy : public FAnimInstanceProxy
 	const class UAnimSequenceBase* ReloadAdditiveAnim = nullptr;
 	float ReloadAdditiveTime = 0.0f;
 	float ReloadAdditiveWeight = 0.0f;
+	float CoverReloadFollow = 1.0f;	// 상체가 골반 흔들림을 따라가는 정도 (앉으면 za.CoverReloadUpperFollow, 서면 1)
 	// 하이 레디: 조준하지 않을 때 총을 오른쪽 어깨 앞에 세운다. ExtendAlpha 1이면 조준 자세(팔 뻗음).
 	float ReadyAlpha = 0.0f;
 	float ExtendAlpha = 1.0f;
