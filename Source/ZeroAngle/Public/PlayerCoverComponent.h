@@ -157,6 +157,15 @@ public:
 	// 전환 중 캡슐을 클립 방향으로 돌리는 속도(도/초)
 	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
 	float TransitionTurnRate = 720.f;
+	// 조준을 풀고 돌아올 때 쓰는 제자리 180도 돌기 클립 (L/R, 앉기/서기)
+	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
+	FString AimReturnClipFolder = TEXT("/Game/Fab/UEFN_Mannequin/Animations/_FixedPistol/");
+	// 조준 후 돌아오는 클립 재생 속도 (1.5면 앉기 0.6초, 서기 0.8초에 돌아온다)
+	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
+	float AimReturnPlayRate = 1.5f;
+	// 클립의 몸 방향이 이 비율만큼 돌면 돌기가 끝난 것으로 보고 거기까지만 쓴다 (뒤는 서서 쉬는 부분)
+	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
+	float AimReturnTurnDone = 0.95f;
 
 protected:
 	virtual void BeginPlay() override;
@@ -183,7 +192,12 @@ private:
 	UAnimSequence* FindTransitionClip(ECoverTransition Kind, ECoverHeight Height, bool bMirror);
 	// 클립을 전신 슬롯에 재생하고, 클립 길이 동안 캡슐을 Target까지 옮긴다. 전환 중엔 캡슐 방향을 DuringYaw로 돌리고,
 	// bSetEndYaw면 끝나는 프레임에 EndYaw로 바꾼다. 끝나면 Facing = EndFacing.
-	bool StartTransition(ECoverTransition Kind, UAnimSequence* Clip, const FVector& Target, float DuringYaw, bool bSetEndYaw, float EndYaw, ECoverSide EndFacing);
+	// ClipEnd > 0이면 클립을 그 시각까지만 쓴다. PlayRate는 재생 속도. bYawFromClip이면 캡슐이 클립 루트의 회전을 그대로 따라
+	// 끝에 EndYaw가 되도록 돈다(제자리 돌기 클립: 발이 미끄러지지 않는다). 이때 DuringYaw는 쓰지 않는다.
+	bool StartTransition(ECoverTransition Kind, UAnimSequence* Clip, const FVector& Target, float DuringYaw, bool bSetEndYaw, float EndYaw, ECoverSide EndFacing,
+		float ClipEnd = -1.f, float PlayRate = 1.f, bool bYawFromClip = false);
+	// 조준을 풀 때 제자리 180도 돌기 클립으로 벽을 다시 등진다. 못 틀면 false (호출자가 예전처럼 처리)
+	bool StartAimReturn(const FVector& Target);
 	void TickTransition(float DeltaTime);
 	void FinishTransition();
 	// 엄폐가 갑자기 풀릴 때(추락 등) 전환을 멈춘다
@@ -220,6 +234,8 @@ private:
 	bool bPeeking = false;
 	ECoverHeight PeekHeight = ECoverHeight::None;
 	FVector PeekBase = FVector::ZeroVector;
+	// 조준 후 돌아오기를 다시 조준해 끊었으면 이번 내밀기는 PeekBase를 새로 잡지 않는다
+	bool bKeepPeekBase = false;
 	FVector PeekOffset = FVector::ZeroVector;
 
 	// 위치 보간 (수평만, 높이는 웅크리기가 정한다)
@@ -254,6 +270,11 @@ private:
 	float TransTime = 0.f;
 	FCoverMoveCurve TransCurve;
 	float TransDuringYaw = 0.f;
+	float TransRate = 1.f;
+	bool bTransYawFromClip = false;
+	FCoverMoveCurve TransYawCurve;	// 클립 루트 회전 진행(0~1)
+	float TransYawFrom = 0.f;
+	float TransYawDelta = 0.f;
 	bool bTransSetEndYaw = false;
 	float TransEndYaw = 0.f;
 	ECoverSide TransEndFacing = ECoverSide::Right;

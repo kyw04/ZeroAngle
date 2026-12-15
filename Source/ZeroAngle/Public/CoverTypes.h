@@ -28,7 +28,8 @@ enum class ECoverTransition : uint8
 	Enter,		// 벽에 붙기
 	Exit,		// 벽에서 떨어지기
 	Turn,		// 벽에 붙은 채 보는 쪽 바꾸기
-	ToCover		// 옆에 떨어진 다른 벽으로 건너가기
+	ToCover,	// 옆에 떨어진 다른 벽으로 건너가기
+	AimReturn	// 조준을 풀고 벽 쪽에서 몸을 돌려 다시 벽을 등지기
 };
 
 // 엄폐 중 이동 입력을 해석한 결과.

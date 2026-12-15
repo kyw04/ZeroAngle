@@ -1555,6 +1555,9 @@ static bool IsCoverTransitionMontage(const UAnimMontage* Montage)
 	if (!Anim)
 		return false;
 	const FString Name = Anim->GetName();
+	// 조준 후 돌아오기(제자리 180도 돌기)도 엄폐 컴포넌트가 트는 전환 클립이다
+	if (Name.Contains(TEXT("_Turn_180_")))
+		return true;
 	return Name.StartsWith(TEXT("A_Cover_")) && (Name.Contains(TEXT("_Enter")) || Name.Contains(TEXT("_Exit")) || Name.Contains(TEXT("_Turn")) || Name.Contains(TEXT("_ToCover")));
 }
 

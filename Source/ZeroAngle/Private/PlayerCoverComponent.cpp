@@ -15,6 +15,9 @@
 #include "Animation/AnimSequence.h"
 
 // 엄폐 이동 속도 배율. 클립 재생 속도도 같은 배율로 올려(UPlayerAnim) 발이 미끄러지지 않는다.
+static TAutoConsoleVariable<int32> CVarCoverAimReturnClip(TEXT("za.CoverAimReturnClip"), 1,
+	TEXT("1이면 조준을 풀 때 제자리 180도 돌기 클립으로 벽을 다시 등진다. 0이면 예전처럼 캡슐만 돌린다(비교용)."));
+
 static TAutoConsoleVariable<float> CVarCoverMoveSpeedScale(
 	TEXT("za.CoverMoveSpeedScale"), 1.5f,
 	TEXT("엄폐 중 벽 따라 이동 속도 배율. 1이면 클립에 녹화된 걸음 속도(낮은 97, 높은 106cm/s). 이동 클립 재생 속도도 같이 바뀐다."));
@@ -295,15 +298,28 @@ void UPlayerCoverComponent::UpdateCoverTick(float DeltaTime)
 	// 전환 중엔 벽 정보·내밀기·회전을 그대로 두고 클립을 따라 옮기기만 한다
 	if (IsTransitioning())
 	{
-		TickTransition(DeltaTime);
-		return;
+		const UPlayerWeaponComponent* Weapon = Me->GetWeaponComp();
+		if (TransKind == ECoverTransition::AimReturn && Weapon && Weapon->GetAimState() != EAimState::None)
+		{
+			// 돌아오던 도중이라 아직 벽 옆으로 덜 돌아왔다. 다시 내밀 때 기준 위치는 원래 자리(돌아가던 목표)를 그대로 쓴다.
+			// 지금 자리를 기준으로 잡으면 다음에 풀 때 벽 밖 어중간한 곳으로 돌아가 엄폐가 풀린다.
+			bKeepPeekBase = true;
+			CancelTransition();
+		}
+		else
+		{
+			TickTransition(DeltaTime);
+			return;
+		}
 	}
 
 	if (BlendKind != EBlend::None)
 		TickBlend(DeltaTime);
 
 	UpdatePeek();
-	if (!bInCover)
+	bKeepPeekBase = false;
+	// 조준을 풀며 돌아오기 클립을 틀었으면 이번 프레임은 벽을 다시 재지 않는다 (높은 엄폐 끝에선 아직 벽 밖이라 엄폐가 풀린다)
+	if (!bInCover || IsTransitioning())
 		return;
 
 	// 높은 엄폐에서 옆으로 내민 동안은 벽 밖에 있으므로 벽 정보를 고정한다. 붙기·모서리 보간 중에도 그대로 둔다.
@@ -348,7 +364,8 @@ void UPlayerCoverComponent::UpdatePeek()
 		{
 			const bool bRight = Info.bAtRightEdge && (!Info.bAtLeftEdge || Facing == ECoverSide::Right);
 			Facing = bRight ? ECoverSide::Right : ECoverSide::Left;
-			PeekBase = Me->GetActorLocation();
+			if (!bKeepPeekBase)
+				PeekBase = Me->GetActorLocation();
 			PeekOffset = FCoverMath::WallRight(Info.WallNormal) * (bRight ? 1.f : -1.f) * PeekSideDistance;
 			StartBlend(EBlend::Peek, PeekBase + PeekOffset, PeekBlendTime);
 		}
@@ -358,19 +375,16 @@ void UPlayerCoverComponent::UpdatePeek()
 	else if (!bWantPeek && bPeeking)
 	{
 		bPeeking = false;
-		if (PeekHeight == ECoverHeight::Low)
-		{
-			Me->Crouch();
-		}
-		else
-		{
-			FVector Back = PeekBase;
-			Back.Z = Me->GetActorLocation().Z;
-			StartBlend(EBlend::Unpeek, Back, PeekBlendTime);
-		}
 		PeekOffset = FVector::ZeroVector;
 		if (UPlayerMoveComponent* Move = Me->GetMoveComp())
 			Move->SetStrafe(false);
+		FVector Back = PeekHeight == ECoverHeight::Low ? Me->GetActorLocation() : PeekBase;
+		if (PeekHeight == ECoverHeight::Low)
+			Me->Crouch();
+		Back.Z = Me->GetActorLocation().Z;
+		// 벽 쪽을 보던 몸을 제자리 돌기 클립으로 돌려 다시 벽을 등진다. 캡슐만 돌리면 발이 미끄러진다.
+		if (!StartAimReturn(Back) && PeekHeight != ECoverHeight::Low)
+			StartBlend(EBlend::Unpeek, Back, PeekBlendTime);
 	}
 }
 
@@ -611,8 +625,9 @@ bool UPlayerCoverComponent::TryTurnCorner(ECoverSide Side)
 
 bool UPlayerCoverComponent::CanAimNow() const
 {
+	// 조준 후 돌아오는 중엔 다시 조준하면 돌기를 끊고 바로 조준한다
 	if (IsTransitioning())
-		return false;
+		return TransKind == ECoverTransition::AimReturn;
 	return !bInCover || bPeeking || FCoverMath::CanAim(Info);
 }
 
@@ -662,24 +677,34 @@ UAnimSequence* UPlayerCoverComponent::FindTransitionClip(ECoverTransition Kind, 
 	return Clip;
 }
 
-bool UPlayerCoverComponent::StartTransition(ECoverTransition Kind, UAnimSequence* Clip, const FVector& Target, float DuringYaw, bool bSetEndYaw, float EndYaw, ECoverSide EndFacing)
+bool UPlayerCoverComponent::StartTransition(ECoverTransition Kind, UAnimSequence* Clip, const FVector& Target, float DuringYaw, bool bSetEndYaw, float EndYaw, ECoverSide EndFacing,
+	float ClipEnd, float PlayRate, bool bYawFromClip)
 {
 	UAnimInstance* Anim = Me && Me->GetMesh() ? Me->GetMesh()->GetAnimInstance() : nullptr;
 	if (!Clip || !Anim || Kind == ECoverTransition::None)
 		return false;
-	const float Duration = Clip->GetPlayLength();
+	const float Duration = ClipEnd > 0.f ? FMath::Min(ClipEnd, Clip->GetPlayLength()) : Clip->GetPlayLength();
 	// 클립 루트가 지나간 거리를 시간별로 누적해 진행 곡선을 만든다. 캡슐은 실제 거리를 이 곡선대로 간다.
 	TArray<float> Dist;
 	const int32 Samples = FMath::Max(2, FMath::CeilToInt32(Duration * 30.f) + 1);
 	FVector Prev = FVector::ZeroVector;
 	float Acc = 0.f;
+	// 루트 회전도 같이 누적한다 (±180 넘김을 풀어 이어 붙인다)
+	TArray<float> YawAcc;
+	float PrevYaw = 0.f;
+	float YawSum = 0.f;
 	for (int32 i = 0; i < Samples; ++i)
 	{
 		const double T = Duration * i / (Samples - 1);
-		const FVector P = Clip->ExtractRootMotionFromRange(0.0, T, FAnimExtractContext(0.0, true)).GetTranslation();
+		const FTransform Root = Clip->ExtractRootMotionFromRange(0.0, T, FAnimExtractContext(0.0, true));
+		const FVector P = Root.GetTranslation();
 		Acc += FVector::Dist2D(P, Prev);
 		Prev = P;
 		Dist.Add(Acc);
+		const float Yaw = Root.Rotator().Yaw;
+		YawSum += FMath::FindDeltaAngleDegrees(PrevYaw, Yaw);
+		PrevYaw = Yaw;
+		YawAcc.Add(FMath::Abs(YawSum));
 	}
 	// 장전 몽타주가 같은 슬롯이라 전환 클립과 같이 못 튼다. 장전은 멈췄다가 전환이 끝나면 처음부터 다시 한다.
 	bReloadAfterTransition = false;
@@ -694,7 +719,7 @@ bool UPlayerCoverComponent::StartTransition(ECoverTransition Kind, UAnimSequence
 	// 몽타주는 한 번만 틀고 저절로 빠지지 않게 해 끝 프레임에 머물게 한다. 끝은 직접 멈춘다.
 	// (반복으로 걸면 끝 프레임에서 첫 프레임으로 넘어가 선 자세가 한 프레임 보이고, 그 자세가 붙잡혀 머리가 40cm 튄다.
 	//  저절로 빠지게 두면 몽타주가 먼저 끝나 한 프레임 엄폐 자세가 옛 방향으로 보인다.)
-	UAnimMontage* Montage = Anim->PlaySlotAnimationAsDynamicMontage(Clip, TEXT("DefaultSlot"), TransitionBlendIn, 0.f, 1.f, 1);
+	UAnimMontage* Montage = Anim->PlaySlotAnimationAsDynamicMontage(Clip, TEXT("DefaultSlot"), TransitionBlendIn, 0.f, PlayRate, 1);
 	if (!Montage)
 		return false;
 	Montage->bEnableAutoBlendOut = false;
@@ -705,6 +730,19 @@ bool UPlayerCoverComponent::StartTransition(ECoverTransition Kind, UAnimSequence
 	TransTo = FVector(Target.X, Target.Y, TransFrom.Z);
 	TransTime = 0.f;
 	TransDuringYaw = DuringYaw;
+	TransRate = FMath::Max(PlayRate, 0.1f);
+	bTransYawFromClip = bYawFromClip && FMath::Abs(YawSum) > 10.f;
+	if (bTransYawFromClip)
+	{
+		// 클립이 도는 쪽으로 EndYaw까지 돈다 (반대쪽이 더 가까워도 클립 방향을 따른다)
+		TransYawCurve = FCoverMath::MakeMoveCurve(YawAcc, Duration);
+		// 제자리 돌기 클립은 루트가 움직이지 않는다. 옮길 거리(높은 엄폐에서 내밀었던 만큼)는 전환 내내 고르게 옮긴다
+		// (MakeMoveCurve가 거리 0이면 일정한 속도로 만든다). 루트가 빨리 도는 구간에 몰아 옮기면 디딘 발이 미끄러진다.
+		TransYawFrom = Me->GetActorRotation().Yaw;
+		TransYawDelta = FMath::FindDeltaAngleDegrees(TransYawFrom, EndYaw);
+		if (TransYawDelta * YawSum < 0.f)
+			TransYawDelta += YawSum > 0.f ? 360.f : -360.f;
+	}
 	bTransSetEndYaw = bSetEndYaw;
 	TransEndYaw = EndYaw;
 	TransEndFacing = EndFacing;
@@ -716,7 +754,9 @@ bool UPlayerCoverComponent::StartTransition(ECoverTransition Kind, UAnimSequence
 
 void UPlayerCoverComponent::TickTransition(float DeltaTime)
 {
-	TransTime += DeltaTime;
+	// 진행 시간은 클립 시간으로 센다 (재생 속도만큼 빨리 간다)
+	const float ClipDelta = DeltaTime * TransRate;
+	TransTime += ClipDelta;
 	FVector P = FMath::Lerp(TransFrom, TransTo, TransCurve.Evaluate(TransTime));
 	P.Z = Me->GetActorLocation().Z;
 	// 건너가기는 시작할 때 길을 미리 쓸어 봤다. 벽 가까이 붙어 가는 길이라 쓸면 벽 모서리에 걸린다.
@@ -741,9 +781,12 @@ void UPlayerCoverComponent::TickTransition(float DeltaTime)
 	// 맞추지 않으면 엄폐 틱 안에서 시작한 전환(다가가 붙기)은 몽타주가 한 프레임 앞서, 끝 프레임에 몽타주가 먼저 끝나 머리가 36cm 튄다.
 	if (UAnimInstance* Anim = Me->GetMesh()->GetAnimInstance())
 		if (TransMontage)
-			Anim->Montage_SetPosition(TransMontage, FMath::Clamp(TransTime - DeltaTime, 0.f, TransCurve.Duration - 0.01f));
+			Anim->Montage_SetPosition(TransMontage, FMath::Clamp(TransTime - ClipDelta, 0.f, TransCurve.Duration - 0.01f));
 	FRotator Rot = Me->GetActorRotation();
-	Rot.Yaw = FMath::FixedTurn(Rot.Yaw, TransDuringYaw, TransitionTurnRate * DeltaTime);
+	if (bTransYawFromClip)
+		Rot.Yaw = FRotator::NormalizeAxis(TransYawFrom + TransYawDelta * TransYawCurve.Evaluate(TransTime));
+	else
+		Rot.Yaw = FMath::FixedTurn(Rot.Yaw, TransDuringYaw, TransitionTurnRate * DeltaTime);
 	Me->SetActorRotation(Rot);
 	if (TransTime >= TransCurve.Duration)
 		FinishTransition();
@@ -913,6 +956,81 @@ bool UPlayerCoverComponent::TryStartTurn(ECoverSide Pressed)
 		Target = From;
 	const float CoverYaw = Info.WallNormal.Rotation().Yaw;
 	return StartTransition(ECoverTransition::Turn, Clip, Target, CoverYaw, false, CoverYaw, Pressed);
+}
+
+bool UPlayerCoverComponent::StartAimReturn(const FVector& Target)
+{
+	if (CVarCoverAimReturnClip.GetValueOnGameThread() == 0 || !CanPlayTransition(true))
+		return false;
+	const float CoverYaw = FVector(Info.WallNormal.X, Info.WallNormal.Y, 0.f).Rotation().Yaw;
+	const float Delta = FMath::FindDeltaAngleDegrees(Me->GetActorRotation().Yaw, CoverYaw);
+	// 조금만 돌면 되면 클립 없이 예전처럼 돌린다
+	if (FMath::Abs(Delta) < 90.f)
+		return false;
+	const bool bLow = PeekHeight == ECoverHeight::Low;
+	// 음수 Yaw = 왼쪽으로 돌기 (L 클립의 루트 회전이 -179)
+	const TCHAR* Side = Delta < 0.f ? TEXT("L") : TEXT("R");
+	const FString Name = bLow ? FString::Printf(TEXT("M_Neutral_Crouch_Idle_Turn_180_%s_Pistol"), Side) : FString::Printf(TEXT("M_Neutral_Stand_Turn_180_%s_Pistol"), Side);
+	UAnimSequence* Clip = nullptr;
+	if (const TObjectPtr<UAnimSequence>* Found = TransitionClips.Find(*Name))
+		Clip = *Found;
+	else
+	{
+		Clip = LoadObject<UAnimSequence>(nullptr, *(AimReturnClipFolder + (bLow ? TEXT("Crouch/") : TEXT("Idle/")) + Name + TEXT(".") + Name));
+		if (!Clip)
+			UE_LOG(LogTemp, Warning, TEXT("[Cover] 돌아오기 클립 없음: %s"), *Name);
+		TransitionClips.Add(*Name, Clip);
+	}
+	if (!Clip)
+		return false;
+	// 몸(양 허벅지를 잇는 선)이 끝 방향에 거의 다 온 시각까지만 쓴다. 뒤는 서서 쉬는 부분이다.
+	// 루트 회전으로 자르면 안 된다: 서기 클립은 루트가 0.44초에 다 돌고 몸은 1초 가까이 따라 돈다.
+	const float Len = Clip->GetPlayLength();
+	const FReferenceSkeleton& Ref = Clip->GetSkeleton()->GetReferenceSkeleton();
+	const int32 ThighL = Ref.FindBoneIndex(TEXT("thigh_l"));
+	const int32 ThighR = Ref.FindBoneIndex(TEXT("thigh_r"));
+	float TurnEnd = Len;
+	if (ThighL != INDEX_NONE && ThighR != INDEX_NONE)
+	{
+		auto BoneLoc = [&](int32 Idx, float T)
+		{
+			FTransform Acc = FTransform::Identity;
+			for (; Idx != INDEX_NONE; Idx = Ref.GetParentIndex(Idx))
+			{
+				FTransform Local;
+				Clip->GetBoneTransform(Local, FSkeletonPoseBoneIndex(Idx), FAnimExtractContext(double(T)), true);
+				Acc = Acc * Local;
+			}
+			return Acc.GetLocation();
+		};
+		auto BodyYaw = [&](float T)
+		{
+			const FVector Side = (BoneLoc(ThighR, T) - BoneLoc(ThighL, T)).GetSafeNormal2D();
+			return FMath::RadiansToDegrees(FMath::Atan2(Side.Y, Side.X));
+		};
+		const float StartYaw = BodyYaw(0.f);
+		const float EndYaw = BodyYaw(Len);
+		// 돈 양을 이어 붙여 센다 (±180 넘김)
+		float Prev = StartYaw, Sum = 0.f;
+		TArray<TPair<float, float>> Turned;
+		for (float T = 0.f; T <= Len; T += 1.f / 30.f)
+		{
+			const float Y = BodyYaw(T);
+			Sum += FMath::FindDeltaAngleDegrees(Prev, Y);
+			Prev = Y;
+			Turned.Add({ T, Sum });
+		}
+		const float Total = Sum + FMath::FindDeltaAngleDegrees(Prev, EndYaw);
+		for (const TPair<float, float>& S : Turned)
+		{
+			if (FMath::Abs(S.Value) >= FMath::Abs(Total) * AimReturnTurnDone)
+			{
+				TurnEnd = FMath::Max(S.Key, 0.1f);
+				break;
+			}
+		}
+	}
+	return StartTransition(ECoverTransition::AimReturn, Clip, Target, CoverYaw, true, CoverYaw, Facing, TurnEnd, AimReturnPlayRate, true);
 }
 
 bool UPlayerCoverComponent::StartExit()
