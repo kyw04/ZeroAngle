@@ -596,19 +596,19 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs TestCoverTransitionCmd(
 		TEXT("za.TestCoverTransition"),
-		TEXT("엄폐 전환 클립 확인. za.TestCoverTransition <0 낮은 붙기|1 높은 붙기|2 낮은 떼기|3 높은 떼기|4 벽 앞 10cm 붙기|5 뒤에 상자 두고 떼기>"),
+		TEXT("엄폐 전환 클립 확인. za.TestCoverTransition <0 낮은 붙기|1 높은 붙기|2 낮은 떼기|3 높은 떼기|4 벽 앞 10cm 붙기|5 뒤에 상자 두고 떼기|6 낮은 엄폐 D로 걷고 멈춘 뒤 A(좌우 전환)|7 낮은 엄폐 A 뒤 D|8 높은 엄폐 D 뒤 A>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
-			if (!Player || Case < 0 || Case > 5)
+			if (!Player || Case < 0 || Case > 8)
 			{
 				UE_LOG(LogTemp, Warning, TEXT("[Trans] PIE 플레이어가 없거나 케이스가 잘못됨"));
 				return;
 			}
-			const bool bHigh = Case == 1 || Case == 3;
+			const bool bHigh = Case == 1 || Case == 3 || Case == 8;
 			AActor* Wall = FindTagged(World, bHigh ? TEXT("CoverTest_High") : TEXT("CoverTest_Low"));
 			if (!Wall)
 			{
@@ -625,6 +625,14 @@ namespace
 				// 멀리서 걸어와 붙고, 붙는 동안 D를 눌러 무시되는지 본다
 				PlaceInFront(Player, Wall, 0.f, 150.f);
 				Run->Phases = { { 1.2f, FVector2D(1, 0) }, { 2.5f, FVector2D(0, 1) }, { 0.5f, FVector2D(0, 0) } };
+			}
+			else if (Case >= 6 && Case <= 8)
+			{
+				// 붙고, 한쪽으로 걷다 멈춰 보는 쪽을 정한 뒤, 반대 키를 새로 눌러 좌우 전환. 전환 뒤에도 누르고 있으면 그쪽으로 걷는다.
+				const float First = Case == 7 ? -1.f : 1.f;
+				PlaceInFront(Player, Wall, 0.f, 60.f);
+				Run->Phases = { { 0.8f, FVector2D(1, 0) }, { 2.2f, FVector2D(0, 0) }, { 0.5f, FVector2D(0, First) }, { 0.6f, FVector2D(0, 0) },
+					{ 2.0f, FVector2D(0, -First) }, { 0.5f, FVector2D(0, 0) } };
 			}
 			else if (Case == 4)
 			{

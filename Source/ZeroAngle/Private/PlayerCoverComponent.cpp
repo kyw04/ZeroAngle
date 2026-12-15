@@ -133,6 +133,8 @@ void UPlayerCoverComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	{
 		bCornerRemap = false;
 		LastInputDir = FVector::ZeroVector;
+		// 입력이 없으면 이동 입력 처리가 아예 불리지 않으므로 여기서 A/D를 뗀 것으로 친다 (다음 누름이 새 누름이 되게)
+		HeldAlongSign = 0.f;
 	}
 
 	if (bInCover)
@@ -480,6 +482,7 @@ bool UPlayerCoverComponent::HandleMoveInput(const FVector& WorldInput, const FVe
 	}
 	// A/D를 새로 누를 때만 카메라 기준으로 벽 방향을 정하고, 떼기 전까지 그대로 둔다.
 	// 전환 중에도 세어 두어, 전환 내내 누르고 있던 키는 끝난 뒤 새로 누른 키로 치지 않는다.
+	const bool bNewAlongPress = HeldAlongSign == 0.f && FMath::Abs(Keys.Y) >= 0.1f;
 	if (FMath::Abs(Keys.Y) < 0.1f)
 		HeldAlongSign = 0.f;
 	else if (HeldAlongSign == 0.f)
@@ -511,6 +514,9 @@ bool UPlayerCoverComponent::HandleMoveInput(const FVector& WorldInput, const FVe
 	case ECoverMove::MoveRight:
 	{
 		const float Sign = MoveKind == ECoverMove::MoveRight ? 1.f : -1.f;
+		// 멈춰 있다가 보던 쪽 반대 키를 새로 누르면 좌우 전환 클립을 튼다. 끝나고도 누르고 있으면 그쪽으로 걷는다.
+		if (bNewAlongPress && TryStartTurn(Sign > 0.f ? ECoverSide::Right : ECoverSide::Left))
+			return true;
 		if (!bPeeking)
 			Facing = Sign > 0.f ? ECoverSide::Right : ECoverSide::Left;
 		const float Scale = FMath::Min(FMath::Abs(Keys.Y), 1.f);
@@ -521,6 +527,8 @@ bool UPlayerCoverComponent::HandleMoveInput(const FVector& WorldInput, const FVe
 	case ECoverMove::BlockedRight:
 	{
 		const ECoverSide Side = MoveKind == ECoverMove::BlockedRight ? ECoverSide::Right : ECoverSide::Left;
+		if (bNewAlongPress && TryStartTurn(Side))
+			return true;
 		if (!bPeeking)
 			Facing = Side;
 		if (bNewInputFrame && LastEdgePushFrame != Frame)
@@ -703,20 +711,22 @@ void UPlayerCoverComponent::FinishTransition()
 {
 	const ECoverTransition Kind = TransKind;
 	TransKind = ECoverTransition::None;
+	// 몽타주는 바로 끊고, 클립 끝 자세에서 다음 자세(엄폐 대기·이동)로 넘어가는 건 자세 붙잡기로 섞는다.
+	// 몸 방향이 바뀌는 전환(붙기·떼기)은 붙잡은 자세를 돈 만큼 되돌려 월드에서 이어지게 한다.
 	UAnimInstance* Anim = Me->GetMesh() ? Me->GetMesh()->GetAnimInstance() : nullptr;
 	if (Anim && TransMontage)
-		Anim->Montage_Stop(bTransSetEndYaw ? 0.f : TransitionBlendOut, TransMontage);
+		Anim->Montage_Stop(0.f, TransMontage);
 	TransMontage = nullptr;
+	float YawDelta = 0.f;
 	if (bTransSetEndYaw)
 	{
 		FRotator Rot = Me->GetActorRotation();
-		const float YawDelta = FMath::FindDeltaAngleDegrees(Rot.Yaw, TransEndYaw);
+		YawDelta = FMath::FindDeltaAngleDegrees(Rot.Yaw, TransEndYaw);
 		Rot.Yaw = TransEndYaw;
 		Me->SetActorRotation(Rot);
-		// 몽타주를 바로 끊고 몸 방향을 바꾸므로, 클립 끝 자세에서 다음 자세(엄폐 대기·이동)로 넘어가는 건 자세 붙잡기로 섞는다
-		if (UPlayerAnim* PlayerAnim = Cast<UPlayerAnim>(Anim))
-			PlayerAnim->StartPoseFreeze(YawDelta, TransitionFreezeBlend);
 	}
+	if (UPlayerAnim* PlayerAnim = Cast<UPlayerAnim>(Anim))
+		PlayerAnim->StartPoseFreeze(YawDelta, TransitionFreezeBlend);
 	Facing = TransEndFacing;
 	if (Kind == ECoverTransition::ToCover)
 	{
@@ -738,6 +748,31 @@ void UPlayerCoverComponent::CancelTransition()
 	if (Anim && TransMontage)
 		Anim->Montage_Stop(TransitionBlendOut, TransMontage);
 	TransMontage = nullptr;
+}
+
+bool UPlayerCoverComponent::TryStartTurn(ECoverSide Pressed)
+{
+	// 걷기 클립이 시작되는 속도보다 느리면 멈춰 있는 것으로 본다 (UPlayerAnim과 같은 za.CoverMoveStartSpeed)
+	static const IConsoleVariable* StartSpeedVar = IConsoleManager::Get().FindConsoleVariable(TEXT("za.CoverMoveStartSpeed"));
+	const float StartSpeed = FMath::Min(StartSpeedVar ? StartSpeedVar->GetFloat() : 145.f, GetMoveSpeed() * 0.95f);
+	const FVector R = FCoverMath::WallRight(Info.WallNormal);
+	const float AlongSpeed = FMath::Abs(FVector::DotProduct(Me->GetVelocity(), R));
+	// 높은 엄폐도 좌우 전환 클립(A_Cover_Stand_Turn)이 있어 같은 규칙을 쓴다
+	if (!FCoverMath::ShouldStartTurn(true, bPeeking, AlongSpeed, StartSpeed, Facing, Pressed, true) || !CanPlayTransition())
+		return false;
+	// 원본은 몸 기준 왼쪽(Facing Right)을 보다가 반대쪽으로 돈다
+	UAnimSequence* Clip = FindTransitionClip(ECoverTransition::Turn, Info.Height, Facing == ECoverSide::Left);
+	if (!Clip)
+		return false;
+	// 높은 엄폐 클립은 새로 볼 쪽으로 26cm 옮긴다. 그 자리에 벽이 없으면(끝) 제자리에서 돈다.
+	const float Dist = Clip->ExtractRootMotionFromRange(0.0, Clip->GetPlayLength(), FAnimExtractContext(0.0, true)).GetTranslation().Size2D();
+	const FVector From = Me->GetActorLocation();
+	FVector Target = From + (Pressed == ECoverSide::Right ? R : -R) * Dist;
+	FCoverInfo There;
+	if (Dist < 1.f || !ProbeWall(Target, Info.WallNormal, There) || There.Height == ECoverHeight::None)
+		Target = From;
+	const float CoverYaw = Info.WallNormal.Rotation().Yaw;
+	return StartTransition(ECoverTransition::Turn, Clip, Target, CoverYaw, false, CoverYaw, Pressed);
 }
 
 bool UPlayerCoverComponent::StartExit()

@@ -130,10 +130,10 @@ public:
 	FString TransitionClipFolder = TEXT("/Game/Fab/UEFN_Mannequin/Animations/Cover/");
 	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
 	float TransitionBlendIn = 0.15f;
-	// 끝에 몸 방향이 바뀌지 않는 전환(좌우 전환·건너가기)의 블렌드 아웃. 몸 방향이 바뀌는 붙기·떼기는 0이다.
+	// 전환이 중간에 끊길 때(추락 등) 몽타주 블렌드 아웃
 	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
 	float TransitionBlendOut = 0.2f;
-	// 몸 방향이 바뀌는 전환(붙기·떼기)이 끝날 때 클립 끝 자세를 다음 자세로 섞는 시간
+	// 전환이 끝날 때 클립 끝 자세를 다음 자세로 섞는 시간
 	UPROPERTY(EditAnywhere, Category = "Cover|Transition")
 	float TransitionFreezeBlend = 0.3f;
 	// 전환 중 캡슐을 클립 방향으로 돌리는 속도(도/초)
@@ -170,6 +170,8 @@ private:
 	void FinishTransition();
 	// 엄폐가 갑자기 풀릴 때(추락 등) 전환을 멈춘다
 	void CancelTransition();
+	// 멈춰 있을 때 보던 쪽 반대 키를 새로 누르면 좌우 전환 클립을 튼다. 틀었으면 true.
+	bool TryStartTurn(ECoverSide Pressed);
 	// 떼기 클립을 튼다. 못 틀면 false (호출자가 바로 LeaveCover)
 	bool StartExit();
 	// 장전 중엔 전환 클립이 장전 몽타주를 끊으므로 틀지 않는다
