@@ -4,6 +4,7 @@
 #include "PlayerWeaponComponent.h"
 #include "PlayerCoverComponent.h"
 #include "CoverMath.h"
+#include "Components/CapsuleComponent.h"
 #include "Weapon.h"
 #include "WeaponData.h"
 #include "Camera/CameraComponent.h"
@@ -32,6 +33,9 @@ void UAimCameraComponent::BeginPlay()
 		if (Me->GetCharacterMovement())
 			AddTickPrerequisiteComponent(Me->GetCharacterMovement());
 		Me->GetMesh()->AddTickPrerequisiteComponent(this);
+		// 엄폐 전환이 끝나며 캡슐 방향을 바꾼 뒤에 축 위치를 잡는다. 먼저 잡으면 그 프레임에 축이 반대쪽 어깨로 가 화면이 튄다.
+		if (UPlayerCoverComponent* Cover = Me->GetCoverComp())
+			AddTickPrerequisiteComponent(Cover);
 	}
 }
 
@@ -90,7 +94,15 @@ void UAimCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	// 카메라가 옆으로 밀려 화면이 흔들리고 조준점이 바뀐다. 조준 중엔 캡슐이 카메라 Yaw를 따르므로 결과가 같다.
 	CurrentOffset = FMath::Lerp(CurrentOffset, TargetOffset, Alpha);
 	const FRotator ViewYaw(0.f, Me->GetControlRotation().Yaw, 0.f);
-	Arm->SetRelativeLocation(Me->GetActorQuat().UnrotateVector(ViewYaw.RotateVector(CurrentOffset)));
+	// 웅크리면 캡슐 중심이 한 번에 내려가 카메라도 같이 떨어진다(일어서면 튀어 오른다). 그만큼 되돌려 두고 서서히 따라간다.
+	const float HalfHeight = Me->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	if (LastHalfHeight > 0.f && !FMath::IsNearlyEqual(HalfHeight, LastHalfHeight, 0.01f) && !Me->GetCharacterMovement()->IsFalling())
+		CrouchZOffset += LastHalfHeight - HalfHeight;
+	LastHalfHeight = HalfHeight;
+	CrouchZOffset *= FMath::Exp(-CrouchCameraSpeed * DeltaTime);
+	if (FMath::Abs(CrouchZOffset) < 0.05f)
+		CrouchZOffset = 0.f;
+	Arm->SetRelativeLocation(Me->GetActorQuat().UnrotateVector(ViewYaw.RotateVector(CurrentOffset)) + FVector(0.f, 0.f, CrouchZOffset));
 	UCameraComponent* Camera = Me->GetCamera();
 	Camera->SetFieldOfView(FMath::Lerp(Camera->FieldOfView, TargetFOV, Alpha));
 

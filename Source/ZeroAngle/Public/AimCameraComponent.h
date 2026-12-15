@@ -40,6 +40,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = Aim)
 	FName HeadBoneName = TEXT("head");
 
+	// 웅크리기·일어서기로 캡슐 높이가 한 번에 바뀔 때 카메라 높이를 따라가는 속도 (클수록 빨리, 8이면 약 0.3초)
+	UPROPERTY(EditAnywhere, Category = Aim)
+	float CrouchCameraSpeed = 8.f;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -55,4 +59,7 @@ private:
 	bool bHeadHidden = false;
 	// 어깨 방향(-1 왼쪽 ~ +1 오른쪽). 엄폐 중엔 바라보는 쪽 어깨로 부드럽게 넘어간다.
 	float ShoulderSign = 1.f;
+	// 캡슐 높이가 바뀌어 카메라가 한 번에 내려가거나 올라간 만큼을 되돌려 두었다가 서서히 0으로 줄인다
+	float CrouchZOffset = 0.f;
+	float LastHalfHeight = 0.f;
 };
