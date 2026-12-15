@@ -51,6 +51,8 @@ public:
 	bool WantsRotationControl() const;
 	// 엄폐 중(내밀지 않을 때) 최대 이동 속도
 	float GetMoveSpeed() const;
+	// 엄폐 이동 클립 원래 속도(cm/s, 배율 적용 전). 클립 재생 속도 = 실제 속도 / 이 값
+	float GetClipSpeed() const;
 
 	// 지금 조준을 시작해도 되는지. 엄폐 밖이면 항상 true.
 	bool CanAimNow() const;

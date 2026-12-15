@@ -206,6 +206,8 @@ public:
 	bool bCoverPeeking = false;
 	UPROPERTY(BlueprintReadOnly, Category = Cover)
 	ECoverHeight CoverHeight = ECoverHeight::None;
+	// 엄폐 이동 클립 원래 속도(cm/s). 클립을 실제 속도에 맞춰 재생한다
+	float CoverClipSpeed = 100.0f;
 	UPROPERTY(BlueprintReadOnly, Category = Cover)
 	ECoverSide CoverFacing = ECoverSide::Right;
 	// 엄폐 DB 8개 (za.BuildCoverDatabases로 만든다). 순서: 높이(Low, High) × 상태(Idle, Move) × 몸 기준 방향(L, R)
@@ -214,10 +216,10 @@ public:
 	TArray<TObjectPtr<class UPoseSearchDatabase>> CoverDatabases;
 	// 엄폐 DB를 고르는 중인지 (엄폐 중이고 내밀지 않음)
 	bool bUsingCoverDatabase = false;
-
-	UFUNCTION(BlueprintCallable, Category = MotionMatching, meta = (BlueprintThreadSafe))
 	// 낮은 엄폐 골반 내리기 정도(0~1, 0.2초에 걸쳐 켜고 끈다)
 	float LowCoverPelvisAlpha = 0.0f;
+
+	UFUNCTION(BlueprintCallable, Category = MotionMatching, meta = (BlueprintThreadSafe))
 	void UpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
 
 	// 상체 조준: 총구가 조준점을 가리키도록 척추 본들을 돌린다. 애님 그래프의 Transform(Modify) Bone 노드들이

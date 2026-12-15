@@ -212,6 +212,18 @@ static TAutoConsoleVariable<float> CVarAimTurnUpgradeMinLag(
 	35.0f,
 	TEXT("조준 중 제자리 회전에서 재검색 간격을 무시하고 큰 돌기 클립으로 넘어가려면 몸 지연이 최소 이 각도는 넘어야 한다."));
 
+static TAutoConsoleVariable<float> CVarCoverMoveStartSpeed(TEXT("za.CoverMoveStartSpeed"), 145.0f,
+	TEXT("엄폐 중 벽을 따라 이 속도(cm/s)를 넘게 움직여야 걷기 클립을 튼다. 엄폐 최고 속도의 95%를 넘으면 95%로 낮춘다"));
+
+// 엄폐 걷기 클립을 트는 속도. 낮은 엄폐 최고 속도는 146cm/s이고 벽 쪽으로 미는 입력 때문에 벽을 따라선 그보다 조금 느려,
+// 145를 그대로 쓰면 낮은 엄폐에서 걷기 클립이 아예 안 나온다. 최고 속도의 95%를 넘지 않게 한다.
+static float CoverMoveStartSpeed(float ClipSpeed)
+{
+	static const IConsoleVariable* Scale = IConsoleManager::Get().FindConsoleVariable(TEXT("za.CoverMoveSpeedScale"));
+	const float MaxSpeed = ClipSpeed * (Scale ? FMath::Max(Scale->GetFloat(), 0.1f) : 1.0f);
+	return FMath::Min(CVarCoverMoveStartSpeed.GetValueOnAnyThread(), MaxSpeed * 0.95f);
+}
+
 void UPlayerAnim::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
@@ -375,12 +387,10 @@ void UPlayerAnim::UpdateMotionMatching(const FAnimUpdateContext& Context, const 
 					if (bHipAimAligning)
 						Rate = FMath::Max(Rate, CVarHipAimTurnRate.GetValueOnAnyThread());
 				}
-				// 엄폐 이동: 이동 속도를 올린 만큼 이동 클립도 빠르게 재생한다 (za.CoverMoveSpeedScale)
-				if (bUsingCoverDatabase && bHasAcceleration)
-				{
-					static const IConsoleVariable* CoverSpeedScale = IConsoleManager::Get().FindConsoleVariable(TEXT("za.CoverMoveSpeedScale"));
-					Rate = CoverSpeedScale ? FMath::Max(CoverSpeedScale->GetFloat(), 0.1f) : 1.0f;
-				}
+				// 엄폐 이동: 클립을 실제 이동 속도에 맞춰 재생한다 (최고 속도면 za.CoverMoveSpeedScale배).
+				// 고정 배율로 돌리면 방향을 바꾸며 멈췄다 다시 가속하는 동안에도 다리가 최고 속도로 걸어 발이 미끄러진다.
+				if (bUsingCoverDatabase && bHasAcceleration && Speed > CoverMoveStartSpeed(CoverClipSpeed))
+					Rate = FMath::Clamp(Speed / CoverClipSpeed, 0.25f, 3.0f);
 				PlayRateMultiplierProperty->SetPropertyValue_InContainer(MMNode, Rate);
 			}
 			// 돌기 클립 재생 중엔 Offset Root Bone이 몸을 캡슐 쪽으로 스스로 되돌리지 않게 한다 (기본 Interpolate는 반감기 0.2초로
@@ -671,6 +681,11 @@ static TAutoConsoleVariable<float> CVarReadyPoleOut(TEXT("za.ReadyPoleOut"), 30.
 static TAutoConsoleVariable<float> CVarReadyFollowChest(TEXT("za.ReadyFollowChest"), 0.6f, TEXT("하이 레디 손 위치가 상체(가슴) 기울기를 따라가는 정도. 0=몸 정면 방향만, 1=가슴 본을 그대로"));
 static TAutoConsoleVariable<float> CVarReadyPoleDown(TEXT("za.ReadyPoleDown"), 40.0f, TEXT("하이 레디 팔꿈치 방향: 어깨에서 아래(cm)"));
 
+static TAutoConsoleVariable<float> CVarCoverLowPelvisHeight(TEXT("za.CoverLowPelvisHeight"), 55.0f,
+	TEXT("낮은 엄폐에서 골반을 이 높이(cm)까지 내린다. 대기 클립 53, 이동 클립 65~68"));
+static TAutoConsoleVariable<float> CVarCoverLowPelvisDrop(TEXT("za.CoverLowPelvisDrop"), 1.0f,
+	TEXT("낮은 엄폐에서 골반이 목표보다 높은 만큼 내리는 정도(0~1). 0이면 끈다"));
+
 void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
 {
 	FAnimInstanceProxy::PreEvaluateAnimation(InAnimInstance);
@@ -681,11 +696,6 @@ void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
 		return;
 	}
 	bAimActive = Anim->bAimSolveActive && Anim->AimSpineAlpha > 0.0f;
-static TAutoConsoleVariable<float> CVarCoverLowPelvisHeight(TEXT("za.CoverLowPelvisHeight"), 55.0f,
-	TEXT("낮은 엄폐에서 골반을 이 높이(cm)까지 내린다. 대기 클립 53, 이동 클립 65~68"));
-static TAutoConsoleVariable<float> CVarCoverLowPelvisDrop(TEXT("za.CoverLowPelvisDrop"), 1.0f,
-	TEXT("낮은 엄폐에서 골반이 목표보다 높은 만큼 내리는 정도(0~1). 0이면 끈다"));
-
 	AimAlpha = FMath::SmoothStep(0.0f, 1.0f, Anim->AimSpineAlpha);
 	AimPointWorld = Anim->AimPointWorld;
 	MuzzleInHand = Anim->MuzzleInHand;
@@ -705,6 +715,9 @@ static TAutoConsoleVariable<float> CVarCoverLowPelvisDrop(TEXT("za.CoverLowPelvi
 	ReadyPoleOut = CVarReadyPoleOut.GetValueOnGameThread();
 	ReadyPoleDown = CVarReadyPoleDown.GetValueOnGameThread();
 	bReadyMuzzleValid = Anim->bReadyMuzzleValid;
+	CoverPelvisAlpha = FMath::SmoothStep(0.0f, 1.0f, Anim->LowCoverPelvisAlpha);
+	CoverPelvisTarget = CVarCoverLowPelvisHeight.GetValueOnGameThread();
+	CoverPelvisStrength = CVarCoverLowPelvisDrop.GetValueOnGameThread();
 }
 
 void FPlayerAnimProxy::ApplyUpperBodyPose(FPoseContext& Output)
@@ -715,9 +728,6 @@ void FPlayerAnimProxy::ApplyUpperBodyPose(FPoseContext& Output)
 		return;
 	const FCompactPoseBoneIndex UpperRoot = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshIndex));
 	if (UpperRoot == INDEX_NONE)
-	CoverPelvisAlpha = FMath::SmoothStep(0.0f, 1.0f, Anim->LowCoverPelvisAlpha);
-	CoverPelvisTarget = CVarCoverLowPelvisHeight.GetValueOnGameThread();
-	CoverPelvisStrength = CVarCoverLowPelvisDrop.GetValueOnGameThread();
 		return;
 
 	FCompactPose UpperPose;
@@ -809,6 +819,8 @@ bool FPlayerAnimProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* I
 {
 	if (!Evaluate(Output))
 		EvaluateAnimationNode_WithRoot(Output, InRootNode);
+	if (InRootNode == GetRootNode() && CoverPelvisAlpha > 0.0f && CoverPelvisStrength > 0.0f)
+		ApplyCoverPelvisDrop(Output);
 	if (InRootNode == GetRootNode() && UpperAlpha > 0.0f && UpperPoseAnim)
 		ApplyUpperBodyPose(Output);
 	if (InRootNode == GetRootNode() && bAimActive)
@@ -819,8 +831,6 @@ bool FPlayerAnimProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* I
 	if (InRootNode == GetRootNode() && ReadyAlpha > 0.0f && ExtendAlpha < 1.0f && bReadyMuzzleValid)
 		ApplyReadyPose(Output);
 	return true;
-	if (InRootNode == GetRootNode() && CoverPelvisAlpha > 0.0f && CoverPelvisStrength > 0.0f)
-		ApplyCoverPelvisDrop(Output);
 }
 
 void FPlayerAnimProxy::SolveAimSpine(FPoseContext& Output)
@@ -1104,6 +1114,8 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	// 몸은 벽을 등진다. 엄폐 오른쪽(벽을 마주 볼 때 오른쪽)은 몸 기준 왼쪽이라 클립 방향 L을 쓴다.
 	bInCover = false;
 	bCoverPeeking = false;
+	ECoverSide CoverMoveSide = CoverFacing;	// 엄폐 이동 클립 방향: 실제 이동 방향(벽 기준). 거의 멈춰 있으면 CoverFacing
+	float CoverAlongSpeed = 0.0f;			// 벽을 따라 실제로 움직이는 속도(cm/s)
 	if (const ATPSPlayer* CoverPlayer = Cast<ATPSPlayer>(Character))
 	{
 		if (const UPlayerCoverComponent* Cover = CoverPlayer->GetCoverComp())
@@ -1111,7 +1123,18 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 			bInCover = Cover->IsInCover();
 			bCoverPeeking = Cover->IsPeeking();
 			CoverHeight = Cover->GetCoverInfo().Height;
+			CoverClipSpeed = FMath::Max(Cover->GetClipSpeed(), 1.0f);
 			CoverFacing = Cover->GetFacingSide();
+			// 이동 클립 방향은 입력이 아니라 실제로 움직이는 방향으로 정한다. 반대 키를 누르면 입력(Facing)은 바로 바뀌지만
+			// 캡슐은 감속했다 다시 가속하므로, 그동안 반대쪽 걷기 클립을 틀면 다리는 걷는데 몸은 거꾸로 가거나 서 있다(문워크).
+			CoverMoveSide = CoverFacing;
+			if (const UCharacterMovementComponent* CoverMove = CoverPlayer->GetCharacterMovement())
+			{
+				const float Along = FVector::DotProduct(CoverMove->Velocity, FCoverMath::WallRight(Cover->GetCoverInfo().WallNormal));
+				CoverAlongSpeed = FMath::Abs(Along);
+				if (FMath::Abs(Along) > 10.0f)
+					CoverMoveSide = Along > 0.0f ? ECoverSide::Right : ECoverSide::Left;
+			}
 		}
 	}
 	// 장전 중(장전 몽타주가 빠져나가는 동안 포함)에도 엄폐 클립 대신 평소 권총 자세를 쓴다. 엄폐 클립은 한 손으로 총을 낮게 들어
@@ -1130,13 +1153,26 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 					bCoverReloading = true;
 	}
 	bUsingCoverDatabase = bInCover && !bCoverPeeking && !bIsAiming && !bIsFalling && !bCoverReloading;
+	// 낮은 엄폐에서 걸을 때 몸이 올라오지 않게 골반을 내린다 (FPlayerAnimProxy::ApplyCoverPelvisDrop). 내다보기·조준 중에는 끈다.
+	{
+		const bool bWantPelvisDrop = bInCover && CoverHeight == ECoverHeight::Low && !bCoverPeeking && !bIsAiming && !bIsFalling;
+		LowCoverPelvisAlpha = FMath::FInterpConstantTo(LowCoverPelvisAlpha, bWantPelvisDrop ? 1.0f : 0.0f, DeltaSeconds, 5.0f);
+	}
 	if (bUsingCoverDatabase)
 	{
 		const int32 HeightIndex = CoverHeight == ECoverHeight::High ? 1 : 0;
-		const int32 SideIndex = CoverFacing == ECoverSide::Right ? 0 : 1;
-		const int32 Index = HeightIndex * 4 + (bHasAcceleration ? 2 : 0) + SideIndex;
-		if (CoverDatabases.IsValidIndex(Index) && CoverDatabases[Index])
-			CurrentDatabase = CoverDatabases[Index];
+		// 걷기 클립은 키를 누른 순간이 아니라 캡슐이 실제로 움직이기 시작할 때 튼다. 키를 누르자마자 틀면 다리가 먼저
+		// 한 걸음 딛고 몸이 뒤따라 움직인다. 반대 키로 바꿀 때도 멈출 때까지는 하던 걷기를 이어 가다가 반대로 움직이면 바꾼다.
+		const bool bMovingAlong = bHasAcceleration && CoverAlongSpeed > CoverMoveStartSpeed(CoverClipSpeed);
+		const int32 CurrentIndex = CoverDatabases.IndexOfByKey(CurrentDatabase);
+		const bool bPlayingCoverMove = CurrentIndex != INDEX_NONE && (CurrentIndex / 2) % 2 == 1 && CurrentIndex / 4 == HeightIndex;
+		if (!(bHasAcceleration && !bMovingAlong && bPlayingCoverMove))
+		{
+			const int32 SideIndex = (bMovingAlong ? CoverMoveSide : CoverFacing) == ECoverSide::Right ? 0 : 1;
+			const int32 Index = HeightIndex * 4 + (bMovingAlong ? 2 : 0) + SideIndex;
+			if (CoverDatabases.IsValidIndex(Index) && CoverDatabases[Index])
+				CurrentDatabase = CoverDatabases[Index];
+		}
 	}
 
 	if (const USkeletalMeshComponent* FootMesh = GetSkelMeshComponent())
@@ -1153,11 +1189,6 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 		{
 			bFeetApart = true;
 		}
-	// 낮은 엄폐에서 걸을 때 몸이 올라오지 않게 골반을 내린다 (FPlayerAnimProxy::ApplyCoverPelvisDrop). 내다보기·조준 중에는 끈다.
-	{
-		const bool bWantPelvisDrop = bInCover && CoverHeight == ECoverHeight::Low && !bCoverPeeking && !bIsAiming && !bIsFalling;
-		LowCoverPelvisAlpha = FMath::FInterpConstantTo(LowCoverPelvisAlpha, bWantPelvisDrop ? 1.0f : 0.0f, DeltaSeconds, 5.0f);
-	}
 		else if (bFeetApart && FootHeightGap < CVarFootPlantTogether.GetValueOnGameThread())
 		{
 			bFeetApart = false;

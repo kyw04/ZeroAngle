@@ -354,6 +354,11 @@ FVector UPlayerCoverComponent::FacingDirection() const
 	return Facing == ECoverSide::Right ? R : -R;
 }
 
+float UPlayerCoverComponent::GetClipSpeed() const
+{
+	return Info.Height == ECoverHeight::High ? HighMoveSpeed : LowMoveSpeed;
+}
+
 float UPlayerCoverComponent::GetMoveSpeed() const
 {
 	return (Info.Height == ECoverHeight::High ? HighMoveSpeed : LowMoveSpeed) * FMath::Max(CVarCoverMoveSpeedScale.GetValueOnGameThread(), 0.1f);

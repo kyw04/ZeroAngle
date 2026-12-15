@@ -10,6 +10,9 @@
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
+static TAutoConsoleVariable<float> CVarCoverAcceleration(TEXT("za.CoverAcceleration"), 2000.0f,
+	TEXT("엄폐 중 벽을 따라 움직일 때 가속도(cm/s^2). 평소는 800"));
+
 
 // Sets default values for this component's properties
 UPlayerMoveComponent::UPlayerMoveComponent()
@@ -271,6 +274,8 @@ void UPlayerMoveComponent::ApplyGaitSettings()
 		{
 			CharMove->MaxWalkSpeed = Cover->GetMoveSpeed();
 			CharMove->MaxWalkSpeedCrouched = Cover->GetMoveSpeed();
+			// 키를 누르면 바로 움직이기 시작하고 반대 키엔 바로 돌아선다. 가속이 느리면 걷기 클립을 튼 뒤에도 몸이 한참 늦게 따라온다.
+			CharMove->MaxAcceleration = FMath::Max(CVarCoverAcceleration.GetValueOnGameThread(), 1.0f);
 			return;
 		}
 	}
