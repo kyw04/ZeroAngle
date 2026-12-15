@@ -12,6 +12,7 @@
 #include "EnemyStaggerComponent.h"
 #include "EnemyWeaponComponent.h"
 #include "PatrolRouteComponent.h"
+#include "ShooterAIDriver.h"
 #include "Engine/DamageEvents.h"
 #include "Camera/CameraComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -45,6 +46,7 @@ AEnemy::AEnemy()
 	Stagger = CreateDefaultSubobject<UEnemyStaggerComponent>(TEXT("Stagger"));
 	Weapon = CreateDefaultSubobject<UEnemyWeaponComponent>(TEXT("Weapon"));
 	CombatPosition = CreateDefaultSubobject<UEnemyCombatPositionComponent>(TEXT("CombatPosition"));
+	Driver = CreateDefaultSubobject<UShooterAIDriver>(TEXT("Driver"));
 }
 
 void AEnemy::GetAimView(FVector& OutLoc, FVector& OutDir) const
