@@ -1,9 +1,10 @@
-﻿// 적(AI 몸)을 사람 입력 없이 확인하는 디버그 콘솔 명령. PIE 중에 쓴다.
+// 적(AI 몸)을 사람 입력 없이 확인하는 디버그 콘솔 명령. PIE 중에 쓴다.
 // za.TestEnemy <0 생성 확인> : 플레이어 앞 6m에 BP_Enemy를 띄우고 몸 구성(애님·무기·컨트롤러·카메라)을 [EnemyTest] 로그로 남긴다
 // za.TestEnemyDrive <0 걷기|1 갈 수 없는 곳|2 조준·사격|3 낮은 엄폐 붙기 중 명령|4 높은 엄폐 끝 내밀기> : AI 조종 계층(UShooterAIDriver)만으로 몸을 움직인다.
 //   적의 상태 머신은 끈다. [EnemyDrive] 로그
 // za.TestEnemyCombat <0 열린 곳 교전|1 순찰 중 발견|2 엄폐·장전 중 사망> : 적 AI 전체(상태 머신 포함)를 돌린다. [EnemyCombat] 로그
-// za.TestEnemyCover <0 낮은 벽 건너편|1 적 둘|2 목표가 같은 편|3 높은 벽 건너편> : 엄폐 자리 찾기(UEnemyCoverFinderComponent)만 확인. [EnemyCover] 로그
+// za.TestEnemyCover <0 낮은 벽 건너편|1 적 둘|2 목표가 같은 편> : 엄폐 자리 찾기(UEnemyCoverFinderComponent)만 확인.
+//   <3 낮은 벽 교전 20초|4 내밀 때 맞음|5 탄 1발|6 측면 뚫림|7 높은 벽 끝 교전> : 상태 머신까지 켠 교전 엄폐 단계. [EnemyCover] 로그
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
 #include "Containers/Ticker.h"
@@ -475,15 +476,235 @@ namespace EnemyTest
 			St.Samples, St.Walls, St.NoEdge, St.NotHidden, St.NoPeek, St.Reserved, St.Candidates);
 	}
 
+	const TCHAR* PhaseName(ECoverPhase P)
+	{
+		switch (P)
+		{
+		case ECoverPhase::None:			return TEXT("None");
+		case ECoverPhase::MoveToCover:	return TEXT("MoveToCover");
+		case ECoverPhase::Attach:		return TEXT("Attach");
+		case ECoverPhase::Hide:			return TEXT("Hide");
+		case ECoverPhase::Peek:			return TEXT("Peek");
+		case ECoverPhase::Fire:			return TEXT("Fire");
+		case ECoverPhase::Relocate:		return TEXT("Relocate");
+		}
+		return TEXT("?");
+	}
+
+	struct FCoverCombatStats
+	{
+		float Start = 0.f;
+		FString Phases;
+		ECoverPhase Phase = ECoverPhase::None;
+		float PhaseAt = 0.f;
+		int32 Cycles = 0;			// Fire → Hide 횟수
+		int32 PeekCount = 0;
+		int32 LastShots = 0;
+		int32 Shots = 0;
+		int32 ShotsOutsideFire = 0;	// Fire 아닌 단계에서 나간 탄
+		ECoverPhase PrevPhase = ECoverPhase::None;	// 지난 프레임 단계
+		int32 CoverDrops = 0;		// Hide·Peek·Fire 중 엄폐가 끊김
+		bool bWasInCover = false;
+		int32 PeekWhileEmpty = 0;	// 탄 0·장전 중에 내밀기 시작
+		float ReloadStartAt = -1.f;
+		float ReloadEndAt = -1.f;
+		float EventAt = -1.f;		// case 4 맞힘·case 6 순간이동 시각
+		float EventPhaseAt = -1.f;	// 그 뒤 기대 단계에 들어간 시각
+		float AimOffAt = -1.f;
+		int32 Step = 0;
+	};
+
+	// 상태 머신까지 다 켠 적이 엄폐에서 숨었다 내밀어 쏘는지 본다
+	void RunCoverCombat(UWorld* World, ATPSPlayer* Player, int32 Case)
+	{
+		AActor* Low = FindTagged(World, TEXT("CoverTest_Low"));
+		AActor* High = FindTagged(World, TEXT("CoverTest_High"));
+		AActor* Wall = Case == 7 ? High : Low;
+		if (!Wall)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[EnemyCover] 엄폐물 태그 없음"));
+			return;
+		}
+		// 높은 엄폐 확인은 옆 낮은 벽을 치워 높은 벽만 쓰게 한다 (PIE 월드 안에서만)
+		if (Case == 7 && Low)
+			Low->SetActorEnableCollision(false);
+		const float Z = Player->GetActorLocation().Z;
+		FVector O, X;
+		Wall->GetActorBounds(true, O, X);
+		const FVector EnemyAt = CoverFront(Wall, 0.f, 600.f, Z);
+		// 높은 벽은 가운데로는 안 보이니 목표를 옆으로 비켜 둔다
+		const FVector PlayerAt(O.X + X.X + 800.f, O.Y + (Case == 7 ? X.Y + 400.f : 0.f), Z);
+		Player->SetActorLocation(PlayerAt);
+		Player->SetActorRotation(FRotator(0.f, 180.f, 0.f));
+		AEnemy* Enemy = SpawnEnemy(World, FTransform((PlayerAt - EnemyAt).GetSafeNormal2D().Rotation(), EnemyAt));
+		if (!Enemy || !Enemy->FSM)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[EnemyCover] 적 생성 실패"));
+			return;
+		}
+		UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 시작 교전 case %d 벽=%s 벽범위 X=%.0f~%.0f Y=%.0f~%.0f Z위=%.0f 적=%s 목표=%s"), Case, *Wall->GetName(), O.X - X.X, O.X + X.X, O.Y - X.Y, O.Y + X.Y, O.Z + X.Z, *EnemyAt.ToCompactString(), *PlayerAt.ToCompactString());
+
+		TSharedRef<FCoverCombatStats> S = MakeShared<FCoverCombatStats>();
+		S->Start = World->GetTimeSeconds();
+		TWeakObjectPtr<AEnemy> WeakE(Enemy);
+		TWeakObjectPtr<ATPSPlayer> WeakP(Player);
+		Enemy->FSM->OnCoverPhaseChanged.AddLambda([S, WeakE](ECoverPhase Old, ECoverPhase New)
+		{
+			AEnemy* E = WeakE.Get();
+			if (!E)
+				return;
+			const float T = E->GetWorld()->GetTimeSeconds() - S->Start;
+			S->Phases += FString::Printf(TEXT("%s(%.1f) "), PhaseName(New), T);
+			if (Old == ECoverPhase::Fire && New == ECoverPhase::Hide)
+				++S->Cycles;
+			if (New == ECoverPhase::Peek)
+			{
+				++S->PeekCount;
+				const AWeapon* Gun = E->GetWeaponComp() ? E->GetWeaponComp()->GetCurrentWeapon() : nullptr;
+				if ((Gun && Gun->AmmoInMag <= 0) || E->Weapon->IsReloading())
+					++S->PeekWhileEmpty;
+			}
+			S->Phase = New;
+			S->PhaseAt = T;
+		});
+
+		const float Duration = Case == 3 || Case == 7 ? 20.f : 14.f;
+		RunFrames(Duration + 0.1f, [WeakE, WeakP, S, Case, Duration, O, X](float T)
+		{
+			AEnemy* E = WeakE.Get();
+			ATPSPlayer* P = WeakP.Get();
+			if (!E || !P)
+			{
+				UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 끝 교전 case %d: 적 사라짐 t=%.2f"), Case, T);
+				return false;
+			}
+			// 멀리서 낮은 벽 너머로는 발견이 들쭉날쭉하다: 살짝 맞혀 바로 교전에 넣는다
+			if (T > 0.3f && E->FSM->GetStateId() != EEnemyStateId::Combat && E->FSM->GetDamageCount() == 0)
+				UGameplayStatics::ApplyDamage(E, 1.f, P->GetController(), P, nullptr);
+			const ECoverPhase Phase = E->FSM->GetCoverPhase();
+			const bool bInCover = E->GetCoverComp()->IsInCover();
+			const bool bHolding = Phase == ECoverPhase::Hide || Phase == ECoverPhase::Peek || Phase == ECoverPhase::Fire;
+			if (S->bWasInCover && !bInCover && bHolding)
+				++S->CoverDrops;
+			S->bWasInCover = bInCover;
+
+			const int32 Shots = E->Weapon->GetShotCount();
+			if (Shots > S->LastShots)
+			{
+				// 점사 마지막 발이 맞는 프레임에 단계가 Hide로 바뀐다: 지난 프레임 단계도 Fire가 아니어야 Fire 밖으로 센다
+				if (Phase != ECoverPhase::Fire && S->PrevPhase != ECoverPhase::Fire)
+					S->ShotsOutsideFire += Shots - S->LastShots;
+				UE_LOG(LogTemp, Display, TEXT("[EnemyCover]     발사 t=%.2f 단계=%s 조준상태=%d 엄폐=%d 탄=%d"), T, PhaseName(Phase),
+					E->GetWeaponComp() ? (int32)E->GetWeaponComp()->GetAimState() : -1, E->GetCoverComp()->IsInCover() ? 1 : 0,
+					E->GetWeaponComp() && E->GetWeaponComp()->GetCurrentWeapon() ? E->GetWeaponComp()->GetCurrentWeapon()->AmmoInMag : -1);
+				S->Shots += Shots - S->LastShots;
+				S->LastShots = Shots;
+			}
+			S->PrevPhase = Phase;
+			const bool bReloading = E->Weapon->IsReloading();
+			if (bReloading && S->ReloadStartAt < 0.f)
+				S->ReloadStartAt = T;
+			if (!bReloading && S->ReloadStartAt >= 0.f && S->ReloadEndAt < 0.f)
+				S->ReloadEndAt = T;
+			const bool bAimed = E->GetWeaponComp() && E->GetWeaponComp()->GetAimState() != EAimState::None;
+
+			// 1초마다 한 줄
+			if (FMath::FloorToInt(T) != FMath::FloorToInt(T - E->GetWorld()->GetDeltaSeconds()))
+			{
+				const AWeapon* Gun = E->GetWeaponComp() ? E->GetWeaponComp()->GetCurrentWeapon() : nullptr;
+				UE_LOG(LogTemp, Display, TEXT("[EnemyCover]   t=%.1f %s 보임=%d 단계=%s 엄폐=%d 전환중=%d 조준=%d 탄=%d 장전=%d 발=%d 위치=%s"),
+					T, *UEnum::GetValueAsString(E->FSM->GetStateId()).RightChop(15), E->Awareness->CanSeeTarget() ? 1 : 0, PhaseName(Phase), bInCover ? 1 : 0,
+					E->GetCoverComp()->IsTransitioning() ? 1 : 0, bAimed ? 1 : 0, Gun ? Gun->AmmoInMag : -1, bReloading ? 1 : 0, Shots,
+					*E->GetActorLocation().ToCompactString());
+			}
+
+			if (Case == 4)
+			{
+				// 내밀기(또는 사격) 중 맞힌다 → 숨기·조준 해제까지 걸린 시간
+				if (S->Step == 0 && (Phase == ECoverPhase::Peek || Phase == ECoverPhase::Fire) && T - S->PhaseAt > 0.1f)
+				{
+					S->Step = 1;
+					S->EventAt = T;
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 맞힘 t=%.2f 단계=%s"), T, PhaseName(Phase));
+					UGameplayStatics::ApplyDamage(E, 5.f, P->GetController(), P, nullptr);
+				}
+				if (S->Step == 1 && Phase == ECoverPhase::Hide && S->EventPhaseAt < 0.f)
+					S->EventPhaseAt = T;
+				if (S->Step == 1 && !bAimed && S->AimOffAt < 0.f)
+					S->AimOffAt = T;
+				if (S->Step == 1 && S->EventPhaseAt >= 0.f && S->AimOffAt >= 0.f && T > S->EventAt + 1.f)
+				{
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 끝 교전 case 4: 맞은 뒤 Hide=%.2f초 조준 해제=%.2f초 상태=%s 단계들=%s"),
+						S->EventPhaseAt - S->EventAt, S->AimOffAt - S->EventAt, *UEnum::GetValueAsString(E->FSM->GetStateId()).RightChop(15), *S->Phases);
+					return false;
+				}
+			}
+			else if (Case == 5)
+			{
+				// 처음 내밀어 쏘기 시작할 때 탄을 1발로 (처음부터 1발이면 가는 길에 미리 장전해 버린다)
+				if (S->Step == 0 && Phase == ECoverPhase::Fire)
+				{
+					if (AWeapon* Gun = E->GetWeaponComp() ? E->GetWeaponComp()->GetCurrentWeapon() : nullptr)
+					{
+						Gun->AmmoInMag = 1;
+						S->Step = 1;
+						S->ReloadStartAt = S->ReloadEndAt = -1.f;
+						S->EventAt = T;
+						UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 탄 1발로 t=%.2f"), T);
+					}
+				}
+				if (S->Step == 1 && S->ReloadEndAt >= 0.f && T > S->ReloadEndAt + 3.f)
+				{
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 끝 교전 case 5: 발=%d 장전 시작=%.2f 끝=%.2f 탄0·장전 중 내밀기=%d 단계들=%s"),
+						S->Shots, S->ReloadStartAt, S->ReloadEndAt, S->PeekWhileEmpty, *S->Phases);
+					return false;
+				}
+			}
+			else if (Case == 6)
+			{
+				// 한 바퀴 쏘고 숨으면 플레이어를 벽 옆(적과 같은 편)으로 옮긴다
+				if (S->Step == 0 && S->Cycles >= 1 && Phase == ECoverPhase::Hide)
+				{
+					S->Step = 1;
+					S->EventAt = T;
+					const FVector Flank(O.X - X.X - 150.f, O.Y + X.Y + 700.f, P->GetActorLocation().Z);
+					P->SetActorLocation(Flank);
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 측면 이동 t=%.2f 목표=%s"), T, *Flank.ToCompactString());
+				}
+				if (S->Step == 1 && S->EventPhaseAt < 0.f && (Phase == ECoverPhase::Relocate || Phase == ECoverPhase::MoveToCover || Phase == ECoverPhase::None))
+					S->EventPhaseAt = T;
+				if (S->Step == 1 && T > S->EventAt + 4.f)
+				{
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 끝 교전 case 6: 측면 뒤 옮기기=%.2f초 지금 단계=%s 엄폐=%d 적 위치=%s 단계들=%s"),
+						S->EventPhaseAt >= 0.f ? S->EventPhaseAt - S->EventAt : -1.f, PhaseName(Phase), bInCover ? 1 : 0,
+						*E->GetActorLocation().ToCompactString(), *S->Phases);
+					return false;
+				}
+			}
+
+			if (T < Duration)
+				return true;
+			UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 끝 교전 case %d: 바퀴(Fire→Hide)=%d 내밀기=%d 발=%d Fire밖 발=%d 엄폐 끊김=%d 탄0·장전 중 내밀기=%d 단계들=%s"),
+				Case, S->Cycles, S->PeekCount, S->Shots, S->ShotsOutsideFire, S->CoverDrops, S->PeekWhileEmpty, *S->Phases);
+			return false;
+		});
+	}
+
 	FAutoConsoleCommandWithWorldAndArgs TestEnemyCoverCmd(
 		TEXT("za.TestEnemyCover"),
-		TEXT("za.TestEnemyCover <0 낮은 벽 건너편 목표|1 적 둘 같은 자리|2 목표가 벽과 같은 편|3 높은 벽 건너편 목표> : 엄폐 자리 찾기만 확인 (상태 머신 끔)"),
+		TEXT("za.TestEnemyCover <0 낮은 벽 건너편 목표|1 적 둘 같은 자리|2 목표가 벽과 같은 편> : 엄폐 자리 찾기만 (상태 머신 끔). <3 낮은 벽 교전 20초|4 내밀 때 맞음|5 탄 1발|6 측면 뚫림|7 높은 벽 끝 교전> : 상태 머신까지 켠 교전"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = ResolveWorld(InWorld);
 			ATPSPlayer* Player = GetPlayer(World);
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
-			AActor* Wall = World ? FindTagged(World, Case == 3 ? TEXT("CoverTest_High") : TEXT("CoverTest_Low")) : nullptr;
+			if (Player && Case >= 3)
+			{
+				ClearSpawned(World);
+				RunCoverCombat(World, Player, Case);
+				return;
+			}
+			AActor* Wall = World ? FindTagged(World, TEXT("CoverTest_Low")) : nullptr;
 			if (!Player || !Wall)
 			{
 				UE_LOG(LogTemp, Warning, TEXT("[EnemyCover] PIE 플레이어나 엄폐물 태그 없음"));

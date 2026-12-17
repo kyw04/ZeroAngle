@@ -44,6 +44,42 @@ bool FShooterAIMathTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("밴드 안쪽으로 300cm 벗어나도 나쁘다"), Cover(300.f, 200.f, true) > Cover(300.f, 800.f, true));
 	TestTrue(TEXT("이동 거리 2배면 점수가 커진다"), Cover(600.f, 800.f, true) > Cover(300.f, 800.f, true));
 	TestTrue(TEXT("토큰 없으면 밴드 먼 쪽을 고른다"), Cover(300.f, 1100.f, false) < Cover(300.f, 500.f, false));
+
+	// 엄폐 단계 (숨기 → 내밀기 → 사격 → 숨기)
+	auto Phase = [](ECoverPhase Current, float PhaseTime, TFunction<void(FCoverPhaseInput&)> Set = nullptr)
+	{
+		FCoverPhaseInput In;
+		In.Current = Current;
+		In.PhaseTime = PhaseTime;
+		In.HideTime = 1.5f;
+		In.PeekReaction = 0.3f;
+		In.bInCover = true;
+		In.bCoverStillHides = true;
+		In.bTargetVisibleFromPeek = true;
+		if (Set)
+			Set(In);
+		return (int32)FShooterAIMath::NextCoverPhase(In);
+	};
+	TestEqual(TEXT("도착해 엄폐 진입 -> Hide"), Phase(ECoverPhase::MoveToCover, 2.f), (int32)ECoverPhase::Hide);
+	TestEqual(TEXT("도착했지만 아직 안 붙음 -> Attach"), Phase(ECoverPhase::MoveToCover, 2.f, [](FCoverPhaseInput& In) { In.bInCover = false; In.bArrived = true; }), (int32)ECoverPhase::Attach);
+	TestEqual(TEXT("가는 중 -> MoveToCover 유지"), Phase(ECoverPhase::MoveToCover, 2.f, [](FCoverPhaseInput& In) { In.bInCover = false; }), (int32)ECoverPhase::MoveToCover);
+	TestEqual(TEXT("길 실패 -> Relocate"), Phase(ECoverPhase::MoveToCover, 2.f, [](FCoverPhaseInput& In) { In.bInCover = false; In.bMoveFailed = true; }), (int32)ECoverPhase::Relocate);
+	TestEqual(TEXT("붙기 시간 초과 -> Relocate"), Phase(ECoverPhase::Attach, FShooterAIMath::CoverAttachTimeout + 0.1f, [](FCoverPhaseInput& In) { In.bInCover = false; }), (int32)ECoverPhase::Relocate);
+	TestEqual(TEXT("내밀다 맞음 -> Hide"), Phase(ECoverPhase::Peek, 0.1f, [](FCoverPhaseInput& In) { In.bTookHit = true; }), (int32)ECoverPhase::Hide);
+	TestEqual(TEXT("쏘다 맞음 -> Hide"), Phase(ECoverPhase::Fire, 0.5f, [](FCoverPhaseInput& In) { In.bTookHit = true; }), (int32)ECoverPhase::Hide);
+	TestEqual(TEXT("탄 0 -> 시간 지나도 Hide 유지"), Phase(ECoverPhase::Hide, 5.f, [](FCoverPhaseInput& In) { In.bMagEmpty = true; }), (int32)ECoverPhase::Hide);
+	TestEqual(TEXT("장전 중 -> Hide 유지"), Phase(ECoverPhase::Hide, 5.f, [](FCoverPhaseInput& In) { In.bReloading = true; }), (int32)ECoverPhase::Hide);
+	TestEqual(TEXT("쏘다 탄 0 -> Hide"), Phase(ECoverPhase::Fire, 0.5f, [](FCoverPhaseInput& In) { In.bMagEmpty = true; }), (int32)ECoverPhase::Hide);
+	TestEqual(TEXT("엄폐가 더는 안 가림 -> Relocate"), Phase(ECoverPhase::Hide, 0.2f, [](FCoverPhaseInput& In) { In.bCoverStillHides = false; }), (int32)ECoverPhase::Relocate);
+	TestEqual(TEXT("Hide 시간 전 -> Hide"), Phase(ECoverPhase::Hide, 1.f), (int32)ECoverPhase::Hide);
+	TestEqual(TEXT("Hide 시간 경과 -> Peek"), Phase(ECoverPhase::Hide, 1.6f), (int32)ECoverPhase::Peek);
+	TestEqual(TEXT("Peek 반응 전 -> Peek"), Phase(ECoverPhase::Peek, 0.2f), (int32)ECoverPhase::Peek);
+	TestEqual(TEXT("Peek 반응 경과 + 보임 -> Fire"), Phase(ECoverPhase::Peek, 0.4f), (int32)ECoverPhase::Fire);
+	TestEqual(TEXT("Peek 반응 경과 + 안 보임 -> Relocate"), Phase(ECoverPhase::Peek, 0.4f, [](FCoverPhaseInput& In) { In.bTargetVisibleFromPeek = false; }), (int32)ECoverPhase::Relocate);
+	TestEqual(TEXT("점사 끝 -> Hide"), Phase(ECoverPhase::Fire, 0.8f, [](FCoverPhaseInput& In) { In.bBurstDone = true; }), (int32)ECoverPhase::Hide);
+	TestEqual(TEXT("쏘는 중 -> Fire 유지"), Phase(ECoverPhase::Fire, 0.8f), (int32)ECoverPhase::Fire);
+	TestEqual(TEXT("오래 못 쏨 -> Hide"), Phase(ECoverPhase::Fire, FShooterAIMath::CoverFireTimeout + 0.1f), (int32)ECoverPhase::Hide);
+	TestEqual(TEXT("엄폐 중 밀려남 -> Relocate"), Phase(ECoverPhase::Hide, 0.5f, [](FCoverPhaseInput& In) { In.bInCover = false; }), (int32)ECoverPhase::Relocate);
 	return true;
 }
 
