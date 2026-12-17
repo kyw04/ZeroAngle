@@ -10,6 +10,8 @@
 #include "Components/TextBlock.h"
 #include "Kismet/GameplayStatics.h"
 #include "Layout/Geometry.h"
+#include "HealthComponent.h"
+#include "Rendering/DrawElements.h"
 
 void UShooterHUDWidget::NativeOnInitialized()
 {
@@ -128,10 +130,24 @@ void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 		Ticks[i]->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 
-	// 탄약: 현재 / 탄창, 재장전 중엔 RELOADING
+	// 게이지 값: 체력은 주인에게 체력 컴포넌트가 있으면 그 비율, 없으면 가득
+	{
+		const UHealthComponent* HC = Owner ? Owner->FindComponentByClass<UHealthComponent>() : nullptr;
+		GaugeHealthRatio = HC && HC->MaxHealth > 0.f ? FMath::Clamp(HC->GetHealth() / HC->MaxHealth, 0.f, 1.f) : 1.f;
+		bGaugeHasWeapon = bHasWeapon;
+		GaugeAmmo = bHasWeapon ? Weapon->AmmoInMag : 0;
+		GaugeMagSize = bHasWeapon ? Weapon->GetData()->MagazineSize : 0;
+		bGaugeReloading = bHasWeapon && WC->IsReloading();
+	}
+
+	// 탄약: 현재 / 탄창, 재장전 중엔 RELOADING (옆 게이지를 그리면 글자는 숨긴다)
 	if (AmmoText)
 	{
-		if (bHasWeapon)
+		if (bDrawSideGauges)
+		{
+			AmmoText->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		else if (bHasWeapon)
 		{
 			const bool bReloading = WC->IsReloading();
 			const int32 Ammo = Weapon->AmmoInMag;
@@ -144,4 +160,99 @@ void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 			AmmoText->SetVisibility(ESlateVisibility::Collapsed);
 		}
 	}
+}
+
+// 조준점 양옆 활 모양 게이지 (화면 가운데를 중심으로 한 원의 왼쪽·오른쪽 호).
+// 각도 A: 0 = 수평, +는 위. 왼쪽 점 = C + R*(-cosA, -sinA), 오른쪽 점 = C + R*(cosA, -sinA)
+int32 UShooterHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
+	FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
+{
+	int32 Layer = Super::NativePaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
+	if (!bDrawSideGauges)
+	{
+		return Layer;
+	}
+
+	const FVector2D Size = AllottedGeometry.GetLocalSize();
+	if (Size.X <= 0.f || Size.Y <= 0.f)
+	{
+		return Layer;
+	}
+	++Layer;
+	const FVector2D C = Size * 0.5f;
+	const float U = Size.Y / 1449.f * GaugeThicknessScale;	// 기준 이미지(높이 1449) 픽셀 → 화면
+	const float R = Size.Y * GaugeRadius;
+	const float Half = FMath::DegreesToRadians(GaugeHalfAngle);
+	const FPaintGeometry PG = AllottedGeometry.ToPaintGeometry();
+	const float PxScale = AllottedGeometry.Scale;	// 선 굵기는 화면 픽셀 단위라 위젯 배율(DPI)을 곱한다
+
+	auto Point = [&](float Side, float Angle, float Radius)
+	{
+		return FVector2D(C.X + Side * Radius * FMath::Cos(Angle), C.Y - Radius * FMath::Sin(Angle));
+	};
+	auto Line = [&](const TArray<FVector2D>& Pts, const FLinearColor& Color, float Thick)
+	{
+		FSlateDrawElement::MakeLines(OutDrawElements, Layer, PG, Pts, ESlateDrawEffect::None, Color * InWidgetStyle.GetColorAndOpacityTint(), true, Thick * PxScale);
+	};
+	auto Arc = [&](float Side, float A0, float A1, float Radius, const FLinearColor& Color, float Thick)
+	{
+		if (A1 <= A0)
+		{
+			return;
+		}
+		const int32 Steps = FMath::Max(2, FMath::CeilToInt(FMath::RadiansToDegrees(A1 - A0) / 1.5f));
+		TArray<FVector2D> Pts;
+		Pts.Reserve(Steps + 1);
+		for (int32 i = 0; i <= Steps; ++i)
+		{
+			Pts.Add(Point(Side, FMath::Lerp(A0, A1, float(i) / Steps), Radius));
+		}
+		Line(Pts, Color, Thick);
+	};
+	// 위아래 끝 괄호 눈금 (호 바깥으로 비스듬한 짧은 선)
+	auto Caps = [&](float Side)
+	{
+		const float CapA = Half + FMath::DegreesToRadians(4.f);
+		for (const float S : { 1.f, -1.f })
+		{
+			Line({ Point(Side, S * CapA, R - 50.f * U), Point(Side, S * CapA, R + 50.f * U) }, GaugeFillColor, 6.f * U);
+		}
+	};
+
+	// 왼쪽: 체력 호. 아래에서 위로 비율만큼 채운다
+	{
+		const float Thick = 20.f * U;
+		const float FillTop = -Half + 2.f * Half * GaugeHealthRatio;
+		Arc(-1.f, FillTop, Half, R, GaugeEmptyColor, Thick);
+		Arc(-1.f, -Half, FillTop, R, GaugeFillColor, Thick);
+		Caps(-1.f);
+	}
+
+	// 오른쪽: 탄 눈금. 아래부터 남은 탄 수만큼 채우고, 가운데 칸(탄창 절반)은 안쪽으로 길게 고정
+	if (bGaugeHasWeapon && GaugeMagSize > 0)
+	{
+		const int32 N = GaugeMagSize;
+		const float Step = 2.f * Half / N;
+		const float Gap = Step * 0.45f;	// 칸 사이 틈 (칸 두께와 비슷하게)
+		const float TickThick = FMath::Clamp(R * (Step - Gap), 2.f * U, 26.f * U);	// 호 방향 칸 두께 (px)
+		const float Inner = R - 25.f * U, Outer = R + 28.f * U;
+		const bool bWarn = bGaugeReloading || GaugeAmmo <= 0;
+		for (int32 i = 0; i < N; ++i)
+		{
+			const float A = -Half + Step * (i + 0.5f);
+			const bool bFilled = !bGaugeReloading && i < GaugeAmmo;
+			const bool bMiddle = i == N / 2;	// 가운데 칸: 탄창 절반 위치 표시 (늘 고정)
+			FLinearColor Color = bFilled ? GaugeFillColor : GaugeEmptyColor;
+			if (bWarn)
+			{
+				Color = GaugeWarnColor;
+				Color.A = GaugeEmptyColor.A * 1.6f;
+			}
+			const float In = bMiddle ? Inner - 50.f * U : Inner;
+			Line({ Point(1.f, A, In), Point(1.f, A, Outer) }, Color, TickThick);
+		}
+	}
+	Caps(1.f);
+
+	return Layer;
 }

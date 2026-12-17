@@ -46,8 +46,31 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = HUD)
 	float CrosshairLineLength = 9.f;
 
+	// 조준점 양옆 활 모양 게이지: 왼쪽 체력 호, 오른쪽 탄 눈금 (아래부터 차오름). 켜면 AmmoText 글자는 숨긴다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Gauge")
+	bool bDrawSideGauges = true;
+	// 게이지 반지름 (화면 높이 비율, 화면 가운데 기준)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Gauge")
+	float GaugeRadius = 0.54f;
+	// 호가 위아래로 펼쳐지는 각도 (도, 수평선 기준 한쪽)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Gauge")
+	float GaugeHalfAngle = 34.f;
+	// 전체 크기 배율 (선 굵기·눈금 길이)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Gauge")
+	float GaugeThicknessScale = 1.f;
+	// 채워진 부분 / 빈 부분 색
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Gauge")
+	FLinearColor GaugeFillColor = FLinearColor(1.f, 1.f, 1.f, 0.95f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Gauge")
+	FLinearColor GaugeEmptyColor = FLinearColor(1.f, 1.f, 1.f, 0.22f);
+	// 탄 0발·장전 중 색
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Gauge")
+	FLinearColor GaugeWarnColor = FLinearColor(1.f, 0.4f, 0.2f, 0.95f);
+
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
+		FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override;
 
 	// WBP_ShooterHUD에 같은 이름으로 배치
 	UPROPERTY(meta = (BindWidgetOptional))
@@ -82,4 +105,11 @@ private:
 
 	EHitKind LastHitKind = EHitKind::None;
 	double HitStartTime = -1000.0;
+
+	// 게이지 그리기용 값 (UpdateHUD에서 갱신, NativePaint에서 그림)
+	float GaugeHealthRatio = 1.f;
+	int32 GaugeAmmo = 0;
+	int32 GaugeMagSize = 0;
+	bool bGaugeReloading = false;
+	bool bGaugeHasWeapon = false;
 };
