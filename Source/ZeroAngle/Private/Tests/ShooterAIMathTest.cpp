@@ -27,6 +27,23 @@ bool FShooterAIMathTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("마지막 점 도달 -> Num"), FShooterAIMath::AdvancePathIndex(Path, 2, FVector(190, 0, 0), 60.f), 3);
 	TestEqual(TEXT("멀면 그대로"), FShooterAIMath::AdvancePathIndex(Path, 1, FVector(0, 50, 0), 60.f), 1);
 	TestEqual(TEXT("높이 차는 무시(2D)"), FShooterAIMath::AdvancePathIndex(Path, 1, FVector(100, 0, 90), 60.f), 2);
+
+	// 엄폐 지점 점수 (낮을수록 좋다)
+	auto Cover = [](float Travel, float TargetDist, bool bToken)
+	{
+		FCoverScoreInput In;
+		In.TravelDist = Travel;
+		In.TargetDist = TargetDist;
+		In.BandMin = 500.f;
+		In.BandMax = 1100.f;
+		In.bHasToken = bToken;
+		return FShooterAIMath::ScoreCover(In);
+	};
+	TestEqual(TEXT("밴드 안·같은 이동 거리면 같은 점수"), Cover(300.f, 600.f, true), Cover(300.f, 1000.f, true), 1e-3f);
+	TestTrue(TEXT("밴드 밖 300cm는 안쪽보다 나쁘다"), Cover(300.f, 1400.f, true) > Cover(300.f, 800.f, true));
+	TestTrue(TEXT("밴드 안쪽으로 300cm 벗어나도 나쁘다"), Cover(300.f, 200.f, true) > Cover(300.f, 800.f, true));
+	TestTrue(TEXT("이동 거리 2배면 점수가 커진다"), Cover(600.f, 800.f, true) > Cover(300.f, 800.f, true));
+	TestTrue(TEXT("토큰 없으면 밴드 먼 쪽을 고른다"), Cover(300.f, 1100.f, false) < Cover(300.f, 500.f, false));
 	return true;
 }
 

@@ -3,6 +3,7 @@
 // za.TestEnemyDrive <0 걷기|1 갈 수 없는 곳|2 조준·사격|3 낮은 엄폐 붙기 중 명령|4 높은 엄폐 끝 내밀기> : AI 조종 계층(UShooterAIDriver)만으로 몸을 움직인다.
 //   적의 상태 머신은 끈다. [EnemyDrive] 로그
 // za.TestEnemyCombat <0 열린 곳 교전|1 순찰 중 발견|2 엄폐·장전 중 사망> : 적 AI 전체(상태 머신 포함)를 돌린다. [EnemyCombat] 로그
+// za.TestEnemyCover <0 낮은 벽 건너편|1 적 둘|2 목표가 같은 편|3 높은 벽 건너편> : 엄폐 자리 찾기(UEnemyCoverFinderComponent)만 확인. [EnemyCover] 로그
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
 #include "Containers/Ticker.h"
@@ -27,6 +28,7 @@
 #include "EnemyWeaponComponent.h"
 #include "EnemyHealthComponent.h"
 #include "EnemyAwarenessComponent.h"
+#include "EnemyCoverFinderComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "PatrolRouteComponent.h"
 #include "Engine/TargetPoint.h"
@@ -450,6 +452,93 @@ namespace EnemyTest
 		float MaxCapsuleMoveAfterDeath = 0.f;
 		FString States;
 	};
+
+	// 엄폐 자리 하나를 로그로 남긴다. Wall이 있으면 그 벽의 어느 면(앞=-X, 뒤=+X)인지도.
+	void LogCoverSpot(const TCHAR* Label, AEnemy* E, const AActor* Target, AActor* Wall, bool bFound, const FEnemyCoverSpot& Spot)
+	{
+		const FCoverSearchStats& St = E->CoverFinder->GetLastStats();
+		FString Where = TEXT("-");
+		if (bFound && Wall)
+		{
+			FVector O, X;
+			Wall->GetActorBounds(true, O, X);
+			const bool bOnWall = FMath::Abs(Spot.StandPoint.Y - O.Y) < X.Y + 100.f && FMath::Abs(Spot.StandPoint.X - O.X) < X.X + 100.f;
+			Where = !bOnWall ? TEXT("다른 곳") : Spot.StandPoint.X < O.X ? TEXT("앞면(-X)") : TEXT("뒷면(+X)");
+		}
+		bool bHides = false, bPeek = false;
+		if (bFound)
+			E->CoverFinder->EvaluateSpot(Target, Spot, bHides, bPeek);
+		UE_LOG(LogTemp, Display, TEXT("[EnemyCover] %s 찾음=%d 벽=%s 높이=%s 숨김=%d 내밀기=%d 서는곳=%s 내미는곳=%s 이동=%.0f 목표거리=%.0f 점수=%.0f | 샘플=%d 벽=%d 끝없음=%d 안숨김=%d 안보임=%d 예약=%d 후보=%d"),
+			Label, bFound ? 1 : 0, *Where, bFound ? (Spot.bHigh ? TEXT("High") : TEXT("Low")) : TEXT("-"), bHides ? 1 : 0, bPeek ? 1 : 0,
+			*Spot.StandPoint.ToCompactString(), *Spot.PeekPoint.ToCompactString(),
+			bFound ? FVector::Dist2D(E->GetActorLocation(), Spot.StandPoint) : -1.f, bFound ? FVector::Dist2D(Spot.StandPoint, Target->GetActorLocation()) : -1.f, Spot.Score,
+			St.Samples, St.Walls, St.NoEdge, St.NotHidden, St.NoPeek, St.Reserved, St.Candidates);
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs TestEnemyCoverCmd(
+		TEXT("za.TestEnemyCover"),
+		TEXT("za.TestEnemyCover <0 낮은 벽 건너편 목표|1 적 둘 같은 자리|2 목표가 벽과 같은 편|3 높은 벽 건너편 목표> : 엄폐 자리 찾기만 확인 (상태 머신 끔)"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
+		{
+			UWorld* World = ResolveWorld(InWorld);
+			ATPSPlayer* Player = GetPlayer(World);
+			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
+			AActor* Wall = World ? FindTagged(World, Case == 3 ? TEXT("CoverTest_High") : TEXT("CoverTest_Low")) : nullptr;
+			if (!Player || !Wall)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[EnemyCover] PIE 플레이어나 엄폐물 태그 없음"));
+				return;
+			}
+			ClearSpawned(World);
+			const float Z = Player->GetActorLocation().Z;
+			FVector O, X;
+			Wall->GetActorBounds(true, O, X);
+			// 적은 벽 앞(-X) 6m, 목표는 벽 뒤(+X) 8m. case 2는 목표도 앞쪽 12m.
+			const FVector EnemyAt = CoverFront(Wall, 0.f, 600.f, Z);
+			const FVector PlayerAt = Case == 2 ? CoverFront(Wall, 0.f, 1200.f, Z) : FVector(O.X + X.X + 800.f, O.Y, Z);
+			Player->SetActorLocation(PlayerAt);
+			TArray<TWeakObjectPtr<AEnemy>> Enemies;
+			for (int32 i = 0; i < (Case == 1 ? 2 : 1); ++i)
+			{
+				AEnemy* E = SpawnEnemy(World, FTransform(FRotator::ZeroRotator, EnemyAt + FVector(0.f, i * 80.f, 0.f)));
+				IsolateDriver(E);
+				if (E)
+					Enemies.Add(E);
+			}
+			UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 시작 case %d 벽=%s 앞면X=%.0f 뒷면X=%.0f 적=%s 목표=%s"), Case, *Wall->GetName(), O.X - X.X, O.X + X.X,
+				*EnemyAt.ToCompactString(), *PlayerAt.ToCompactString());
+			TWeakObjectPtr<ATPSPlayer> WeakP(Player);
+			TWeakObjectPtr<AActor> WeakWall(Wall);
+			After(0.5f, [Enemies, WeakP, WeakWall, Case]()
+			{
+				ATPSPlayer* P = WeakP.Get();
+				if (!P)
+					return;
+				TArray<FEnemyCoverSpot> Spots;
+				for (int32 i = 0; i < Enemies.Num(); ++i)
+				{
+					AEnemy* E = Enemies[i].Get();
+					if (!E || !E->CoverFinder)
+						continue;
+					const double T0 = FPlatformTime::Seconds();
+					FEnemyCoverSpot Spot;
+					const bool bFound = E->CoverFinder->FindCover(P, Spot);
+					const double Ms = (FPlatformTime::Seconds() - T0) * 1000.0;
+					LogCoverSpot(*FString::Printf(TEXT("적%d (%.2fms)"), i, Ms), E, P, WeakWall.Get(), bFound, Spot);
+					if (bFound)
+						Spots.Add(Spot);
+				}
+				if (Case == 1)
+				{
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 끝 case 1: 찾은 수=%d 두 자리 거리=%.0f"), Spots.Num(),
+						Spots.Num() == 2 ? FVector::Dist2D(Spots[0].StandPoint, Spots[1].StandPoint) : -1.f);
+				}
+				else
+				{
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 끝 case %d"), Case);
+				}
+			});
+		}));
 
 	FAutoConsoleCommandWithWorldAndArgs TestEnemyCombatCmd(
 		TEXT("za.TestEnemyCombat"),
