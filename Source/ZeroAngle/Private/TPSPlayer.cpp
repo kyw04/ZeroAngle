@@ -82,6 +82,9 @@ void ATPSPlayer::BeginPlay()
 
 	if (auto* PlayerController = Cast<APlayerController>(GetController()))
 	{
+		// 다시 시작 확인용: 새 맵에서 체력·입력·커서가 처음 상태인지
+		UE_LOG(LogTemp, Display, TEXT("[Player] 시작 체력=%.0f 입력=%d 커서=%d"), HealthComp ? HealthComp->GetHealth() : -1.f,
+			InputEnabled() ? 1 : 0, PlayerController->bShowMouseCursor ? 1 : 0);
 		if (auto* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PlayerController->GetLocalPlayer()))
 		{
 			Subsystem->AddMappingContext(InputMappingContext, 0);

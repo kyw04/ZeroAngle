@@ -1,5 +1,5 @@
 // 플레이어 체력·죽음을 사람 입력 없이 확인하는 디버그 콘솔 명령. PIE 중에 쓴다. [PlayerHealth] 로그
-// za.TestPlayerHealth <0 쏜 쪽 없는 피해와 회복|1 죽음(적은 쏘기를 멈춤)|3 적 이중 피해 없음>
+// za.TestPlayerHealth <0 쏜 쪽 없는 피해와 회복|1 죽음(적은 쏘기를 멈춤)|2 게임 오버 화면과 다시 시작|3 적 이중 피해 없음>
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
 #include "Engine/World.h"
@@ -14,6 +14,10 @@
 #include "EnemyWeaponComponent.h"
 #include "EnemyHealthComponent.h"
 #include "PlayerHealthComponent.h"
+#include "ZeroAngleGameMode.h"
+#include "GameOverWidget.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
+#include "GameFramework/PlayerController.h"
 
 // EnemyTestCommands.cpp의 도우미
 namespace EnemyTest
@@ -108,6 +112,31 @@ namespace PlayerHealthTest
 		});
 	}
 
+	void RunCase2(UWorld* World, ATPSPlayer* P)
+	{
+		Hit(P, 100.f, nullptr, nullptr);
+		TWeakObjectPtr<UWorld> WeakWorld(World);
+		After(2.f, [WeakWorld]()
+		{
+			UWorld* W = WeakWorld.Get();
+			if (!W)
+				return;
+			TArray<UUserWidget*> Found;
+			UWidgetBlueprintLibrary::GetAllWidgetsOfClass(W, Found, UGameOverWidget::StaticClass(), true);
+			const APlayerController* PC = W->GetFirstPlayerController();
+			UE_LOG(LogTemp, Display, TEXT("[PlayerHealth] 끝 case 2: 위젯=%d 커서=%d"), Found.Num(), PC && PC->bShowMouseCursor ? 1 : 0);
+			if (AZeroAngleGameMode* GM = W->GetAuthGameMode<AZeroAngleGameMode>())
+			{
+				UE_LOG(LogTemp, Display, TEXT("[PlayerHealth] 다시 시작 요청"));
+				GM->RestartLevel();
+			}
+			else
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[PlayerHealth] GameMode가 AZeroAngleGameMode가 아님: %s"), *GetNameSafe(W->GetAuthGameMode()));
+			}
+		});
+	}
+
 	void RunCase3(UWorld* World, ATPSPlayer* P)
 	{
 		const FVector Fwd = P->GetActorForwardVector().GetSafeNormal2D();
@@ -134,7 +163,7 @@ namespace PlayerHealthTest
 
 	FAutoConsoleCommandWithWorldAndArgs TestPlayerHealthCmd(
 		TEXT("za.TestPlayerHealth"),
-		TEXT("za.TestPlayerHealth <0 쏜 쪽 없는 피해와 회복|1 죽음|3 적 이중 피해 없음>"),
+		TEXT("za.TestPlayerHealth <0 쏜 쪽 없는 피해와 회복|1 죽음|2 게임 오버와 다시 시작|3 적 이중 피해 없음>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = ResolveWorld(InWorld);
@@ -152,6 +181,7 @@ namespace PlayerHealthTest
 			{
 			case 0: RunCase0(World, P); break;
 			case 1: RunCase1(World, P); break;
+			case 2: RunCase2(World, P); break;
 			case 3: RunCase3(World, P); break;
 			default: UE_LOG(LogTemp, Warning, TEXT("[PlayerHealth] 모르는 case %d"), Case); break;
 			}
