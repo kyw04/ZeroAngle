@@ -14,7 +14,8 @@ class ZEROANGLE_API ATPSPlayer : public ACharacter
 
 public:
 	// Sets default values for this character's properties
-	ATPSPlayer();
+	// 파생(적)은 ObjectInitializer로 카메라 부품을 만들지 않을 수 있다: SpringArm·Camera·AimCameraComp는 null일 수 있다
+	ATPSPlayer(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
 protected:
 	// Called when the game starts or when spawned

@@ -25,7 +25,7 @@ class ZEROANGLE_API AEnemy : public ATPSPlayer
 	GENERATED_BODY()
 
 public:
-	AEnemy();
+	AEnemy(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
 	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent,
 							 AController* EventInstigator, AActor* DamageCauser) override;

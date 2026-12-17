@@ -23,9 +23,7 @@
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Engine/DamageEvents.h"
-#include "Camera/CameraComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "GameFramework/SpringArmComponent.h"
 #include "PlayerAnim.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
@@ -51,7 +49,12 @@ static FAutoConsoleVariableRef CVarEnemyAnimLOD(
 	TEXT("1: 먼 적은 애니메이션 갱신 프레임을 건너뛰고 화면 밖이면 뼈 계산을 안 하며 LOD가 높으면 후처리를 건너뜀. 0: 매 프레임 전부"),
 	FConsoleVariableDelegate::CreateStatic(&OnEnemyAnimLODChanged));
 
-AEnemy::AEnemy()
+// 적은 카메라를 쓰지 않는다 (조준 시점은 GetAimView의 머리 위치): 카메라 붐·카메라·조준 카메라 연출을 만들지 않는다
+AEnemy::AEnemy(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer
+		.DoNotCreateDefaultSubobject(TEXT("SpringArm"))
+		.DoNotCreateDefaultSubobject(TEXT("Camera"))
+		.DoNotCreateDefaultSubobject(TEXT("AimCameraComp")))
 {
 	PrimaryActorTick.bCanEverTick = false;
 
@@ -63,11 +66,6 @@ AEnemy::AEnemy()
 
 	// 몸 회전·속도는 플레이어와 같은 이동 컴포넌트(PlayerMoveComponent)가 정한다
 	GetCharacterMovement()->bUseRVOAvoidance = true;
-
-	// 적은 카메라를 쓰지 않는다
-	GetSpringArm()->PrimaryComponentTick.bStartWithTickEnabled = false;
-	GetCamera()->PrimaryComponentTick.bStartWithTickEnabled = false;
-	GetCamera()->SetAutoActivate(false);	// 적끼리 겹침 방지
 
 	// 이름 "EnemyFSM" 유지 (기존 코드 호환)
 	FSM = CreateDefaultSubobject<UEnemyFSM>(TEXT("EnemyFSM"));

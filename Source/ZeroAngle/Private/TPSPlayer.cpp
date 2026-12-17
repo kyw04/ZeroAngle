@@ -18,7 +18,8 @@
 #include "UObject/ConstructorHelpers.h"
 
 // Sets default values
-ATPSPlayer::ATPSPlayer()
+ATPSPlayer::ATPSPlayer(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
 {
  	// Set this character to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
 	PrimaryActorTick.bCanEverTick = true;
@@ -37,18 +38,23 @@ ATPSPlayer::ATPSPlayer()
 	if (HitPhysFinder.Succeeded())
 		HitPhysicsAsset = HitPhysFinder.Object;
 
-	SpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("SpringArm"));
-	SpringArm->SetupAttachment(RootComponent);
-	SpringArm->bUsePawnControlRotation = true;
-	SpringArm->TargetArmLength = 250.0f;
-	SpringArm->SetRelativeLocation(FVector(0.0f, 30.0f, 80.0f));
+	// 카메라 부품: 파생이 DoNotCreateDefaultSubobject로 빼면 null (적은 카메라를 쓰지 않는다)
+	SpringArm = CreateOptionalDefaultSubobject<USpringArmComponent>(TEXT("SpringArm"));
+	if (SpringArm)
+	{
+		SpringArm->SetupAttachment(RootComponent);
+		SpringArm->bUsePawnControlRotation = true;
+		SpringArm->TargetArmLength = 250.0f;
+		SpringArm->SetRelativeLocation(FVector(0.0f, 30.0f, 80.0f));
+	}
 	
-	Camera = CreateDefaultSubobject<UCameraComponent>("Camera");
-	Camera->SetupAttachment(SpringArm);
+	Camera = CreateOptionalDefaultSubobject<UCameraComponent>(TEXT("Camera"));
+	if (Camera)
+		Camera->SetupAttachment(SpringArm ? static_cast<USceneComponent*>(SpringArm) : RootComponent.Get());
 
 	MoveComp = CreateDefaultSubobject<UPlayerMoveComponent>(TEXT("MoveComp"));
 	WeaponComp = CreateDefaultSubobject<UPlayerWeaponComponent>(TEXT("WeaponComp"));
-	AimCameraComp = CreateDefaultSubobject<UAimCameraComponent>(TEXT("AimCameraComp"));
+	AimCameraComp = CreateOptionalDefaultSubobject<UAimCameraComponent>(TEXT("AimCameraComp"));
 	CoverComp = CreateDefaultSubobject<UPlayerCoverComponent>(TEXT("CoverComp"));
 	
 	bUseControllerRotationYaw = false;
@@ -88,6 +94,12 @@ void ATPSPlayer::BeginPlay()
 
 void ATPSPlayer::GetAimView(FVector& OutLoc, FVector& OutDir) const
 {
+	if (!Camera)
+	{
+		OutLoc = GetPawnViewLocation();
+		OutDir = GetControlRotation().Vector();
+		return;
+	}
 	OutLoc = Camera->GetComponentLocation();
 	OutDir = Camera->GetForwardVector();
 }
