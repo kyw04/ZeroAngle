@@ -70,4 +70,8 @@ public:
 	// AI가 몸(이동·조준·사격·엄폐)을 입력으로 조종하는 계층
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
 	TObjectPtr<UShooterAIDriver> Driver;
+
+	// 목표를 가리고 내밀어 쏠 수 있는 엄폐 자리 찾기
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
+	TObjectPtr<class UEnemyCoverFinderComponent> CoverFinder;
 };

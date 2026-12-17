@@ -13,6 +13,7 @@
 #include "EnemyWeaponComponent.h"
 #include "PatrolRouteComponent.h"
 #include "ShooterAIDriver.h"
+#include "EnemyCoverFinderComponent.h"
 #include "PlayerCoverComponent.h"
 #include "PlayerMoveComponent.h"
 #include "PlayerWeaponComponent.h"
@@ -54,6 +55,7 @@ AEnemy::AEnemy()
 	Weapon = CreateDefaultSubobject<UEnemyWeaponComponent>(TEXT("Weapon"));
 	CombatPosition = CreateDefaultSubobject<UEnemyCombatPositionComponent>(TEXT("CombatPosition"));
 	Driver = CreateDefaultSubobject<UShooterAIDriver>(TEXT("Driver"));
+	CoverFinder = CreateDefaultSubobject<UEnemyCoverFinderComponent>(TEXT("CoverFinder"));
 
 	static ConstructorHelpers::FObjectFinder<UPhysicsAsset> RagdollFinder(
 		TEXT("/Game/Fab/UEFN_Mannequin/Model/SKM_UEFN_Mannequin_PhysicsAsset.SKM_UEFN_Mannequin_PhysicsAsset"));
@@ -76,6 +78,8 @@ void AEnemy::OnDied()
 		Driver->LeaveCover();	// 전환 클립 중이면 멈춘다
 		Driver->SetComponentTickEnabled(false);
 	}
+	if (CoverFinder)
+		CoverFinder->Release();
 	if (UPlayerCoverComponent* Cover = GetCoverComp())
 	{
 		Cover->LeaveCover();

@@ -22,6 +22,20 @@ FRotator FShooterAIMath::StepAim(const FRotator& Current, const FRotator& Desire
 	return Out;
 }
 
+float FShooterAIMath::ScoreCover(const FCoverScoreInput& In)
+{
+	float Score = In.TravelDist * CoverTravelWeight;
+	if (In.TargetDist < In.BandMin)
+		Score += (In.BandMin - In.TargetDist) * CoverOutOfBandWeight;
+	else if (In.TargetDist > In.BandMax)
+		Score += (In.TargetDist - In.BandMax) * CoverOutOfBandWeight;
+	if (!In.bHasToken)
+		Score += (In.BandMax - FMath::Clamp(In.TargetDist, In.BandMin, In.BandMax)) * CoverNoTokenNearWeight;
+	if (In.bHigh)
+		Score += CoverHighPenalty;
+	return Score;
+}
+
 int32 FShooterAIMath::AdvancePathIndex(const TArray<FVector>& Points, int32 Index, const FVector& Location, float ReachRadius)
 {
 	while (Points.IsValidIndex(Index) && FVector::Dist2D(Points[Index], Location) <= ReachRadius)
