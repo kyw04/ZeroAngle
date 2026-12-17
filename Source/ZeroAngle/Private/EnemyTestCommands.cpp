@@ -4,7 +4,8 @@
 //   적의 상태 머신은 끈다. [EnemyDrive] 로그
 // za.TestEnemyCombat <0 열린 곳 교전|1 순찰 중 발견|2 엄폐·장전 중 사망> : 적 AI 전체(상태 머신 포함)를 돌린다. [EnemyCombat] 로그
 // za.TestEnemyCover <0 낮은 벽 건너편|1 적 둘|2 목표가 같은 편> : 엄폐 자리 찾기(UEnemyCoverFinderComponent)만 확인.
-//   <3 낮은 벽 교전 20초|4 내밀 때 맞음|5 탄 1발|6 측면 뚫림|7 높은 벽 끝 교전> : 상태 머신까지 켠 교전 엄폐 단계. [EnemyCover] 로그
+//   <3 낮은 벽 교전 20초|4 내밀 때 맞음|5 탄 1발|6 측면 뚫림|7 높은 벽 끝 교전|8 플레이어가 숨었다 6초 뒤 나옴|9 플레이어가 계속 숨음|10 플레이어가 붙은 벽은 안 고름>
+//   : 상태 머신까지 켠 교전 엄폐 단계. [EnemyCover] 로그
 // za.TestEnemyPerf <N> [0|1] : 적 N명 교전 중 평균 프레임·스레드 시간. 둘째 인자로 za.EnemyAnimLOD를 끄고 켜서 비교. [EnemyPerf] 로그
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
@@ -23,12 +24,15 @@
 #include "WeaponData.h"
 #include "ShooterAIDriver.h"
 #include "PlayerCoverComponent.h"
+#include "PlayerMoveComponent.h"
 #include "EnemyFSM.h"
 #include "EnemyNavigatorComponent.h"
 #include "AIController.h"
 #include "Components/CapsuleComponent.h"
 #include "EnemyWeaponComponent.h"
 #include "EnemyHealthComponent.h"
+#include "HitscanLibrary.h"
+#include "PhysicsEngine/PhysicsAsset.h"
 #include "EnemyAwarenessComponent.h"
 #include "EnemyCoverFinderComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -525,6 +529,15 @@ namespace EnemyTest
 		float EventPhaseAt = -1.f;	// 그 뒤 기대 단계에 들어간 시각
 		float AimOffAt = -1.f;
 		int32 Step = 0;
+		// case 8·9: 플레이어가 숨은 동안
+		int32 Relocates = 0, Drops = 0;		// 단계 Relocate·None 들어간 수 (전체)
+		int32 RelocatesAtEvent = 0, DropsAtEvent = 0;
+		int32 PhasesLenAtEvent = 0;
+		float LeftCombatAt = -1.f;		// 숨은 뒤 처음 교전을 벗어난 시각
+		FString LeftTo;
+		float ReappearAt = -1.f;
+		int32 ShotsAtReappear = 0;
+		float FirstShotAfter = -1.f;
 	};
 
 	// 상태 머신까지 다 켠 적이 엄폐에서 숨었다 내밀어 쏘는지 본다
@@ -577,12 +590,24 @@ namespace EnemyTest
 				if ((Gun && Gun->AmmoInMag <= 0) || E->Weapon->IsReloading())
 					++S->PeekWhileEmpty;
 			}
+			if (New == ECoverPhase::Relocate)
+				++S->Relocates;
+			if (New == ECoverPhase::None)
+				++S->Drops;
 			S->Phase = New;
 			S->PhaseAt = T;
 		});
 
-		const float Duration = Case == 3 || Case == 7 ? 20.f : 14.f;
-		RunFrames(Duration + 0.1f, [WeakE, WeakP, S, Case, Duration, O, X](float T)
+		const float Duration = Case == 3 || Case == 7 ? 20.f : (Case >= 8 ? 30.f : 14.f);
+		// case 8·9: 플레이어가 숨을 곳 = 높은 벽 뒤(+X). 적이 쓰는 엄폐와 같은 벽 반대편이라 어디서 내밀어도 안 보인다
+		FVector HideAt = PlayerAt;
+		if (High)
+		{
+			FVector HO, HX;
+			High->GetActorBounds(true, HO, HX);
+			HideAt = FVector(HO.X + HX.X + 60.f, HO.Y, Z);
+		}
+		RunFrames(Duration + 0.1f, [WeakE, WeakP, S, Case, Duration, O, X, PlayerAt, HideAt](float T)
 		{
 			AEnemy* E = WeakE.Get();
 			ATPSPlayer* P = WeakP.Get();
@@ -695,6 +720,49 @@ namespace EnemyTest
 				}
 			}
 
+			else if (Case == 8 || Case == 9)
+			{
+				// 한 바퀴 쏘고 숨으면 플레이어가 높은 벽 뒤로 숨는다. 8은 6초 뒤 원래 자리로 다시 나오고, 9는 계속 숨어 있다
+				if (S->Step == 0 && S->Cycles >= 1 && Phase == ECoverPhase::Hide)
+				{
+					S->Step = 1;
+					S->EventAt = T;
+					S->RelocatesAtEvent = S->Relocates;
+					S->DropsAtEvent = S->Drops;
+					S->PhasesLenAtEvent = S->Phases.Len();
+					P->SetActorLocation(HideAt);
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 플레이어 숨음 t=%.2f 위치=%s"), T, *HideAt.ToCompactString());
+				}
+				if (S->Step >= 1 && S->LeftCombatAt < 0.f && E->FSM->GetStateId() != EEnemyStateId::Combat)
+				{
+					S->LeftCombatAt = T;
+					S->LeftTo = UEnum::GetValueAsString(E->FSM->GetStateId()).RightChop(15);
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 교전 벗어남 t=%.2f(숨은 뒤 %.2f초) -> %s"), T, T - S->EventAt, *S->LeftTo);
+				}
+				if (Case == 8 && S->Step == 1 && T > S->EventAt + 6.f)
+				{
+					S->Step = 2;
+					S->ReappearAt = T;
+					S->ShotsAtReappear = S->Shots;
+					P->SetActorLocation(PlayerAt);
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 플레이어 다시 나옴 t=%.2f"), T);
+				}
+				if (S->Step == 2 && S->FirstShotAfter < 0.f && S->Shots > S->ShotsAtReappear)
+					S->FirstShotAfter = T;
+				const bool bDone = Case == 8 ? (S->Step == 2 && (S->FirstShotAfter >= 0.f || T > S->ReappearAt + 8.f))
+					: (S->Step == 1 && (T > S->EventAt + 14.f || (S->LeftCombatAt >= 0.f && T > S->LeftCombatAt + 1.f)));
+				if (bDone)
+				{
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 끝 교전 case %d: 숨은 뒤 교전 벗어남=%.2f초(%s) 숨은 동안 옮기기=%d 엄폐 버림=%d 다시 나온 뒤 첫 발=%.2f초 지금 상태=%s 단계=%s 엄폐=%d 숨은 뒤 단계들=%s"),
+						Case, S->LeftCombatAt >= 0.f ? S->LeftCombatAt - S->EventAt : -1.f, *S->LeftTo,
+						S->Relocates - S->RelocatesAtEvent, S->Drops - S->DropsAtEvent,
+						S->FirstShotAfter >= 0.f ? S->FirstShotAfter - S->ReappearAt : -1.f,
+						*UEnum::GetValueAsString(E->FSM->GetStateId()).RightChop(15), PhaseName(Phase), bInCover ? 1 : 0,
+						*S->Phases.Mid(S->PhasesLenAtEvent));
+					return false;
+				}
+			}
+
 			if (T < Duration)
 				return true;
 			UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 끝 교전 case %d: 바퀴(Fire→Hide)=%d 내밀기=%d 발=%d Fire밖 발=%d 엄폐 끊김=%d 탄0·장전 중 내밀기=%d 단계들=%s"),
@@ -703,14 +771,102 @@ namespace EnemyTest
 		});
 	}
 
+	// case 10: 플레이어가 낮은 벽 뒤편(+X)에 엄폐로 붙은 뒤 반대편(-X) 6m에 적을 만든다 → 적이 같은 벽에 붙지 않아야 한다
+	void RunTargetWallCover(UWorld* World, ATPSPlayer* Player, bool bRule)
+	{
+		AActor* Low = FindTagged(World, TEXT("CoverTest_Low"));
+		if (!Low)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[EnemyCover] 엄폐물 태그 없음"));
+			return;
+		}
+		FVector O, X;
+		Low->GetActorBounds(true, O, X);
+		const float Z = Player->GetActorLocation().Z;
+		Player->SetActorLocation(FVector(O.X + X.X + 60.f, O.Y, Z));
+		Player->SetActorRotation(FRotator(0.f, 180.f, 0.f));
+		if (AController* C = Player->GetController())
+			C->SetControlRotation(FRotator(0.f, 180.f, 0.f));
+		Player->GetMoveComp()->bDebugDrive = true;
+		Player->GetMoveComp()->DebugGait = EGait::Run;
+		Player->GetMoveComp()->DebugMoveInput = FVector2D(1.f, 0.f);	// 벽 쪽으로 밀어 엄폐에 붙인다
+		UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 시작 case 10 벽 X=%.0f~%.0f Y=%.0f~%.0f"), O.X - X.X, O.X + X.X, O.Y - X.Y, O.Y + X.Y);
+
+		struct FState { TWeakObjectPtr<AEnemy> Enemy; float SpawnAt = -1.f; FString Phases; };
+		TSharedRef<FState> S = MakeShared<FState>();
+		TWeakObjectPtr<ATPSPlayer> WeakP(Player);
+		TWeakObjectPtr<UWorld> WeakW(World);
+		RunFrames(14.f, [S, WeakP, WeakW, O, X, bRule](float T)
+		{
+			ATPSPlayer* P = WeakP.Get();
+			UWorld* W = WeakW.Get();
+			if (!P || !W)
+				return false;
+			UPlayerCoverComponent* PC = P->GetCoverComp();
+			if (!S->Enemy.IsValid() && S->SpawnAt < 0.f)
+			{
+				if (PC->IsInCover())
+				{
+					P->GetMoveComp()->DebugMoveInput = FVector2D::ZeroVector;
+					const FVector At(O.X - X.X - 600.f, O.Y, P->GetActorLocation().Z);
+					AEnemy* E = SpawnEnemy(W, FTransform(FRotator::ZeroRotator, At));
+					S->Enemy = E;
+					S->SpawnAt = T;
+					if (E && !bRule)
+						E->CoverFinder->TargetWallExcludeRadius = 0.f;	// 비교용: 규칙 끔
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 플레이어 엄폐 붙음 t=%.2f 위치=%s 벽법선=%s → 적 생성=%s"), T, *P->GetActorLocation().ToCompactString(),
+						*PC->GetCoverInfo().WallNormal.ToCompactString(), *At.ToCompactString());
+					if (E && E->FSM)
+					{
+						TWeakObjectPtr<AEnemy> WeakE(E);
+						E->FSM->OnCoverPhaseChanged.AddLambda([S, WeakE](ECoverPhase, ECoverPhase New)
+						{
+							if (AEnemy* EE = WeakE.Get())
+								S->Phases += FString::Printf(TEXT("%s(%s) "), PhaseName(New), *EE->GetActorLocation().ToCompactString());
+						});
+					}
+				}
+				else if (T > 4.f)
+				{
+					UE_LOG(LogTemp, Warning, TEXT("[EnemyCover] 끝 case 10: 플레이어가 엄폐에 못 붙음 위치=%s"), *P->GetActorLocation().ToCompactString());
+					P->GetMoveComp()->DebugMoveInput = FVector2D::ZeroVector;
+					P->GetMoveComp()->bDebugDrive = false;
+					return false;
+				}
+				return true;
+			}
+			AEnemy* E = S->Enemy.Get();
+			if (!E)
+				return false;
+			if (T > S->SpawnAt + 0.3f && E->FSM->GetStateId() != EEnemyStateId::Combat && E->FSM->GetDamageCount() == 0)
+				UGameplayStatics::ApplyDamage(E, 1.f, P->GetController(), P, nullptr);
+			if (T < S->SpawnAt + 10.f)
+				return true;
+			// 같은 벽 반대편(-X 면)에 붙었나
+			const FVector L = E->GetActorLocation();
+			const bool bSameWall = E->GetCoverComp()->IsInCover() && L.X < O.X - X.X && L.X > O.X - X.X - 120.f && L.Y > O.Y - X.Y - 60.f && L.Y < O.Y + X.Y + 60.f;
+			UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 끝 case 10: 플레이어 엄폐=%d 적 상태=%s 단계=%s 적 엄폐=%d 적 위치=%s 같은 벽에 붙음=%d 단계들=%s"),
+				PC->IsInCover() ? 1 : 0, *UEnum::GetValueAsString(E->FSM->GetStateId()).RightChop(15), PhaseName(E->FSM->GetCoverPhase()),
+				E->GetCoverComp()->IsInCover() ? 1 : 0, *L.ToCompactString(), bSameWall ? 1 : 0, *S->Phases);
+			P->GetMoveComp()->bDebugDrive = false;
+			return false;
+		});
+	}
+
 	FAutoConsoleCommandWithWorldAndArgs TestEnemyCoverCmd(
 		TEXT("za.TestEnemyCover"),
-		TEXT("za.TestEnemyCover <0 낮은 벽 건너편 목표|1 적 둘 같은 자리|2 목표가 벽과 같은 편> : 엄폐 자리 찾기만 (상태 머신 끔). <3 낮은 벽 교전 20초|4 내밀 때 맞음|5 탄 1발|6 측면 뚫림|7 높은 벽 끝 교전> : 상태 머신까지 켠 교전"),
+		TEXT("za.TestEnemyCover <0 낮은 벽 건너편 목표|1 적 둘 같은 자리|2 목표가 벽과 같은 편> : 엄폐 자리 찾기만 (상태 머신 끔). <3 낮은 벽 교전 20초|4 내밀 때 맞음|5 탄 1발|6 측면 뚫림|7 높은 벽 끝 교전|8 플레이어가 숨었다 6초 뒤 나옴|9 플레이어가 계속 숨음|10 플레이어가 붙은 벽은 안 고름> : 상태 머신까지 켠 교전"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = ResolveWorld(InWorld);
 			ATPSPlayer* Player = GetPlayer(World);
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
+			if (Player && Case == 10)
+			{
+				ClearSpawned(World);
+				RunTargetWallCover(World, Player, !(Args.Num() > 1 && FCString::Atoi(*Args[1]) == 0));
+				return;
+			}
 			if (Player && Case >= 3)
 			{
 				ClearSpawned(World);
@@ -776,7 +932,7 @@ namespace EnemyTest
 
 	FAutoConsoleCommandWithWorldAndArgs TestEnemyCombatCmd(
 		TEXT("za.TestEnemyCombat"),
-		TEXT("za.TestEnemyCombat <0 열린 곳 교전|1 순찰 중 발견|2 엄폐·장전 중 사망>"),
+		TEXT("za.TestEnemyCombat <0 열린 곳 교전|1 순찰 중 발견|2 엄폐·장전 중 사망|3 앉은 플레이어 조준 높이>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = ResolveWorld(InWorld);
@@ -791,7 +947,32 @@ namespace EnemyTest
 			const FVector Fwd = Player->GetActorForwardVector().GetSafeNormal2D();
 			const FVector Right = FVector::CrossProduct(FVector::UpVector, Fwd);
 			AEnemy* Enemy = nullptr;
-			if (Case == 0 || Case == 2)
+			// case 3: 플레이어를 앉혀 두고 적 조준선이 플레이어 자리에서 몇 cm 높이를 지나는지 본다
+			// za.TestEnemyCombat 3 0 = 서서 같은 측정 (비교용)
+			const bool bCrouchTest = Case == 3 && !(Args.Num() > 1 && FCString::Atoi(*Args[1]) == 0);
+			if (bCrouchTest)
+			{
+				Player->GetMoveComp()->bDebugCrouch = true;
+				Player->Crouch();
+			}
+			if (Case == 3)
+			{
+				// 적 몸의 [Shot] 로그(맞은 것)는 Verbose라 이 측정 동안만 켠다
+				GEngine->Exec(World, TEXT("log LogTemp Verbose"));
+				// 탄(Visibility 채널)을 막는 플레이어 몸 부품
+				TArray<UPrimitiveComponent*> Prims;
+				Player->GetComponents<UPrimitiveComponent>(Prims);
+				for (const UPrimitiveComponent* Prim : Prims)
+				{
+					if (Prim->GetCollisionEnabled() == ECollisionEnabled::NoCollision)
+						continue;
+					const USkeletalMeshComponent* Skel = Cast<USkeletalMeshComponent>(Prim);
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] 플레이어 부품 %s(%s) 프로필=%s 충돌=%d Visibility=%d Bullet=%d 피직스에셋=%s 바디=%d"), *Prim->GetName(), *Prim->GetClass()->GetName(),
+						*Prim->GetCollisionProfileName().ToString(), (int32)Prim->GetCollisionEnabled(), (int32)Prim->GetCollisionResponseToChannel(ECC_Visibility),
+						(int32)Prim->GetCollisionResponseToChannel(ECC_Bullet), Skel ? *GetNameSafe(Skel->GetPhysicsAsset()) : TEXT("-"), Skel ? Skel->Bodies.Num() : -1);
+				}
+			}
+			if (Case == 0 || Case == 2 || Case == 3)
 			{
 				Enemy = SpawnEnemy(World, FTransform((-Fwd).Rotation(), Player->GetActorLocation() + Fwd * 1000.f));
 			}
@@ -837,6 +1018,9 @@ namespace EnemyTest
 					UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] 끝 case %d: 적 사라짐 t=%.2f"), Case, T);
 					return false;
 				}
+				// case 2·3: 발견 경합(처음 순찰이 돌아서기 전에 의심이 차는지)과 상관없이 보려는 것만 보게 살짝 맞혀 바로 교전에 넣는다
+				if ((Case == 2 || Case == 3) && T > 0.3f && E->FSM->GetStateId() != EEnemyStateId::Combat && E->FSM->GetDamageCount() == 0)
+					UGameplayStatics::ApplyDamage(E, 1.f, P->GetController(), P, nullptr);
 				const EEnemyStateId State = E->FSM->GetStateId();
 				if (State != S->LastState || S->States.IsEmpty())
 				{
@@ -863,6 +1047,17 @@ namespace EnemyTest
 					UE_LOG(LogTemp, Display, TEXT("[EnemyCombat]     엄폐=%d 전환중=%d 앉음=%d 최대속도=%.0f 이동모드=%d 입력=%s 위치=%s"),
 						E->GetCoverComp()->IsInCover() ? 1 : 0, E->GetCoverComp()->IsTransitioning() ? 1 : 0, E->bIsCrouched ? 1 : 0,
 						CM->GetMaxSpeed(), (int32)CM->MovementMode.GetValue(), *CM->GetLastInputVector().ToCompactString(), *E->GetActorLocation().ToCompactString());
+					if (Case == 3)
+					{
+						FVector Eye, Dir;
+						E->GetAimView(Eye, Dir);
+						const FVector Want = P->GetActorLocation() + FVector(0.f, 0.f, P->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() * 0.3f);
+						const FRotator WantRot = (Want - Eye).Rotation();
+						UE_LOG(LogTemp, Display, TEXT("[EnemyCombat]     조준 Pitch=%.1f 원하는 Pitch=%.1f Yaw 차=%.1f 조준 맞음(%.0f도)=%d 사선 열림=%d 방아쇠=%d 플레이어 앉음=%d 눈 높이=%.0f"),
+							E->GetControlRotation().GetNormalized().Pitch, WantRot.Pitch, FMath::FindDeltaAngleDegrees(E->GetControlRotation().Yaw, WantRot.Yaw),
+							E->Weapon->FireAimTolerance, E->Driver->IsAimSettled(E->Weapon->FireAimTolerance) ? 1 : 0, E->Weapon->HasClearShot() ? 1 : 0,
+							E->Weapon->IsTriggerHeld() ? 1 : 0, P->bIsCrouched ? 1 : 0, Eye.Z - (E->GetActorLocation().Z - E->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()));
+					}
 				}
 				if (S->TriggerAt < 0.f && E->Weapon->IsTriggerHeld())
 					S->TriggerAt = T;
@@ -877,6 +1072,29 @@ namespace EnemyTest
 					if (E->GetWeaponComp() && E->GetWeaponComp()->GetAimState() != EAimState::None)
 						S->AimedShots += Shots - S->LastShots;
 					S->LastShots = Shots;
+					if (Case == 3)
+					{
+						// 눈(머리 소켓)→컨트롤 방향 선이 플레이어 수평 위치에서 지나는 높이 (플레이어 발 기준)
+						FVector Eye, Dir;
+						E->GetAimView(Eye, Dir);
+						const FVector2D D2(Dir.X, Dir.Y);
+						const FVector2D ToP(P->GetActorLocation().X - Eye.X, P->GetActorLocation().Y - Eye.Y);
+						const float Along = D2.SizeSquared() > KINDA_SMALL_NUMBER ? FVector2D::DotProduct(ToP, D2) / D2.SizeSquared() : 0.f;
+						const float HH = P->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+						const float Foot = P->GetActorLocation().Z - HH;
+						const float RayZ = Eye.Z + Dir.Z * Along - Foot;
+						const float Side = FVector2D::CrossProduct(D2.GetSafeNormal(), ToP.GetSafeNormal()) * ToP.Size();
+						const float AimZ = HH * 1.3f;	// UEnemyWeaponComponent::GetTargetCenter와 같은 식 (액터 위치 + 반높이 0.3)
+						const float HeadZ = P->GetMesh()->GetSocketLocation(TEXT("head")).Z - Foot;
+						const float PelvisZ = P->GetMesh()->GetSocketLocation(TEXT("pelvis")).Z - Foot;
+						FHitResult Hit;
+						FCollisionQueryParams Params(NAME_None, false, E);
+						Params.AddIgnoredActor(E->GetWeaponComp()->GetCurrentWeapon());
+						const bool bHit = E->GetWorld()->LineTraceSingleByChannel(Hit, Eye, Eye + Dir * 5000.f, ECC_Visibility, Params);
+						UE_LOG(LogTemp, Display, TEXT("[EnemyCombat]     발 t=%.2f 앉음=%d 캡슐 반높이=%.0f 조준점 높이=%.0f 조준선 높이=%.0f 옆=%.0f 머리=%.0f 골반=%.0f 눈 높이=%.0f 거리=%.0f 맞음=%s(%s)"),
+							T, P->bIsCrouched ? 1 : 0, HH, AimZ, RayZ, Side, HeadZ, PelvisZ, Eye.Z - Foot, ToP.Size(),
+							bHit ? *GetNameSafe(Hit.GetActor()) : TEXT("없음"), bHit ? *GetNameSafe(Hit.GetComponent()) : TEXT("-"));
+					}
 				}
 				// 몸이 목표 쪽을 얼마나 못 따라가나 (교전 2초 뒤부터)
 				if (State == EEnemyStateId::Combat && T > S->CombatAt + 2.f)
@@ -922,6 +1140,24 @@ namespace EnemyTest
 				}
 				if (T < Duration)
 					return true;
+				if (Case == 3)
+				{
+					P->GetMoveComp()->bDebugCrouch = false;
+					GEngine->Exec(P->GetWorld(), TEXT("log LogTemp Log"));
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] case 3 발 수=%d (맞은 것은 [Shot] %s ... 맞음= 로그)"), S->LastShots, *E->GetName());
+					// 반대로: 플레이어 눈에서 적 가슴으로 탄 채널을 쏘면 적 몸(메시)에 맞나
+					{
+						FVector PEye, PDir;
+						P->GetAimView(PEye, PDir);
+						const FVector Chest = E->GetMesh()->GetSocketLocation(TEXT("spine_03"));
+						FHitResult Hit;
+						FCollisionQueryParams Params(NAME_None, true, P);
+						Params.AddIgnoredActor(P->GetWeaponComp()->GetCurrentWeapon());
+						const bool bHit = P->GetWorld()->LineTraceSingleByChannel(Hit, PEye, PEye + (Chest - PEye).GetSafeNormal() * 5000.f, ECC_Bullet, Params);
+						UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] case 3 플레이어→적 가슴 탄 채널: 맞음=%s(%s) 뼈=%s"), bHit ? *GetNameSafe(Hit.GetActor()) : TEXT("없음"),
+							bHit ? *GetNameSafe(Hit.GetComponent()) : TEXT("-"), *Hit.BoneName.ToString());
+					}
+				}
 				UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] 끝 case %d: 교전 진입=%.2f 방아쇠=%.2f 첫 발=%.2f(교전 뒤 %.2f) 발 수=%d 점사=%d 조준 자세 발=%d 몸-목표 최대 각도=%.0f 상태들=%s"),
 					Case, S->CombatAt, S->TriggerAt, S->FirstShotAt, S->FirstShotAt >= 0.f && S->CombatAt >= 0.f ? S->FirstShotAt - S->CombatAt : -1.f,
 					S->LastShots, S->Bursts, S->AimedShots, S->MaxFacingErr, *S->States);
