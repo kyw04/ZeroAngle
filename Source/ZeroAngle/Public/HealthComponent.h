@@ -31,6 +31,10 @@ public:
 	// 헤드샷 구분(Head)은 부위를 아는 호출자가 한다.
 	EHitKind ApplyDamage(float Amount);
 
+	// 회복한다. 실제로 오른 양을 반환한다 (죽었거나 Amount <= 0이면 0, MaxHealth를 넘지 않음).
+	// OnDamaged를 (새 체력, +오른 양)으로 알린다.
+	float Heal(float Amount);
+
 	FOnDeath OnDeath;
 	FOnDamaged OnDamaged;
 

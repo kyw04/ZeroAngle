@@ -1,6 +1,7 @@
 #include "Misc/AutomationTest.h"
 #include "DamageMath.h"
 #include "HealthComponent.h"
+#include "HealthRegen.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -36,6 +37,25 @@ bool FHealthTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("리셋 후 다시 사망 가능"), H->ApplyDamage(100.f), EHitKind::Kill);
 		TestEqual(TEXT("OnDeath 2회"), Deaths, 2);
 	}
+
+	// 회복: Heal
+	{
+		UHealthComponent* H = NewObject<UHealthComponent>(GetTransientPackage());
+		H->ApplyDamage(60.f);
+		TestEqual(TEXT("Heal 30 → 30 오름"), H->Heal(30.f), 30.f);
+		TestEqual(TEXT("체력 70"), H->GetHealth(), 70.f);
+		TestEqual(TEXT("최대 넘지 않음"), H->Heal(100.f), 30.f);
+		TestEqual(TEXT("체력 100"), H->GetHealth(), 100.f);
+		H->ApplyDamage(200.f);
+		TestEqual(TEXT("죽은 뒤 Heal 0"), H->Heal(10.f), 0.f);
+		TestEqual(TEXT("죽은 뒤 체력 0 유지"), H->GetHealth(), 0.f);
+	}
+
+	// 회복: FHealthRegen::Step
+	TestEqual(TEXT("대기 전 회복 없음"), FHealthRegen::Step(50.f, 100.f, 3.9f, 4.f, 25.f, 1.f), 50.f);
+	TestEqual(TEXT("대기 뒤 1초 25"), FHealthRegen::Step(50.f, 100.f, 4.f, 4.f, 25.f, 1.f), 75.f);
+	TestEqual(TEXT("최대에서 멈춤"), FHealthRegen::Step(90.f, 100.f, 10.f, 4.f, 25.f, 1.f), 100.f);
+	TestEqual(TEXT("회복량 0이면 끔"), FHealthRegen::Step(50.f, 100.f, 10.f, 4.f, 0.f, 1.f), 50.f);
 	return true;
 }
 

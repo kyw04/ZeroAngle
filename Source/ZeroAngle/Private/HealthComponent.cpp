@@ -25,3 +25,19 @@ EHitKind UHealthComponent::ApplyDamage(float Amount)
 	}
 	return EHitKind::Body;
 }
+
+float UHealthComponent::Heal(float Amount)
+{
+	if (bDead || Amount <= 0.f)
+	{
+		return 0.f;
+	}
+	const float Old = GetHealth();
+	Health = FMath::Min(MaxHealth, Old + Amount);
+	const float Gained = Health - Old;
+	if (Gained > 0.f)
+	{
+		OnDamaged.Broadcast(Health, Gained);
+	}
+	return Gained;
+}
