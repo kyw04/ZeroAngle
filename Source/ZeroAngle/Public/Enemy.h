@@ -33,7 +33,7 @@ public:
 	// 적은 카메라가 없다: 머리에서 컨트롤 회전(AI가 보는 방향) 쪽으로 본다
 	virtual void GetAimView(FVector& OutLoc, FVector& OutDir) const override;
 
-	// 죽을 때 몸 정리: 엄폐 해제(전환 클립 포함), 사격 중지·장전 취소, 조종 멈춤, 메시 래그돌, 캡슐 충돌 끔
+	// 죽을 때: AI 조종을 멈추고(드라이버·엄폐 찾기·머리 판정) 몸 공용 쓰러뜨리기(EnterDeadBody)를 한다
 	void OnDied();
 
 	// 성능(za.EnemyAnimLOD): 켜면 먼 적은 애니메이션 갱신 프레임을 건너뛰고(화면 크기 구간별), 화면 밖이면 4프레임에 한 번 갱신하며,

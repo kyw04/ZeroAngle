@@ -5,10 +5,19 @@
 #include "CoreMinimal.h"
 #include "InputActionValue.h"
 #include "GameFramework/Character.h"
+#include "CombatTarget.h"
 #include "TPSPlayer.generated.h"
 
+class ATPSPlayer;
+class UPlayerHealthComponent;
+
+// 맞음: 플레이어 체력이 실제로 깎였을 때. Source = 쏜 쪽(가해 컨트롤러의 폰, 없으면 피해를 준 액터, 둘 다 없으면 null), SourceLocation = 그 위치
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnBodyHit, float /*Damage*/, AActor* /*Source*/, FVector /*SourceLocation*/);
+// 죽음: 몸을 쓰러뜨린 직후 한 번
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnBodyDied, ATPSPlayer* /*Body*/);
+
 UCLASS()
-class ZEROANGLE_API ATPSPlayer : public ACharacter
+class ZEROANGLE_API ATPSPlayer : public ACharacter, public ICombatTarget
 {
 	GENERATED_BODY()
 
@@ -41,6 +50,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	class UPlayerCoverComponent* CoverComp;
 
+	// 플레이어 체력 (회복 포함). 파생(적)은 DoNotCreateDefaultSubobject("PlayerHealth")로 만들지 않는다: null일 수 있다
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+	TObjectPtr<UPlayerHealthComponent> HealthComp;
+
 	// 시작 때 화면에 올리는 HUD (WBP_ShooterHUD)
 	UPROPERTY(EditAnywhere, Category = UI)
 	TSubclassOf<class UShooterHUDWidget> HUDClass;
@@ -58,6 +71,21 @@ public:
 	class UPlayerMoveComponent* GetMoveComp() const { return MoveComp; }
 	class UPlayerWeaponComponent* GetWeaponComp() const { return WeaponComp; }
 	class UPlayerCoverComponent* GetCoverComp() const { return CoverComp; }
+	UPlayerHealthComponent* GetHealthComp() const { return HealthComp; }
+
+	FOnBodyHit OnBodyHit;
+	FOnBodyDied OnBodyDied;
+
+	// 피해 → 플레이어 체력 (체력 부품이 있을 때만). 0이 되면 몸을 쓰러뜨리고 알린다
+	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent,
+							 AController* EventInstigator, AActor* DamageCauser) override;
+
+	// 몸 쓰러뜨리기 (적·플레이어 공용): 엄폐 해제, 사격·장전·조준 중지, 이동 멈춤, 캡슐 충돌 끔, 래그돌, 입력 막기. 한 번만 한다
+	virtual void EnterDeadBody();
+	bool IsBodyDead() const { return bBodyDead; }
+
+	// ICombatTarget
+	virtual bool IsCombatAlive() const override { return !bBodyDead; }
 
 	// 조준 시점: 사격 트레이스·조준 상체·총이 벽에 걸렸나 판정이 쓰는 눈 위치와 방향.
 	// 플레이어는 카메라, 적(AI)은 머리 위치와 컨트롤 회전을 쓴다.
@@ -71,4 +99,6 @@ public:
 	// Called to bind functionality to input
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
 
+private:
+	bool bBodyDead = false;
 };

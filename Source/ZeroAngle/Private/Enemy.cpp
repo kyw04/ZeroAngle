@@ -56,7 +56,8 @@ AEnemy::AEnemy(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer
 		.DoNotCreateDefaultSubobject(TEXT("SpringArm"))
 		.DoNotCreateDefaultSubobject(TEXT("Camera"))
-		.DoNotCreateDefaultSubobject(TEXT("AimCameraComp")))
+		.DoNotCreateDefaultSubobject(TEXT("AimCameraComp"))
+		.DoNotCreateDefaultSubobject(TEXT("PlayerHealth")))	// 적 체력은 UEnemyHealthComponent가 맡는다
 {
 	PrimaryActorTick.bCanEverTick = false;
 
@@ -152,38 +153,12 @@ void AEnemy::OnDied()
 	}
 	if (CoverFinder)
 		CoverFinder->Release();
-	if (UPlayerCoverComponent* Cover = GetCoverComp())
-	{
-		Cover->LeaveCover();
-		Cover->SetComponentTickEnabled(false);
-	}
-	if (UPlayerWeaponComponent* Gun = GetWeaponComp())
-	{
-		Gun->StopFire();
-		Gun->CancelReload(0.f);	// 엄폐를 풀며 다시 시작된 장전도 여기서 멈춘다
-		Gun->SetAimState(EAimState::None);
-		Gun->SetComponentTickEnabled(false);
-	}
-	if (UPlayerMoveComponent* Move = GetMoveComp())
-		Move->SetComponentTickEnabled(false);
-	GetCharacterMovement()->StopMovementImmediately();
-	GetCharacterMovement()->DisableMovement();
-
-	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	if (HeadHitbox)
 		HeadHitbox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	if (USkeletalMeshComponent* Body = GetMesh())
-	{
-		if (!Body->GetPhysicsAsset() && RagdollPhysicsAsset)
-			Body->SetPhysicsAsset(RagdollPhysicsAsset, true);
-		if (!Body->GetPhysicsAsset())
-			UE_LOG(LogTemp, Warning, TEXT("[Enemy] %s: 물리 에셋이 없어 래그돌을 못 한다"), *GetName());
-		Body->SetCollisionProfileName(TEXT("Ragdoll"));
-		Body->SetAllBodiesSimulatePhysics(true);
-		Body->SetSimulatePhysics(true);
-		Body->WakeAllRigidBodies();
-		Body->bBlendPhysics = true;
-	}
+	// 래그돌용 물리 에셋: 메시에 없으면 적 설정 값을 먼저 넣는다 (나머지는 몸 공용)
+	if (USkeletalMeshComponent* Body = GetMesh(); Body && !Body->GetPhysicsAsset() && RagdollPhysicsAsset)
+		Body->SetPhysicsAsset(RagdollPhysicsAsset, true);
+	EnterDeadBody();
 }
 
 float AEnemy::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent,

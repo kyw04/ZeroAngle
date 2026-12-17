@@ -15,6 +15,12 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "PhysicsEngine/PhysicsAsset.h"
+#include "PlayerHealthComponent.h"
+#include "PlayerDeathHandler.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "GameFramework/GameModeBase.h"
+#include "GameFramework/PlayerController.h"
 #include "UObject/ConstructorHelpers.h"
 
 // Sets default values
@@ -56,6 +62,7 @@ ATPSPlayer::ATPSPlayer(const FObjectInitializer& ObjectInitializer)
 	WeaponComp = CreateDefaultSubobject<UPlayerWeaponComponent>(TEXT("WeaponComp"));
 	AimCameraComp = CreateOptionalDefaultSubobject<UAimCameraComponent>(TEXT("AimCameraComp"));
 	CoverComp = CreateDefaultSubobject<UPlayerCoverComponent>(TEXT("CoverComp"));
+	HealthComp = CreateOptionalDefaultSubobject<UPlayerHealthComponent>(TEXT("PlayerHealth"));
 	
 	bUseControllerRotationYaw = false;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
@@ -89,6 +96,74 @@ void ATPSPlayer::BeginPlay()
 				HUD->AddToViewport(0);
 			}
 		}
+	}
+}
+
+float ATPSPlayer::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent,
+                             AController* EventInstigator, AActor* DamageCauser)
+{
+	const float Actual = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
+	if (!HealthComp || HealthComp->IsDead() || bBodyDead || Actual <= 0.f)
+		return Actual;
+
+	const EHitKind Kind = HealthComp->ApplyDamage(Actual);
+	if (Kind == EHitKind::None)
+		return Actual;
+
+	AActor* Source = (EventInstigator && EventInstigator->GetPawn()) ? EventInstigator->GetPawn() : DamageCauser;
+	OnBodyHit.Broadcast(Actual, Source, Source ? Source->GetActorLocation() : FVector::ZeroVector);
+
+	if (Kind == EHitKind::Kill)
+	{
+		EnterDeadBody();
+		OnBodyDied.Broadcast(this);
+		if (UWorld* World = GetWorld())
+		{
+			if (IPlayerDeathHandler* Handler = Cast<IPlayerDeathHandler>(World->GetAuthGameMode()))
+				Handler->HandlePlayerDeath(this);
+		}
+	}
+	return Actual;
+}
+
+void ATPSPlayer::EnterDeadBody()
+{
+	if (bBodyDead)
+		return;
+	bBodyDead = true;
+
+	if (CoverComp)
+	{
+		CoverComp->LeaveCover();
+		CoverComp->SetComponentTickEnabled(false);
+	}
+	if (WeaponComp)
+	{
+		WeaponComp->StopFire();
+		WeaponComp->CancelReload(0.f);	// 엄폐를 풀며 다시 시작된 장전도 여기서 멈춘다
+		WeaponComp->SetAimState(EAimState::None);
+		WeaponComp->SetComponentTickEnabled(false);
+	}
+	if (MoveComp)
+		MoveComp->SetComponentTickEnabled(false);
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+		DisableInput(PC);
+
+	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (USkeletalMeshComponent* Body = GetMesh())
+	{
+		if (!Body->GetPhysicsAsset() && HitPhysicsAsset)
+			Body->SetPhysicsAsset(HitPhysicsAsset, true);
+		if (!Body->GetPhysicsAsset())
+			UE_LOG(LogTemp, Warning, TEXT("[Body] %s: 물리 에셋이 없어 래그돌을 못 한다"), *GetName());
+		Body->SetCollisionProfileName(TEXT("Ragdoll"));
+		Body->SetAllBodiesSimulatePhysics(true);
+		Body->SetSimulatePhysics(true);
+		Body->WakeAllRigidBodies();
+		Body->bBlendPhysics = true;
 	}
 }
 

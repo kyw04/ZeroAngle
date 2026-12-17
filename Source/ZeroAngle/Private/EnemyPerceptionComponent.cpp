@@ -6,6 +6,7 @@
 #include "GameFramework/Character.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "ShooterAIDriver.h"
+#include "CombatTarget.h"
 #include "Kismet/GameplayStatics.h"
 
 UEnemyPerceptionComponent::UEnemyPerceptionComponent()
@@ -98,6 +99,9 @@ FSightResult UEnemyPerceptionComponent::EvaluateSight() const
 	const AActor* OwnerActor = GetOwner();
 	if (!T || !OwnerActor)
 		return Result;
+	// 죽은 목표는 보이지 않는 것으로 친다 (죽은 플레이어를 계속 쏘지 않게)
+	if (const ICombatTarget* CT = Cast<ICombatTarget>(T); CT && !CT->IsCombatAlive())
+		return Result;
 
 	const FVector Eye = GetEyeLocation();
 	const FVector ToTarget = T->GetActorLocation() - Eye;
@@ -161,6 +165,8 @@ void UEnemyPerceptionComponent::OnNoiseHeard(const FNoiseEvent& Noise)
 
 	AActor* Source = Noise.Instigator.Get();
 	if (Source == OwnerActor)
+		return;
+	if (const ICombatTarget* CT = Cast<ICombatTarget>(Source); CT && !CT->IsCombatAlive())
 		return;
 
 	// 아군의 일반 소리는 무시, 고함은 아군 것만 인정

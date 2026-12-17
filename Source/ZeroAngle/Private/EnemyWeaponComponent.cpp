@@ -2,6 +2,7 @@
 
 #include "Enemy.h"
 #include "EnemyAIUtils.h"
+#include "CombatTarget.h"
 #include "HitscanLibrary.h"
 #include "PlayerWeaponComponent.h"
 #include "ShooterAIDriver.h"
@@ -150,6 +151,13 @@ void UEnemyWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	{
 		InterruptTimer -= DeltaTime;
 		return;
+	}
+
+	// 목표가 죽었으면 점사 중이든 몸 쪽에 대기 중인 발이든 바로 멈춘다 (시야 갱신을 기다리지 않는다)
+	if (bTriggerHeld)
+	{
+		if (const ICombatTarget* CT = Cast<ICombatTarget>(Target.Get()); CT && !CT->IsCombatAlive())
+			StopAll();
 	}
 
 	if (!bTriggerHeld || !Target.IsValid())
