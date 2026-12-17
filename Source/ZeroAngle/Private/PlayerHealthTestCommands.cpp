@@ -16,6 +16,7 @@
 #include "PlayerHealthComponent.h"
 #include "ZeroAngleGameMode.h"
 #include "GameOverWidget.h"
+#include "Components/Button.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "GameFramework/PlayerController.h"
 
@@ -125,14 +126,17 @@ namespace PlayerHealthTest
 			UWidgetBlueprintLibrary::GetAllWidgetsOfClass(W, Found, UGameOverWidget::StaticClass(), true);
 			const APlayerController* PC = W->GetFirstPlayerController();
 			UE_LOG(LogTemp, Display, TEXT("[PlayerHealth] 끝 case 2: 위젯=%d 커서=%d"), Found.Num(), PC && PC->bShowMouseCursor ? 1 : 0);
-			if (AZeroAngleGameMode* GM = W->GetAuthGameMode<AZeroAngleGameMode>())
+			// 실제 [다시 시작] 버튼의 클릭 알림을 보낸다 (버튼 → 위젯 → 게임 규칙 → 맵 다시 불러오기까지 확인)
+			UGameOverWidget* GOW = Found.Num() > 0 ? Cast<UGameOverWidget>(Found[0]) : nullptr;
+			UButton* Button = GOW ? Cast<UButton>(GOW->GetFocusTarget()) : nullptr;
+			if (Button)
 			{
-				UE_LOG(LogTemp, Display, TEXT("[PlayerHealth] 다시 시작 요청"));
-				GM->RestartLevel();
+				UE_LOG(LogTemp, Display, TEXT("[PlayerHealth] 다시 시작 버튼 누름"));
+				Button->OnClicked.Broadcast();
 			}
 			else
 			{
-				UE_LOG(LogTemp, Warning, TEXT("[PlayerHealth] GameMode가 AZeroAngleGameMode가 아님: %s"), *GetNameSafe(W->GetAuthGameMode()));
+				UE_LOG(LogTemp, Warning, TEXT("[PlayerHealth] 다시 시작 버튼을 못 찾음 (GameMode=%s)"), *GetNameSafe(W->GetAuthGameMode()));
 			}
 		});
 	}
