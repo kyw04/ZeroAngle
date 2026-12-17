@@ -25,6 +25,9 @@ void UEnemyCoverFinderComponent::BeginPlay()
 {
 	Super::BeginPlay();
 	OwnerEnemy = Cast<AEnemy>(GetOwner());
+	// 선 자세 캡슐 반높이. 엄폐에서 앉으면 캡슐이 줄어 발·머리 높이 계산이 틀어지므로 시작할 때 값을 쓴다
+	if (OwnerEnemy)
+		StandHalfHeight = OwnerEnemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 }
 
 void UEnemyCoverFinderComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -40,9 +43,25 @@ void UEnemyCoverFinderComponent::Release()
 			Tactical->Release(this);
 }
 
+void UEnemyCoverFinderComponent::MarkFailed(const FVector& StandPoint)
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	FailedSpots.RemoveAll([Now](const FFailedSpot& F) { return F.Until < Now; });
+	FailedSpots.Add({ StandPoint, Now + FailedSpotMemory });
+}
+
+bool UEnemyCoverFinderComponent::IsRecentlyFailed(const FVector& StandPoint) const
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	return FailedSpots.ContainsByPredicate([&](const FFailedSpot& F)
+	{
+		return F.Until >= Now && FVector::Dist2D(F.Location, StandPoint) < FailedSpotRadius;
+	});
+}
+
 float UEnemyCoverFinderComponent::FootZ(const FVector& CapsuleCenter) const
 {
-	return CapsuleCenter.Z - OwnerEnemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	return CapsuleCenter.Z - StandHalfHeight;
 }
 
 FVector UEnemyCoverFinderComponent::GetTargetEye(const AActor* Target) const
@@ -54,14 +73,22 @@ FVector UEnemyCoverFinderComponent::GetTargetEye(const AActor* Target) const
 
 bool UEnemyCoverFinderComponent::IsBlocked(const FVector& From, const FVector& To, const AActor* Target) const
 {
+	// 벽 같은 월드 물체만 가린다. 사람(다른 적·목표)과 들고 있는 총은 엄폐가 아니다
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(EnemyCoverSight), false, OwnerEnemy);
 	TArray<AActor*> Attached;
 	OwnerEnemy->GetAttachedActors(Attached, true, true);
 	Params.AddIgnoredActors(Attached);
 	if (Target)
+	{
 		Params.AddIgnoredActor(Target);
-	FHitResult Hit;
-	return GetWorld()->LineTraceSingleByChannel(Hit, From, To, ECC_Visibility, Params);
+		Attached.Reset();
+		Target->GetAttachedActors(Attached, true, true);
+		Params.AddIgnoredActors(Attached);
+	}
+	FCollisionObjectQueryParams Objects;
+	Objects.AddObjectTypesToQuery(ECC_WorldStatic);
+	Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
+	return GetWorld()->LineTraceTestByObjectType(From, To, Objects, Params);
 }
 
 float UEnemyCoverFinderComponent::FindEdgeDistance(const FVector& Stand, const FVector& WallNormal, float Sign) const
@@ -72,13 +99,25 @@ float UEnemyCoverFinderComponent::FindEdgeDistance(const FVector& Stand, const F
 	const float Waist = Cover ? Cover->WaistTraceHeight : 70.f;
 	const float Length = Radius + (Cover ? Cover->TraceDistance : 60.f);
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(EnemyCoverEdge), false, OwnerEnemy);
-	for (float D = EdgeStep; D <= EdgeSearchDistance; D += EdgeStep)
+	auto Misses = [&](float D)
 	{
 		FVector P = Stand + R * Sign * D;
 		P.Z = FootZ(Stand) + Waist;
 		FHitResult Hit;
-		if (!GetWorld()->LineTraceSingleByChannel(Hit, P, P - WallNormal * Length, ECC_Visibility, Params))
-			return D;
+		return !GetWorld()->LineTraceSingleByChannel(Hit, P, P - WallNormal * Length, ECC_Visibility, Params);
+	};
+	for (float D = EdgeStep; D <= EdgeSearchDistance; D += EdgeStep)
+	{
+		if (!Misses(D))
+			continue;
+		// 끝을 2cm 안쪽까지 좁힌다 (D - EdgeStep은 맞았다)
+		float Lo = D - EdgeStep, Hi = D;
+		while (Hi - Lo > 2.f)
+		{
+			const float Mid = 0.5f * (Lo + Hi);
+			(Misses(Mid) ? Hi : Lo) = Mid;
+		}
+		return Hi;
 	}
 	return -1.f;
 }
@@ -129,21 +168,42 @@ bool UEnemyCoverFinderComponent::BuildSpot(const FVector& Origin, const AActor* 
 		const float Sign = (DL < 0.f || (DR >= 0.f && DR <= DL)) ? 1.f : -1.f;
 		const float D = Sign > 0.f ? DR : DL;
 		const FVector R = FCoverMath::WallRight(Info.WallNormal);
-		// 엄폐 컴포넌트는 EdgeProbeOffset 앞 트레이스가 빗나가면 끝으로 본다: 그 안쪽에 선다
-		Stand += R * Sign * FMath::Max(0.f, D - EdgeStep - Cover->EdgeProbeOffset);
+		// 엄폐 컴포넌트는 옆으로 EdgeProbeOffset 떨어진 트레이스가 빗나가야 끝으로 본다(그래야 내밀어 조준할 수 있다):
+		// 그 트레이스가 끝 바깥 EdgeOvershoot에 떨어지게 선다
+		Stand += R * Sign * FMath::Max(0.f, D - Cover->EdgeProbeOffset + EdgeOvershoot);
 		Spot.PeekPoint = Stand + R * Sign * Cover->PeekSideDistance;
 		Spot.PeekPoint.Z = Stand.Z;
 		Spot.PeekSide = Sign > 0.f ? ECoverSide::Right : ECoverSide::Left;
-		// 옮긴 자리에서 벽을 다시 잰다
+		// 옮긴 자리에서 벽을 다시 잰다. 거기서 벽이 안 잡히면 붙을 수 없다
 		FCoverInfo EdgeInfo;
-		if (Cover->ProbeWall(Stand, Info.WallNormal, EdgeInfo) && EdgeInfo.Height != ECoverHeight::None)
-			Info = EdgeInfo;
+		if (!Cover->ProbeWall(Stand, Info.WallNormal, EdgeInfo) || EdgeInfo.Height != ECoverHeight::High)
+		{
+			++Stats.NoEdge;
+			return false;
+		}
+		Info = EdgeInfo;
+	}
+	else
+	{
+		// 낮은 엄폐는 서는 곳 양옆으로 벽이 이어져야 한다 (벽 끝에 붙으면 붙기 클립·옆걸음에 끝을 벗어나 엄폐가 풀린다)
+		const float DR = FindEdgeDistance(Stand, Info.WallNormal, 1.f);
+		const float DL = FindEdgeDistance(Stand, Info.WallNormal, -1.f);
+		if ((DR >= 0.f && DR < LowEdgeMargin) || (DL >= 0.f && DL < LowEdgeMargin))
+		{
+			++Stats.NearEnd;
+			return false;
+		}
+	}
+	if (IsRecentlyFailed(Stand))
+	{
+		++Stats.Failed;
+		return false;
 	}
 	Spot.Info = Info;
 	Spot.StandPoint = Stand;
 
 	bool bHides = false, bPeekOpen = false;
-	EvaluateSpot(Target, Spot, bHides, bPeekOpen);
+	EvaluateSpot(Target, Spot, bHides, bPeekOpen, true);
 	if (!bHides)
 	{
 		++Stats.NotHidden;
@@ -158,7 +218,7 @@ bool UEnemyCoverFinderComponent::BuildSpot(const FVector& Origin, const AActor* 
 	return true;
 }
 
-void UEnemyCoverFinderComponent::EvaluateSpot(const AActor* Target, const FEnemyCoverSpot& Spot, bool& bOutHides, bool& bOutPeekOpen) const
+void UEnemyCoverFinderComponent::EvaluateSpot(const AActor* Target, const FEnemyCoverSpot& Spot, bool& bOutHides, bool& bOutPeekOpen, bool bStrict) const
 {
 	bOutHides = bOutPeekOpen = false;
 	if (!OwnerEnemy || !Target)
@@ -166,8 +226,18 @@ void UEnemyCoverFinderComponent::EvaluateSpot(const AActor* Target, const FEnemy
 	const FVector TargetEye = GetTargetEye(Target);
 	const FVector Hidden(Spot.StandPoint.X, Spot.StandPoint.Y, FootZ(Spot.StandPoint) + (Spot.bHigh ? StandHead : HiddenHeadLow));
 	const FVector Peek(Spot.PeekPoint.X, Spot.PeekPoint.Y, FootZ(Spot.PeekPoint) + StandHead);
-	bOutHides = IsBlocked(TargetEye, Hidden, Target);
+	// 겨우 가려지는 자리(벽 끝·벽 위 스침)를 버리게 머리 위와 좌우에 여유를 두고 다 막혀야 숨은 것으로 본다
+	// 높은 엄폐는 일부러 끝에 붙어 서므로(내밀기 자리) 좌우 여유는 낮은 엄폐에만 둔다
+	const FVector Along = FCoverMath::WallRight(Spot.Info.WallNormal) * (bStrict && !Spot.bHigh ? HiddenSideMargin : 0.f);
+	// 낮은 엄폐는 앉은 머리가 벽 위 바로 아래라 위쪽 여유는 높은 엄폐에만 둔다
+	const FVector Up(0.f, 0.f, bStrict && Spot.bHigh ? HiddenTopMargin : 0.f);
+	bOutHides = IsBlocked(TargetEye, Hidden + Up, Target)
+		&& IsBlocked(TargetEye, Hidden + Along, Target)
+		&& IsBlocked(TargetEye, Hidden - Along, Target);
 	bOutPeekOpen = !IsBlocked(Peek, TargetEye, Target);
+	if (!bStrict && !bOutHides && CVarEnemyCoverDebug.GetValueOnGameThread() != 0)
+		UE_LOG(LogTemp, Log, TEXT("[%s] 엄폐 안 가림: 목표=%s 목표눈=%s 숨은머리=%s 높음=%d"), *GetOwner()->GetName(), *GetNameSafe(Target),
+			*TargetEye.ToCompactString(), *Hidden.ToCompactString(), Spot.bHigh ? 1 : 0);
 
 	if (CVarEnemyCoverDebug.GetValueOnGameThread() != 0)
 	{
@@ -188,7 +258,7 @@ bool UEnemyCoverFinderComponent::FindCover(const AActor* Target, FEnemyCoverSpot
 	UTacticalPositionSubsystem* Tactical = World->GetSubsystem<UTacticalPositionSubsystem>();
 
 	const FVector MyLoc = OwnerEnemy->GetActorLocation();
-	const float HalfH = OwnerEnemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const float HalfH = StandHalfHeight;
 	const FVector TargetEye = GetTargetEye(Target);
 	const FVector TargetLoc = Target->GetActorLocation();
 
@@ -250,6 +320,12 @@ bool UEnemyCoverFinderComponent::FindCover(const AActor* Target, FEnemyCoverSpot
 		FCoverScoreInput In;
 		In.TravelDist = FVector::Dist2D(MyLoc, Spot.StandPoint);
 		In.TargetDist = FVector::Dist2D(Spot.StandPoint, TargetLoc);
+		// 교전 거리에서 너무 먼 엄폐는 쓰지 않는다 (차라리 열린 사격 위치에서 싸운다)
+		if (In.TargetDist < BandMin - MaxOutOfBand || In.TargetDist > BandMax + MaxOutOfBand)
+		{
+			++LastStats.OutOfBand;
+			continue;
+		}
 		In.BandMin = BandMin;
 		In.BandMax = BandMax;
 		In.bHasToken = bHasToken;

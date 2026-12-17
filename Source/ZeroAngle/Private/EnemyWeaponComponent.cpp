@@ -1,4 +1,4 @@
-﻿#include "EnemyWeaponComponent.h"
+#include "EnemyWeaponComponent.h"
 
 #include "Enemy.h"
 #include "EnemyAIUtils.h"
@@ -85,7 +85,10 @@ void UEnemyWeaponComponent::StopAll()
 		Driver->SetAiming(false);
 	bAimRequested = false;
 	if (UPlayerWeaponComponent* Body = GetBodyWeapon())
+	{
 		Body->StopFire();
+		Body->CancelQueuedShot();
+	}
 }
 
 void UEnemyWeaponComponent::Interrupt(float Duration)
@@ -102,6 +105,12 @@ bool UEnemyWeaponComponent::IsReloading() const
 {
 	const UPlayerWeaponComponent* Body = GetBodyWeapon();
 	return Body && Body->IsReloading();
+}
+
+bool UEnemyWeaponComponent::IsMagEmpty() const
+{
+	const AWeapon* Gun = GetGun();
+	return Gun && Gun->AmmoInMag <= 0;
 }
 
 void UEnemyWeaponComponent::TickReload(float DeltaTime)
@@ -216,6 +225,7 @@ void UEnemyWeaponComponent::HandleBodyShot(const FHitscanResult& Result)
 	}
 	else
 	{
+		++BurstsDone;
 		bHasShotAim = false;	// 다음 점사는 새 조준점(오차)으로
 		ShotsLeftInBurst = 0;
 		const float Mult = bSuppressive ? SuppressiveIntervalMultiplier : 1.f;

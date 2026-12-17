@@ -1,4 +1,4 @@
-﻿#include "EnemyFSM.h"
+#include "EnemyFSM.h"
 
 #include "AttackTokenSubsystem.h"
 #include "CameraCorridorSubsystem.h"
@@ -12,6 +12,8 @@
 #include "EnemyPerceptionComponent.h"
 #include "EnemyStaggerComponent.h"
 #include "EnemyWeaponComponent.h"
+#include "EnemyCoverFinderComponent.h"
+#include "ShooterAIDriver.h"
 #include "PatrolRouteComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -35,6 +37,8 @@ void UEnemyFSM::BeginPlay()
 	Weapon = OwnerActor->FindComponentByClass<UEnemyWeaponComponent>();
 	CombatPosition = OwnerActor->FindComponentByClass<UEnemyCombatPositionComponent>();
 	PatrolRoute = OwnerActor->FindComponentByClass<UPatrolRouteComponent>();
+	Driver = OwnerActor->FindComponentByClass<UShooterAIDriver>();
+	CoverFinder = OwnerActor->FindComponentByClass<UEnemyCoverFinderComponent>();
 
 	Tokens = GetWorld()->GetSubsystem<UAttackTokenSubsystem>();
 	Corridor = GetWorld()->GetSubsystem<UCameraCorridorSubsystem>();
@@ -126,6 +130,7 @@ void UEnemyFSM::ChangeState(EEnemyStateId NewState)
 	const EEnemyStateId OldState = CurrentStateId;
 	const bool bWasCombat = CurrentState && CurrentState->IsCombat();
 
+	NextStateId = NewState;
 	if (CurrentState)
 		CurrentState->Exit(*this);
 
@@ -139,6 +144,15 @@ void UEnemyFSM::ChangeState(EEnemyStateId NewState)
 
 	CurrentState->Enter(*this);
 	OnStateChanged.Broadcast(OldState, NewState);
+}
+
+void UEnemyFSM::SetCoverPhase(ECoverPhase NewPhase)
+{
+	if (CoverPhase == NewPhase)
+		return;
+	const ECoverPhase Old = CoverPhase;
+	CoverPhase = NewPhase;
+	OnCoverPhaseChanged.Broadcast(Old, NewPhase);
 }
 
 void UEnemyFSM::StartInvestigate(const FVector& Location)
@@ -187,6 +201,7 @@ void UEnemyFSM::HandleDamaged(float Damage, AActor* Attacker)
 	if (CurrentStateId == EEnemyStateId::Dead)
 		return;
 
+	++DamageCount;
 	Awareness->NotifyDamaged(Attacker);
 
 	// 등 뒤에서 맞아도 즉시 교전

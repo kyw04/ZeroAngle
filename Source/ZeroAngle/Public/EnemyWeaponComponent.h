@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
@@ -125,6 +125,9 @@ public:
 
 	// 지금까지 쏜 발 수 (테스트·디버그용)
 	int32 GetShotCount() const { return ShotCount; }
+	// 끝난 점사 수 (엄폐에서 내밀어 쏘다 점사 하나가 끝났는지 비교용)
+	int32 GetBurstsDone() const { return BurstsDone; }
+	bool IsMagEmpty() const;
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
 	                           FActorComponentTickFunction* ThisTickFunction) override;
@@ -152,6 +155,7 @@ private:
 	TWeakObjectPtr<AActor> Target;
 	bool bTriggerHeld = false;
 	int32 ShotCount = 0;
+	int32 BurstsDone = 0;
 	bool bSuppressive = false;
 	int32 ShotsLeftInBurst = 0;
 	float ShotTimer = 0.f;

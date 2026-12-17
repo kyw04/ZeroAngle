@@ -4,6 +4,7 @@
 #include "Components/ActorComponent.h"
 #include "EnemyAITypes.h"
 #include "EnemyStates.h"
+#include "ShooterAIMath.h"
 #include "EnemyFSM.generated.h"
 
 class UEnemyNavigatorComponent;
@@ -16,8 +17,11 @@ class UEnemyCombatPositionComponent;
 class UPatrolRouteComponent;
 class UAttackTokenSubsystem;
 class UCameraCorridorSubsystem;
+class UShooterAIDriver;
+class UEnemyCoverFinderComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnEnemyStateChanged, EEnemyStateId, OldState, EEnemyStateId, NewState);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnCoverPhaseChanged, ECoverPhase /*Old*/, ECoverPhase /*New*/);
 
 /**
  * 상태 전환 + 컴포넌트 연결 (중재자).
@@ -105,8 +109,49 @@ public:
 	UPROPERTY(EditAnywhere, Category = "AI|Combat")
 	float LegacyHitDamage = 34.f;
 
+	// ---------- 엄폐 ----------
+	/** 교전 중 엄폐 자리를 찾아 숨었다 내밀어 쏜다. 끄면 열린 사격 위치만 쓴다 */
+	UPROPERTY(EditAnywhere, Category = "AI|Cover")
+	bool bUseCover = true;
+
+	UPROPERTY(EditAnywhere, Category = "AI|Cover")
+	float HideTimeMin = 1.0f;
+
+	UPROPERTY(EditAnywhere, Category = "AI|Cover")
+	float HideTimeMax = 2.5f;
+
+	/** 토큰이 없으면 더 오래 숨는다 */
+	UPROPERTY(EditAnywhere, Category = "AI|Cover")
+	float NoTokenHideMultiplier = 1.6f;
+
+	UPROPERTY(EditAnywhere, Category = "AI|Cover")
+	float PeekReactionMin = 0.25f;
+
+	UPROPERTY(EditAnywhere, Category = "AI|Cover")
+	float PeekReactionMax = 0.5f;
+
+	/** 엄폐가 아직 가리는지·내밀면 보이는지 다시 재는 간격 */
+	UPROPERTY(EditAnywhere, Category = "AI|Cover")
+	float CoverRecheckInterval = 0.5f;
+
+	/** 엄폐가 없을 때 다시 찾는 간격 */
+	UPROPERTY(EditAnywhere, Category = "AI|Cover")
+	float CoverSearchInterval = 2.0f;
+
 	UPROPERTY(BlueprintAssignable, Category = "AI")
 	FOnEnemyStateChanged OnStateChanged;
+
+	/** 엄폐 단계가 바뀔 때 (테스트·디버그용) */
+	FOnCoverPhaseChanged OnCoverPhaseChanged;
+
+	ECoverPhase GetCoverPhase() const { return CoverPhase; }
+	void SetCoverPhase(ECoverPhase NewPhase);
+
+	/** 맞은 횟수 (상태가 이번 틱에 맞았는지 비교용) */
+	int32 GetDamageCount() const { return DamageCount; }
+
+	/** ChangeState 중 Exit에서: 다음 상태 */
+	EEnemyStateId GetNextStateId() const { return NextStateId; }
 
 	UFUNCTION(BlueprintPure, Category = "AI")
 	EEnemyStateId GetStateId() const { return CurrentStateId; }
@@ -134,6 +179,8 @@ public:
 	UPatrolRouteComponent* GetPatrolRoute() const { return PatrolRoute; }
 	UAttackTokenSubsystem* GetTokens() const { return Tokens; }
 	UCameraCorridorSubsystem* GetCorridor() const { return Corridor; }
+	UShooterAIDriver* GetDriver() const { return Driver; }
+	UEnemyCoverFinderComponent* GetCoverFinder() const { return CoverFinder; }
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
 	                           FActorComponentTickFunction* ThisTickFunction) override;
@@ -161,6 +208,12 @@ private:
 	float StateTime = 0.f;
 	float PendingStaggerDuration = 0.f;
 	FVector InvestigateLocation = FVector::ZeroVector;
+	EEnemyStateId NextStateId = EEnemyStateId::Idle;
+	ECoverPhase CoverPhase = ECoverPhase::None;
+	int32 DamageCount = 0;
+
+	UPROPERTY() TObjectPtr<UShooterAIDriver> Driver;
+	UPROPERTY() TObjectPtr<UEnemyCoverFinderComponent> CoverFinder;
 
 	UPROPERTY() TObjectPtr<UEnemyNavigatorComponent> Navigator;
 	UPROPERTY() TObjectPtr<UEnemyPerceptionComponent> Perception;

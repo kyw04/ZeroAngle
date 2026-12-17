@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "EnemyAITypes.h"
+#include "EnemyCoverFinderComponent.h"
+#include "ShooterAIMath.h"
 
 class UEnemyFSM;
 class AActor;
@@ -110,6 +112,35 @@ private:
 	void UpdateToken(UEnemyFSM& FSM, AActor* Target, float DeltaTime);
 	void UpdatePosition(UEnemyFSM& FSM, AActor* Target, const FVector& TargetLocation, float DeltaTime);
 	void UpdateFiring(UEnemyFSM& FSM, const FVector& TargetLocation);
+
+	// 엄폐 단계를 돌린다. 엄폐를 쓰는 중이면 true (그러면 열린 사격 위치·사격은 건너뜀)
+	bool UpdateCover(UEnemyFSM& FSM, AActor* Target, float DeltaTime);
+	bool TryTakeCover(UEnemyFSM& FSM, AActor* Target);
+	void SetPhase(UEnemyFSM& FSM, ECoverPhase Phase);
+	void DropCover(UEnemyFSM& FSM);
+	// 엄폐로 가는 중·숨은 중이라 목표가 안 보여도 교전을 이어 간다
+	bool IsHoldingCover(const UEnemyFSM& FSM) const;
+	static constexpr float PeekSightGrace = 0.5f;
+	// 내밀기를 시작하고 이 시간 안에 몸이 조준 자세에 못 들어가면 이 엄폐를 버린다
+	static constexpr float PeekStartTimeout = 1.5f;
+	// 내밀지 못할 때 서는 곳에서 끝 쪽으로 이만큼까지는 벽을 따라 간다
+	static constexpr float PeekSlideMax = 20.f;
+	float PeekedTime = 0.f;
+	// 엄폐를 버리고 열린 사격 위치로 바꾼 직후, 목표를 다시 볼 때까지 교전을 이어 가는 시간
+	static constexpr float OpenFallbackGrace = 2.0f;
+	float OpenFallbackTimer = 0.f;
+
+	FEnemyCoverSpot Spot;
+	bool bHasSpot = false;
+	float PhaseTime = 0.f;
+	float HideTime = 1.5f;
+	float PeekReaction = 0.3f;
+	float RecheckTimer = 0.f;
+	float CoverSearchTimer = 0.f;
+	bool bSpotHides = true;
+	bool bSpotPeekOpen = true;
+	int32 SeenDamageCount = 0;
+	int32 BurstsAtFire = 0;
 
 	bool bHasToken = false;
 	float TokenRetryTimer = 0.f;

@@ -36,6 +36,46 @@ float FShooterAIMath::ScoreCover(const FCoverScoreInput& In)
 	return Score;
 }
 
+ECoverPhase FShooterAIMath::NextCoverPhase(const FCoverPhaseInput& In)
+{
+	switch (In.Current)
+	{
+	case ECoverPhase::MoveToCover:
+	case ECoverPhase::Attach:
+		if (In.bInCover)
+			return ECoverPhase::Hide;
+		if (In.bMoveFailed)
+			return ECoverPhase::Relocate;
+		if (In.Current == ECoverPhase::Attach)
+			return In.PhaseTime > CoverAttachTimeout ? ECoverPhase::Relocate : ECoverPhase::Attach;
+		return In.bArrived ? ECoverPhase::Attach : ECoverPhase::MoveToCover;
+
+	case ECoverPhase::Hide:
+	case ECoverPhase::Peek:
+	case ECoverPhase::Fire:
+		if (!In.bInCover || !In.bCoverStillHides)
+			return ECoverPhase::Relocate;
+		if (In.Current == ECoverPhase::Hide)
+		{
+			if (In.bMagEmpty || In.bReloading)
+				return ECoverPhase::Hide;
+			return In.PhaseTime >= In.HideTime ? ECoverPhase::Peek : ECoverPhase::Hide;
+		}
+		if (In.bTookHit || In.bMagEmpty || In.bReloading)
+			return ECoverPhase::Hide;
+		if (In.Current == ECoverPhase::Peek)
+		{
+			if (In.PhaseTime < In.PeekReaction)
+				return ECoverPhase::Peek;
+			return In.bTargetVisibleFromPeek ? ECoverPhase::Fire : ECoverPhase::Relocate;
+		}
+		return (In.bBurstDone || In.PhaseTime > CoverFireTimeout) ? ECoverPhase::Hide : ECoverPhase::Fire;
+
+	default:
+		return In.Current;
+	}
+}
+
 int32 FShooterAIMath::AdvancePathIndex(const TArray<FVector>& Points, int32 Index, const FVector& Location, float ReachRadius)
 {
 	while (Points.IsValidIndex(Index) && FVector::Dist2D(Points[Index], Location) <= ReachRadius)

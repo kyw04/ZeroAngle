@@ -13,6 +13,36 @@ struct FCoverScoreInput
 	bool bHigh = false;		// 높은 엄폐는 옆으로 나가야 내밀 수 있다
 };
 
+// 교전 중 엄폐 단계 (FCombatState가 돌린다)
+enum class ECoverPhase : uint8
+{
+	None,			// 엄폐 없이 열린 사격 위치
+	MoveToCover,	// 엄폐 자리로 가는 중
+	Attach,			// 도착, 벽에 붙는 중
+	Hide,			// 숨음 (조준 해제)
+	Peek,			// 내밀고 목표 찾기 (조준)
+	Fire,			// 내민 채 점사
+	Relocate		// 이 엄폐를 버리고 다른 곳을 찾음
+};
+
+struct FCoverPhaseInput
+{
+	ECoverPhase Current = ECoverPhase::None;
+	float PhaseTime = 0.f;		// 지금 단계에 머문 시간
+	float HideTime = 1.5f;		// 이번 숨기 시간 (토큰 없으면 FSM이 늘려 넣는다)
+	float PeekReaction = 0.3f;	// 내민 뒤 쏘기까지
+	bool bArrived = false;		// 엄폐 자리까지 길 끝
+	bool bMoveFailed = false;	// 엄폐 자리로 못 감
+	bool bInCover = false;		// 몸이 엄폐 중
+	bool bTookHit = false;		// 이번 틱에 맞음
+	bool bMagEmpty = false;
+	bool bReloading = false;
+	bool bCoverStillHides = true;		// 숨은 자세가 여전히 목표에게서 가려짐
+	bool bTargetVisibleFromPeek = true;	// 내민 자리에서 목표가 보임
+	bool bBurstDone = false;	// 이번 Fire에서 점사가 한 번 끝남
+	bool bHasToken = true;
+};
+
 // 월드 없이 계산하는 AI 조종 규칙 (UShooterAIDriver가 쓴다)
 struct ZEROANGLE_API FShooterAIMath
 {
@@ -32,4 +62,11 @@ struct ZEROANGLE_API FShooterAIMath
 	static constexpr float CoverTravelWeight = 0.5f;
 	static constexpr float CoverNoTokenNearWeight = 0.3f;
 	static constexpr float CoverHighPenalty = 30.f;
+
+	// 교전 엄폐 단계의 다음 단계. 맞음 → 숨기, 탄 0·장전 → 숨기 유지, 안 가림·밀려남 → 옮기기,
+	// 숨기 시간 경과 → 내밀기, 내민 뒤 보이면 사격·안 보이면 옮기기, 점사 끝 → 숨기.
+	// None·Relocate는 그대로 돌려준다 (엄폐 찾기는 FSM이 한다).
+	static ECoverPhase NextCoverPhase(const FCoverPhaseInput& In);
+	static constexpr float CoverAttachTimeout = 2.0f;	// 도착 뒤 이 시간 안에 못 붙으면 옮김
+	static constexpr float CoverFireTimeout = 3.0f;		// 내민 채 이 시간 동안 점사를 못 끝내면 숨음
 };

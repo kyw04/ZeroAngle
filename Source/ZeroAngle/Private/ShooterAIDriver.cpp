@@ -1,4 +1,4 @@
-﻿#include "ShooterAIDriver.h"
+#include "ShooterAIDriver.h"
 #include "ShooterAIMath.h"
 #include "TPSPlayer.h"
 #include "PlayerMoveComponent.h"
@@ -267,8 +267,14 @@ void UShooterAIDriver::TickMove(float DeltaTime)
 
 void UShooterAIDriver::TickCover(float DeltaTime)
 {
+	const FVector Slide = CoverSlideDir;
+	CoverSlideDir = FVector::ZeroVector;
 	if (!bCoverPending)
+	{
+		if (!Slide.IsNearlyZero() && !bMoving && IsInCover())
+			FeedMove(Slide);
 		return;
+	}
 	if (IsInCover())
 	{
 		// 벽 앞에 다 오기 전에 붙을 수 있다 (붙기 클립이 나머지를 간다): 남은 이동은 버린다
@@ -309,7 +315,12 @@ void UShooterAIDriver::TickAim(float DeltaTime)
 		if (bWantAim)
 			Weapon->PressAim();
 		else
+		{
 			Weapon->ReleaseAim();
+			// 짧게 눌렀다 떼면 플레이어 규칙상 정조준 토글(탭)이 된다. AI는 토글을 쓰지 않는다: 떼면 푼다
+			if (Weapon->GetAimState() != EAimState::None)
+				Weapon->SetAimState(EAimState::None);
+		}
 		bAimApplied = bWantAim;
 	}
 }
@@ -328,9 +339,10 @@ void UShooterAIDriver::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 			Me->UnCrouch();
 	}
 
-	// 길을 가다 벽에 스쳐 저절로 붙지 않게: 엄폐 명령(EnterCoverAt)을 처리하는 동안만 자동 붙기를 켠다
+	// 길을 가다 벽에 스쳐 저절로 붙지 않게: 엄폐 명령(EnterCoverAt)으로 벽 앞에 다 와서 미는 동안만 자동 붙기를 켠다
+	// (가는 길에 벽 모서리를 스치면 고른 자리 밖·벽 끝에서 붙어 곧 풀린다)
 	if (UPlayerCoverComponent* Cover = Me->GetCoverComp())
-		Cover->bAutoAttach = bCoverPending;
+		Cover->bAutoAttach = bCoverPending && !bMoving;
 
 	TickMove(DeltaTime);
 	TickCover(DeltaTime);

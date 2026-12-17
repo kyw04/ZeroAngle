@@ -49,6 +49,8 @@ public:
 	void LeaveCover();
 	bool IsInCover() const;
 	bool IsEnteringCover() const { return bCoverPending; }
+	// 엄폐에 붙은 채 벽을 따라 이 방향으로 민다 (이번 틱만. 매 틱 불러야 계속 민다)
+	void SlideInCover(const FVector& WorldDir) { CoverSlideDir = WorldDir; }
 	// 엄폐 전환 클립 중: 이동·조준 명령을 보류한다
 	bool IsBusy() const;
 
@@ -103,4 +105,5 @@ private:
 	bool bCoverPending = false;
 	FCoverInfo PendingCover;
 	float CoverPushTimer = 0.f;
+	FVector CoverSlideDir = FVector::ZeroVector;
 };

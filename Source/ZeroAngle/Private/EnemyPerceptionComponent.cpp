@@ -4,6 +4,8 @@
 #include "EnemyAIUtils.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "ShooterAIDriver.h"
 #include "Kismet/GameplayStatics.h"
 
 UEnemyPerceptionComponent::UEnemyPerceptionComponent()
@@ -50,6 +52,16 @@ void UEnemyPerceptionComponent::SetPerceptionEnabled(bool bInEnabled)
 
 FVector UEnemyPerceptionComponent::GetEyeLocation() const
 {
+	// 교전 중엔 머리 뼈에서 본다: 엄폐에서 앉으면 낮아지고 벽 끝에서 내밀면 따라 나간다 (캡슐 눈높이는 그대로라 벽 뒤에 머문다).
+	// 교전 밖(순찰·의심)은 예전처럼 캡슐 눈높이로 본다 (발견 속도를 바꾸지 않게)
+	static const FName HeadSocket(TEXT("head"));
+	const ACharacter* Char = bCombat ? Cast<ACharacter>(GetOwner()) : nullptr;
+	if (Char)
+	{
+		const USkeletalMeshComponent* Mesh = Char->GetMesh();
+		if (Mesh && Mesh->DoesSocketExist(HeadSocket))
+			return Mesh->GetSocketLocation(HeadSocket);
+	}
 	const APawn* Pawn = Cast<APawn>(GetOwner());
 	return Pawn ? Pawn->GetPawnViewLocation() : GetOwner()->GetActorLocation();
 }
@@ -98,7 +110,14 @@ FSightResult UEnemyPerceptionComponent::EvaluateSight() const
 
 	// 시야각 (수평)
 	const FVector Dir2D = FVector(ToTarget.X, ToTarget.Y, 0.f).GetSafeNormal();
-	const float Cos = FVector::DotProduct(OwnerActor->GetActorForwardVector(), Dir2D);
+	// 보는 방향: 무언가를 바라보는 중이면 컨트롤 회전(머리·총이 보는 쪽). 엄폐 중엔 몸통이 벽을 따라 서 있어 몸통 앞은 보는 방향이 아니다.
+	// 바라보는 곳이 없으면(순찰 등) 컨트롤 회전은 예전 값에 머물러 있으므로 몸통 앞을 쓴다
+	FVector Forward = OwnerActor->GetActorForwardVector();
+	const UShooterAIDriver* Driver = OwnerActor->FindComponentByClass<UShooterAIDriver>();
+	const APawn* Pawn = Cast<APawn>(OwnerActor);
+	if (Driver && Driver->HasAimLocation() && Pawn && Pawn->GetController())
+		Forward = FRotator(0.f, Pawn->GetControlRotation().Yaw, 0.f).Vector();
+	const float Cos = FVector::DotProduct(Forward, Dir2D);
 	const float Angle = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Cos, -1.f, 1.f)));
 	const float HalfAngle = bCombat ? CombatSightHalfAngle : SightHalfAngle;
 

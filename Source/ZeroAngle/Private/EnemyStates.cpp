@@ -12,6 +12,8 @@
 #include "EnemyStaggerComponent.h"
 #include "EnemyWeaponComponent.h"
 #include "PatrolRouteComponent.h"
+#include "ShooterAIDriver.h"
+#include "PlayerWeaponComponent.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
@@ -296,6 +298,16 @@ void FCombatState::Enter(UEnemyFSM& FSM)
 
 	FSM.GetNavigator()->SetSpeed(FSM.CombatSpeed);
 	FSM.GetWeapon()->SetTarget(FSM.GetAwareness()->GetTarget());
+
+	// 경직에서 돌아왔는데 아직 엄폐 중이면 숨기부터, 아니면 엄폐를 바로 찾는다
+	SeenDamageCount = FSM.GetDamageCount();
+	CoverSearchTimer = 0.f;
+	OpenFallbackTimer = 0.f;
+	const UShooterAIDriver* Driver = FSM.GetDriver();
+	if (bHasSpot && Driver && Driver->IsInCover())
+		SetPhase(FSM, ECoverPhase::Hide);
+	else
+		DropCover(FSM);
 }
 
 void FCombatState::Tick(UEnemyFSM& FSM, float DeltaTime)
@@ -309,7 +321,9 @@ void FCombatState::Tick(UEnemyFSM& FSM, float DeltaTime)
 	}
 
 	// 시야도 잃고 단기 기억도 끝남 → 예측 위치 조사
-	if (!Aw->HasFreshTargetInfo())
+	// (엄폐에 가거나 숨어 있는 동안은 안 보이는 게 당연하다: 내밀어 봐서 판단한다)
+	OpenFallbackTimer = FMath::Max(0.f, OpenFallbackTimer - DeltaTime);
+	if (!Aw->HasFreshTargetInfo() && !IsHoldingCover(FSM) && OpenFallbackTimer <= 0.f)
 	{
 		FSM.StartInvestigate(Aw->PredictTargetLocation());
 		return;
@@ -319,6 +333,8 @@ void FCombatState::Tick(UEnemyFSM& FSM, float DeltaTime)
 	FSM.GetNavigator()->SetFocus(TargetLocation);
 
 	UpdateToken(FSM, Target, DeltaTime);
+	if (UpdateCover(FSM, Target, DeltaTime))
+		return;
 	UpdatePosition(FSM, Target, TargetLocation, DeltaTime);
 	UpdateFiring(FSM, TargetLocation);
 }
@@ -332,6 +348,216 @@ void FCombatState::Exit(UEnemyFSM& FSM)
 
 	FSM.GetCombatPosition()->ReleaseReservation();
 	FSM.GetNavigator()->ClearFocus();
+
+	// 경직은 잠깐이니 엄폐 자리를 들고 있는다
+	if (FSM.GetNextStateId() != EEnemyStateId::Stagger)
+		DropCover(FSM);
+}
+
+bool FCombatState::IsHoldingCover(const UEnemyFSM& FSM) const
+{
+	switch (FSM.GetCoverPhase())
+	{
+	case ECoverPhase::MoveToCover:
+	case ECoverPhase::Attach:
+	case ECoverPhase::Hide:
+	case ECoverPhase::Relocate:
+		return true;
+	case ECoverPhase::Peek:
+		return true;	// 내민 뒤 판단은 단계 규칙이 한다 (안 보이면 옮김)
+	case ECoverPhase::Fire:
+		// 내밀어 쏘기 시작할 때 시야가 갱신될 틈을 준다
+		return PhaseTime < PeekSightGrace;
+	default:
+		return false;
+	}
+}
+
+void FCombatState::SetPhase(UEnemyFSM& FSM, ECoverPhase Phase)
+{
+	PhaseTime = 0.f;
+	UEnemyWeaponComponent* Weapon = FSM.GetWeapon();
+	switch (Phase)
+	{
+	case ECoverPhase::Hide:
+		HideTime = FMath::FRandRange(FSM.HideTimeMin, FSM.HideTimeMax) * (bHasToken ? 1.f : FSM.NoTokenHideMultiplier);
+		Weapon->StopAll();	// 조준(무기가 켠 것 포함)을 바로 푼다
+		break;
+	case ECoverPhase::Peek:
+		PeekReaction = FMath::FRandRange(FSM.PeekReactionMin, FSM.PeekReactionMax);
+		PeekedTime = 0.f;
+		RecheckTimer = 0.f;
+		break;
+	case ECoverPhase::Fire:
+		BurstsAtFire = Weapon->GetBurstsDone();
+		break;
+	default:
+		break;
+	}
+	FSM.SetCoverPhase(Phase);
+}
+
+void FCombatState::DropCover(UEnemyFSM& FSM)
+{
+	if (UEnemyCoverFinderComponent* Finder = FSM.GetCoverFinder())
+		Finder->Release();
+	if (bHasSpot)
+	{
+		if (UShooterAIDriver* Driver = FSM.GetDriver())
+			Driver->SetAiming(false);
+	}
+	bHasSpot = false;
+	PhaseTime = 0.f;
+	FSM.SetCoverPhase(ECoverPhase::None);
+}
+
+bool FCombatState::TryTakeCover(UEnemyFSM& FSM, AActor* Target)
+{
+	UEnemyCoverFinderComponent* Finder = FSM.GetCoverFinder();
+	UShooterAIDriver* Driver = FSM.GetDriver();
+	FEnemyCoverSpot NewSpot;
+	if (!Finder->FindCover(Target, NewSpot, bHasToken))
+		return false;
+
+	FSM.GetNavigator()->StopMove();
+	FSM.GetWeapon()->StopAll();
+	if (!Driver->EnterCoverAt(NewSpot.Info))
+	{
+		Finder->Release();
+		return false;
+	}
+	{
+		const FCoverSearchStats& St = Finder->GetLastStats();
+		UE_LOG(LogTemp, Log, TEXT("[%s] 엄폐 고름(목표 %s 눈 %s): 서는곳=%s 벽점=%s 법선=%s 높음=%d 점수=%.0f | 샘플=%d 벽=%d 끝없음=%d 끝가까움=%d 실패=%d 안숨김=%d 안보임=%d 후보=%d"),
+			*FSM.GetOwner()->GetName(), *GetNameSafe(Target), *Target->GetActorLocation().ToCompactString(), *NewSpot.StandPoint.ToCompactString(), *NewSpot.Info.WallPoint.ToCompactString(), *NewSpot.Info.WallNormal.ToCompactString(),
+			NewSpot.bHigh ? 1 : 0, NewSpot.Score, St.Samples, St.Walls, St.NoEdge, St.NearEnd, St.Failed, St.NotHidden, St.NoPeek, St.Candidates);
+	}
+	Spot = NewSpot;
+	bHasSpot = true;
+	bSpotHides = bSpotPeekOpen = true;
+	RecheckTimer = FSM.CoverRecheckInterval;
+	SetPhase(FSM, ECoverPhase::MoveToCover);
+	return true;
+}
+
+bool FCombatState::UpdateCover(UEnemyFSM& FSM, AActor* Target, float DeltaTime)
+{
+	UShooterAIDriver* Driver = FSM.GetDriver();
+	UEnemyCoverFinderComponent* Finder = FSM.GetCoverFinder();
+	if (!FSM.bUseCover || !Driver || !Finder)
+		return false;
+	UEnemyWeaponComponent* Weapon = FSM.GetWeapon();
+
+	const bool bHit = FSM.GetDamageCount() != SeenDamageCount;
+	SeenDamageCount = FSM.GetDamageCount();
+	PhaseTime += DeltaTime;
+
+	ECoverPhase Phase = FSM.GetCoverPhase();
+	if (Phase == ECoverPhase::None)
+	{
+		CoverSearchTimer -= DeltaTime;
+		if (CoverSearchTimer > 0.f)
+			return false;
+		CoverSearchTimer = FSM.CoverSearchInterval;
+		return TryTakeCover(FSM, Target);
+	}
+	if (Phase == ECoverPhase::Relocate)
+	{
+		if (TryTakeCover(FSM, Target))
+			return true;
+		// 갈 엄폐가 없다 → 열린 사격 위치로 (바로 자리 다시 잡기). 숨어 있느라 기억이 끝났어도 잠깐은 교전을 이어 간다
+		DropCover(FSM);
+		CoverSearchTimer = FSM.CoverSearchInterval;
+		RepositionTimer = 0.f;
+		OpenFallbackTimer = OpenFallbackGrace;
+		return false;
+	}
+
+	RecheckTimer -= DeltaTime;
+	if (RecheckTimer <= 0.f || bHit)
+	{
+		RecheckTimer = FSM.CoverRecheckInterval;
+		Finder->EvaluateSpot(Target, Spot, bSpotHides, bSpotPeekOpen);
+	}
+
+	// 내밀기 반응 시간은 몸이 실제로 조준 자세(내민 자세)에 들어간 뒤부터 센다
+	const UPlayerWeaponComponent* BodyWeapon = FSM.GetOwner()->FindComponentByClass<UPlayerWeaponComponent>();
+	const bool bBodyAimed = BodyWeapon && BodyWeapon->GetAimState() != EAimState::None;
+	if (Phase == ECoverPhase::Peek && bBodyAimed)
+		PeekedTime += DeltaTime;
+
+	FCoverPhaseInput In;
+	In.Current = Phase;
+	In.PhaseTime = Phase == ECoverPhase::Peek ? PeekedTime : PhaseTime;
+	In.HideTime = HideTime;
+	In.PeekReaction = PeekReaction;
+	In.bArrived = !Driver->IsMoving();
+	In.bInCover = Driver->IsInCover();
+	In.bMoveFailed = Driver->MoveFailed() || (!Driver->IsEnteringCover() && !In.bInCover);
+	In.bTookHit = bHit;
+	In.bMagEmpty = Weapon->IsMagEmpty();
+	In.bReloading = Weapon->IsReloading();
+	In.bCoverStillHides = bSpotHides;
+	In.bTargetVisibleFromPeek = bSpotPeekOpen;
+	if (Phase == ECoverPhase::Peek)
+	{
+		// 내민 뒤엔 실제 시야로 판단한다 (자리 계산으로는 열려도 머리가 덜 나가 모서리에 걸릴 수 있다)
+		const bool bSees = FSM.GetAwareness()->CanSeeTarget();
+		In.bTargetVisibleFromPeek = bSees;
+		if (!bSees && bSpotPeekOpen && PeekedTime < PeekReaction + PeekSightGrace)
+			In.PhaseTime = 0.f;	// 시야가 갱신되길 조금 기다린다
+	}
+	In.bBurstDone = Weapon->GetBurstsDone() != BurstsAtFire;
+	In.bHasToken = bHasToken;
+	ECoverPhase Next = FShooterAIMath::NextCoverPhase(In);
+	// 여기서는 내밀 수가 없다 (높은 엄폐 끝으로 인정 안 됨 등): 다른 곳으로
+	if (Next == ECoverPhase::Peek && Phase == ECoverPhase::Peek && !bBodyAimed && PhaseTime > PeekStartTimeout)
+	{
+		Next = ECoverPhase::Relocate;
+		In.bMoveFailed = true;	// 아래에서 실패 자리로 기억
+	}
+	if (Next != Phase)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[%s] 엄폐 단계 %d->%d: 엄폐중=%d 가림=%d 내밀면보임=%d 길실패=%d 맞음=%d 탄0=%d 장전=%d 점사끝=%d 단계시간=%.2f"), *FSM.GetOwner()->GetName(),
+			(int32)Phase, (int32)Next, In.bInCover ? 1 : 0, In.bCoverStillHides ? 1 : 0, In.bTargetVisibleFromPeek ? 1 : 0, In.bMoveFailed ? 1 : 0,
+			In.bTookHit ? 1 : 0, In.bMagEmpty ? 1 : 0, In.bReloading ? 1 : 0, In.bBurstDone ? 1 : 0, PhaseTime);
+		// 못 갔거나 붙었다 풀린 자리는 한동안 다시 고르지 않는다
+		if (Next == ECoverPhase::Relocate && (In.bMoveFailed || !In.bInCover || Phase == ECoverPhase::Peek))
+			Finder->MarkFailed(Spot.StandPoint);
+		SetPhase(FSM, Next);
+		Phase = Next;
+	}
+
+	switch (Phase)
+	{
+	case ECoverPhase::Peek:
+		Weapon->StopFiring();
+		Driver->SetAiming(true);
+		// 높은 엄폐에서 몸이 끝으로 인정되지 않아 내밀지 못하면 (붙으며 안쪽으로 밀렸을 때) 벽을 따라 끝 쪽으로 조금 간다
+		if (!bBodyAimed)
+		{
+			const FVector ToPeek = (Spot.PeekPoint - Spot.StandPoint).GetSafeNormal2D();
+			const float Gone = FVector::DotProduct(FSM.GetOwner()->GetActorLocation() - Spot.StandPoint, ToPeek);
+			if (!ToPeek.IsNearlyZero() && Gone < PeekSlideMax)
+				Driver->SlideInCover(ToPeek);
+		}
+		break;
+	case ECoverPhase::Fire:
+		Driver->SetAiming(true);
+		if (IsSuppressed(FSM))
+			Weapon->StopFiring();
+		else
+			Weapon->StartFiring(!bHasToken);
+		break;
+	case ECoverPhase::Hide:
+		Driver->SetAiming(false);
+		Weapon->StopFiring();
+		break;
+	default:
+		Weapon->StopFiring();
+		break;
+	}
+	return true;
 }
 
 bool FCombatState::IsSuppressed(const UEnemyFSM& FSM) const

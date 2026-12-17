@@ -111,6 +111,8 @@ public:
 	void ReleaseAim() { AimReleased(); }
 	// 전환 중이라 막혔던 우클릭을 아직 누르고 있으면 다시 눌러 조준한다
 	void RetryPendingAim() { if (bAimPressPending) AimPressed(); }
+	// 몸(팔)이 준비되길 기다리던 한 발을 버린다 (AI가 숨을 때. 플레이어 입력 경로는 쓰지 않는다)
+	void CancelQueuedShot() { bHipFireQueued = false; }
 
 protected:
 	// 표면별 탄착 효과
