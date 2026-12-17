@@ -77,6 +77,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
 	TObjectPtr<UEnemyHealthComponent> Health;
 
+	// 머리 판정 (EnemyDummy와 같음): 컴포넌트 태그 "Head"로 무기 쪽이 헤드샷 배율을 적용한다. 몸은 메시의 부위별 피직스 바디가 받는다
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat")
+	TObjectPtr<class USphereComponent> HeadHitbox;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
 	TObjectPtr<UEnemyStaggerComponent> Stagger;
 

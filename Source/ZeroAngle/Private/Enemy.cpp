@@ -19,6 +19,8 @@
 #include "PlayerMoveComponent.h"
 #include "PlayerWeaponComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SphereComponent.h"
+#include "HitscanLibrary.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "UObject/ConstructorHelpers.h"
@@ -79,6 +81,18 @@ AEnemy::AEnemy(const FObjectInitializer& ObjectInitializer)
 	CombatPosition = CreateDefaultSubobject<UEnemyCombatPositionComponent>(TEXT("CombatPosition"));
 	Driver = CreateDefaultSubobject<UShooterAIDriver>(TEXT("Driver"));
 	CoverFinder = CreateDefaultSubobject<UEnemyCoverFinderComponent>(TEXT("CoverFinder"));
+
+	// 머리 판정 구 (EnemyDummy와 같은 크기·위치). 총알 채널만 막아 시야·엄폐 트레이스에는 영향이 없다
+	HeadHitbox = CreateDefaultSubobject<USphereComponent>(TEXT("HeadHitbox"));
+	HeadHitbox->SetupAttachment(GetMesh(), TEXT("head"));
+	HeadHitbox->SetRelativeLocation(FVector(8.f, 0.f, 0.f));
+	HeadHitbox->SetSphereRadius(11.f);
+	HeadHitbox->ComponentTags.Add(TEXT("Head"));
+	HeadHitbox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	HeadHitbox->SetCollisionResponseToAllChannels(ECR_Ignore);
+	HeadHitbox->SetCollisionResponseToChannel(ECC_Bullet, ECR_Block);
+	HeadHitbox->SetGenerateOverlapEvents(false);
+	HeadHitbox->SetCanEverAffectNavigation(false);
 
 	// 애니메이션 갱신 빈도 파라미터는 등록 전에 만들어지며 이 콜백으로 구간을 정한다. 켜고 끄기는 ApplyAnimLOD
 	GetMesh()->bEnableUpdateRateOptimizations = true;
@@ -156,6 +170,8 @@ void AEnemy::OnDied()
 	GetCharacterMovement()->DisableMovement();
 
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (HeadHitbox)
+		HeadHitbox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	if (USkeletalMeshComponent* Body = GetMesh())
 	{
 		if (!Body->GetPhysicsAsset() && RagdollPhysicsAsset)
@@ -183,7 +199,24 @@ float AEnemy::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent,
 	if (Actual <= 0.f || !Health || Health->IsDead())
 		return Actual;
 
-	Health->ApplyDamage(Actual, Attacker);
+	const float Applied = Health->ApplyDamage(Actual, Attacker);
+
+#if ENABLE_DRAW_DEBUG
+	// 맞은 부위·피해 표시 (EnemyDummy와 같은 화면 글자). 배율은 무기 쪽에서 부위(머리 판정 구·본 이름)로 이미 적용됐다
+	if (GEngine && EnemyAI::IsDebugEnabled() && Applied > 0.f)
+	{
+		FName Bone = NAME_None;
+		if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
+		{
+			const FPointDamageEvent& Point = static_cast<const FPointDamageEvent&>(DamageEvent);
+			Bone = Point.HitInfo.GetComponent() == HeadHitbox ? FName(TEXT("head")) : Point.HitInfo.BoneName;
+		}
+		const bool bHead = Bone.ToString().StartsWith(TEXT("head"), ESearchCase::IgnoreCase);
+		const TCHAR* KindText = Health->IsDead() ? TEXT("Kill") : (bHead ? TEXT("Head") : TEXT("Body"));
+		GEngine->AddOnScreenDebugMessage(8, 1.5f, Health->IsDead() ? FColor::Red : (bHead ? FColor::Yellow : FColor::White),
+			FString::Printf(TEXT("%s  -%.0f  HP %.0f  (%s)"), KindText, Applied, Health->GetHealthRatio() * Health->MaxHealth, *Bone.ToString()));
+	}
+#endif
 
 	if (Stagger && !Health->IsDead())
 		Stagger->ApplyHit(Stagger->ResolveStoppingPower(DamageEvent.DamageTypeClass));
