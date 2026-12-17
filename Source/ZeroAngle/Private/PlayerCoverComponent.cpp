@@ -8,6 +8,7 @@
 #include "Components/CapsuleComponent.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/World.h"
+#include "Engine/OverlapResult.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "Animation/AnimInstance.h"
@@ -821,9 +822,11 @@ void UPlayerCoverComponent::TickTransition(float DeltaTime)
 		Objects.AddObjectTypesToQuery(ECC_Vehicle);
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(CoverCross), false, Me);
 		const UCapsuleComponent* Capsule = Me->GetCapsuleComponent();
-		if (GetWorld()->OverlapAnyTestByObjectType(P, FQuat::Identity, Objects, FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius() - 1.f, Capsule->GetScaledCapsuleHalfHeight() - 1.f), Params))
+		TArray<FOverlapResult> Blockers;
+		GetWorld()->OverlapMultiByObjectType(Blockers, P, FQuat::Identity, Objects, FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius() - 1.f, Capsule->GetScaledCapsuleHalfHeight() - 1.f), Params);
+		if (Blockers.Num() > 0)
 		{
-			UE_LOG(LogTemp, Display, TEXT("[Cover] 건너가는 길이 막혀 멈춘다"));
+			UE_LOG(LogTemp, Display, TEXT("[Cover] 건너가는 길이 막혀 멈춘다 (%s / %s)"), *GetNameSafe(Blockers[0].GetActor()), *GetNameSafe(Blockers[0].GetComponent()));
 			CancelTransition();
 			return;
 		}
