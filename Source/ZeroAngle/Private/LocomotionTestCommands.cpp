@@ -2,6 +2,7 @@
 // za.TestAimMove <각도> <이동 초> [웅크림 0/1] : 견착 후 카메라 기준 각도(0=앞, 90=오른쪽, 180=뒤)로 이동하다 멈춘다.
 // za.TestAimTurn <각도> [초] [웅크림 0/1]     : 견착 후 제자리에서 카메라 Yaw를 각도만큼 돌린다.
 #include "CoreMinimal.h"
+#include "PlayerTestIsolation.h"
 #include "HAL/IConsoleManager.h"
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
@@ -45,7 +46,7 @@ namespace
 		World = ResolveGameWorld(World);
 		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 		ATPSPlayer* P = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
-		if (P) P->SetCanBeDamaged(false);	// 맵에 놓인 적에게 맞아 죽지 않게 (플레이어 동작 테스트)
+		PlayerTestIsolation::Isolate(P);	// 맵에 놓인 적이 쏘거나 길·카메라를 막지 않게
 		return P;
 	}
 

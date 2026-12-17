@@ -5,6 +5,7 @@
 // za.TestCoverTransition <0~5>                          : 엄폐 전환 클립(붙기·떼기) 재생·조작 막기·도착 오차, [Trans] 로그
 // za.TestHighReady <0 서기|1 걷기|2 웅크리기|3 낮은 엄폐|4 벽 앞> [카메라 Yaw 오프셋] : 하이 레디 자세와 팔 뻗기 수치, [Ready] 로그
 #include "CoreMinimal.h"
+#include "PlayerTestIsolation.h"
 #include "HAL/IConsoleManager.h"
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
@@ -208,7 +209,7 @@ namespace
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
-			if (Player) Player->SetCanBeDamaged(false);	// 맵에 놓인 적에게 맞아 죽지 않게 (플레이어 동작 테스트)
+			PlayerTestIsolation::Isolate(Player);	// 맵에 놓인 적이 쏘거나 길·카메라를 막지 않게
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			static const TCHAR* Tags[] = { TEXT("CoverTest_Low"), TEXT("CoverTest_High"), TEXT("CoverTest_Box"), TEXT("CoverTest_Step"), TEXT("CoverTest_Low") };
 			if (!Player || Case < 0 || Case > 4)
@@ -282,7 +283,7 @@ namespace
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
-			if (Player) Player->SetCanBeDamaged(false);	// 맵에 놓인 적에게 맞아 죽지 않게 (플레이어 동작 테스트)
+			PlayerTestIsolation::Isolate(Player);	// 맵에 놓인 적이 쏘거나 길·카메라를 막지 않게
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			if (!Player || Case < 0 || Case > 3)
 			{
@@ -395,7 +396,7 @@ namespace
 			World = CoverResolveWorld(World);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
-			if (Player) Player->SetCanBeDamaged(false);	// 맵에 놓인 적에게 맞아 죽지 않게 (플레이어 동작 테스트)
+			PlayerTestIsolation::Isolate(Player);	// 맵에 놓인 적이 쏘거나 길·카메라를 막지 않게
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			const float ViewYaw = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.f;
 			if (!Player || Case < 0 || Case > 13)
@@ -629,7 +630,7 @@ namespace
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
-			if (Player) Player->SetCanBeDamaged(false);	// 맵에 놓인 적에게 맞아 죽지 않게 (플레이어 동작 테스트)
+			PlayerTestIsolation::Isolate(Player);	// 맵에 놓인 적이 쏘거나 길·카메라를 막지 않게
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			if (!Player || Case < 0 || Case > 25)
 			{
@@ -860,6 +861,18 @@ namespace
 							T->Total, Jump, Cam.X, Cam.Y, Cam.Z, Arm->GetUnfixedCameraPosition().X, Arm->GetUnfixedCameraPosition().Y, Arm->GetUnfixedCameraPosition().Z,
 							Arm->GetRelativeLocation().X, Arm->GetRelativeLocation().Y, Arm->GetRelativeLocation().Z, P->GetActorRotation().Yaw, P->GetControlRotation().Yaw,
 							P->GetCapsuleComponent()->GetScaledCapsuleHalfHeight(), *UEnum::GetValueAsString(Kind));
+						// 카메라가 당겨졌으면 무엇에 걸렸는지 (스프링암과 같은 채널·반지름으로 쓸어 본다)
+						if (Arm && Arm->bDoCollisionTest && !Cam.Equals(Arm->GetUnfixedCameraPosition(), 1.f))
+						{
+							FHitResult ArmHit;
+							FCollisionQueryParams ArmParams(SCENE_QUERY_STAT(TransArmProbe), false, P);
+							if (P->GetWorld()->SweepSingleByChannel(ArmHit, Arm->GetComponentLocation(), Arm->GetUnfixedCameraPosition(), FQuat::Identity, Arm->ProbeChannel,
+								FCollisionShape::MakeSphere(Arm->ProbeSize), ArmParams))
+							{
+								UE_LOG(LogTemp, Display, TEXT("[Trans]   카메라 걸림: %s / %s 위치=(%.0f,%.0f,%.0f)"), *GetNameSafe(ArmHit.GetActor()), *GetNameSafe(ArmHit.GetComponent()),
+									ArmHit.ImpactPoint.X, ArmHit.ImpactPoint.Y, ArmHit.ImpactPoint.Z);
+							}
+						}
 					}
 					if (Jump > T->MaxCamJump)
 					{
@@ -936,7 +949,7 @@ namespace
 			World = CoverResolveWorld(World);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
-			if (Player) Player->SetCanBeDamaged(false);	// 맵에 놓인 적에게 맞아 죽지 않게 (플레이어 동작 테스트)
+			PlayerTestIsolation::Isolate(Player);	// 맵에 놓인 적이 쏘거나 길·카메라를 막지 않게
 			if (!Player)
 				return;
 			const USkeletalMeshComponent* Mesh = Player->GetMesh();

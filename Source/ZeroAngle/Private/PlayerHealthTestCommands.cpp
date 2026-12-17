@@ -1,5 +1,5 @@
 // 플레이어 체력·죽음을 사람 입력 없이 확인하는 디버그 콘솔 명령. PIE 중에 쓴다. [PlayerHealth] 로그
-// za.TestPlayerHealth <0 쏜 쪽 없는 피해와 회복|1 죽음(적은 쏘기를 멈춤)|2 게임 오버 화면과 다시 시작|3 적 이중 피해 없음>
+// za.TestPlayerHealth <0 쏜 쪽 없는 피해와 회복|1 죽음(적은 쏘기를 멈춤)|2 게임 오버 화면과 다시 시작|3 적 이중 피해 없음|4 HUD 알림(오른쪽 적에게 30 피해, 화면 두 장)|5 낮은 체력 HUD(쏜 쪽 없이 80 피해, 화면 한 장)>
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
 #include "Engine/World.h"
@@ -137,6 +137,55 @@ namespace PlayerHealthTest
 		});
 	}
 
+	void Shot(UWorld* World, const TCHAR* Label)
+	{
+		if (APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[PlayerHealth] 화면 %s"), Label);
+			PC->ConsoleCommand(TEXT("shot showui"));
+		}
+	}
+
+	// HUD 알림 화면 확인: 카메라 오른쪽 6m 적이 쏜 것으로 30 피해. 이후 적 탄은 막는다(화면이 바뀌지 않게).
+	void RunCase4(UWorld* World, ATPSPlayer* P)
+	{
+		const FVector Right = FRotator(0.f, P->GetControlRotation().Yaw, 0.f).RotateVector(FVector::RightVector);
+		AEnemy* E = SpawnEnemy(World, FTransform((-Right).Rotation(), P->GetActorLocation() + Right * 600.f));
+		if (!E)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[PlayerHealth] 적을 못 띄움"));
+			return;
+		}
+		TSharedRef<int32> WithSource = MakeShared<int32>(0);
+		const FDelegateHandle Handle = P->OnBodyHit.AddLambda([WithSource](float, AActor* Source, FVector) { if (Source) ++*WithSource; });
+		Hit(P, 30.f, E->GetController(), E);
+		P->OnBodyHit.Remove(Handle);
+		P->SetCanBeDamaged(false);
+		const float Health = P->GetHealthComp() ? P->GetHealthComp()->GetHealth() : -1.f;
+		UE_LOG(LogTemp, Display, TEXT("[PlayerHealth] case 4 피해 뒤=%.0f 쏜쪽있음=%d"), Health, *WithSource);
+		TWeakObjectPtr<UWorld> WeakWorld(World);
+		After(0.2f, [WeakWorld]() { Shot(WeakWorld.Get(), TEXT("0.2초")); });
+		After(1.2f, [WeakWorld]()
+		{
+			Shot(WeakWorld.Get(), TEXT("1.2초"));
+			UE_LOG(LogTemp, Display, TEXT("[PlayerHealth] 끝 case 4"));
+		});
+	}
+
+	// 낮은 체력 화면: 쏜 쪽 없이 80 피해 → 체력 20, 방향 표시 없음. 2초 뒤(꼬리 끝, 번쩍임 끝) 한 장.
+	void RunCase5(UWorld* World, ATPSPlayer* P)
+	{
+		Hit(P, 80.f, nullptr, nullptr);
+		P->SetCanBeDamaged(false);
+		UE_LOG(LogTemp, Display, TEXT("[PlayerHealth] case 5 피해 뒤=%.0f"), P->GetHealthComp() ? P->GetHealthComp()->GetHealth() : -1.f);
+		TWeakObjectPtr<UWorld> WeakWorld(World);
+		After(2.f, [WeakWorld]()
+		{
+			Shot(WeakWorld.Get(), TEXT("2초"));
+			UE_LOG(LogTemp, Display, TEXT("[PlayerHealth] 끝 case 5"));
+		});
+	}
+
 	void RunCase3(UWorld* World, ATPSPlayer* P)
 	{
 		const FVector Fwd = P->GetActorForwardVector().GetSafeNormal2D();
@@ -163,7 +212,7 @@ namespace PlayerHealthTest
 
 	FAutoConsoleCommandWithWorldAndArgs TestPlayerHealthCmd(
 		TEXT("za.TestPlayerHealth"),
-		TEXT("za.TestPlayerHealth <0 쏜 쪽 없는 피해와 회복|1 죽음|2 게임 오버와 다시 시작|3 적 이중 피해 없음>"),
+		TEXT("za.TestPlayerHealth <0 쏜 쪽 없는 피해와 회복|1 죽음|2 게임 오버와 다시 시작|3 적 이중 피해 없음|4 HUD 알림|5 낮은 체력 HUD>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = ResolveWorld(InWorld);
@@ -183,6 +232,8 @@ namespace PlayerHealthTest
 			case 1: RunCase1(World, P); break;
 			case 2: RunCase2(World, P); break;
 			case 3: RunCase3(World, P); break;
+			case 4: RunCase4(World, P); break;
+			case 5: RunCase5(World, P); break;
 			default: UE_LOG(LogTemp, Warning, TEXT("[PlayerHealth] 모르는 case %d"), Case); break;
 			}
 		}));
