@@ -68,6 +68,10 @@ public:
 
 	void LeaveCover();
 
+	// 벽 쪽으로 밀거나 달려가면 저절로 붙는지. AI 조종(UShooterAIDriver)은 길을 가다 벽에 스쳐 붙지 않게 끄고,
+	// 엄폐하라는 명령(EnterCoverAt)을 받았을 때만 켠다.
+	bool bAutoAttach = true;
+
 	// 트레이스 높이는 발 기준(cm)
 	UPROPERTY(EditAnywhere, Category = Cover)
 	float WaistTraceHeight = 70.f;

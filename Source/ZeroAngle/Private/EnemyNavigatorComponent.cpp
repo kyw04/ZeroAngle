@@ -1,14 +1,14 @@
 ﻿#include "EnemyNavigatorComponent.h"
 
-#include "AIController.h"
+#include "Enemy.h"
+#include "EnemyWeaponComponent.h"
+#include "ShooterAIDriver.h"
 #include "CameraCorridorSubsystem.h"
 #include "DrawDebugHelpers.h"
 #include "EnemyAIUtils.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
-#include "GameFramework/Character.h"
-#include "GameFramework/CharacterMovementComponent.h"
-#include "Navigation/PathFollowingComponent.h"
+
 
 UEnemyNavigatorComponent::UEnemyNavigatorComponent()
 {
@@ -18,12 +18,12 @@ UEnemyNavigatorComponent::UEnemyNavigatorComponent()
 void UEnemyNavigatorComponent::BeginPlay()
 {
 	Super::BeginPlay();
-	OwnerCharacter = Cast<ACharacter>(GetOwner());
+	OwnerEnemy = Cast<AEnemy>(GetOwner());
 }
 
-AAIController* UEnemyNavigatorComponent::GetAI() const
+UShooterAIDriver* UEnemyNavigatorComponent::GetDriver() const
 {
-	return OwnerCharacter ? Cast<AAIController>(OwnerCharacter->GetController()) : nullptr;
+	return OwnerEnemy ? OwnerEnemy->Driver.Get() : nullptr;
 }
 
 void UEnemyNavigatorComponent::MoveTo(const FVector& Location, float InAcceptRadius)
@@ -37,10 +37,9 @@ void UEnemyNavigatorComponent::MoveTo(const FVector& Location, float InAcceptRad
 
 void UEnemyNavigatorComponent::IssueMove()
 {
-	AAIController* AI = GetAI();
+	UShooterAIDriver* Driver = GetDriver();
 	bUsingDetour = false;
-
-	if (!AI || !OwnerCharacter)
+	if (!Driver)
 	{
 		bMoving = false;
 		bFailed = true;
@@ -49,7 +48,7 @@ void UEnemyNavigatorComponent::IssueMove()
 
 	FVector Destination = Goal;
 	FVector Detour;
-	if (DetourCount < MaxDetoursPerMove && FindCorridorDetour(OwnerCharacter->GetActorLocation(), Goal, Detour))
+	if (DetourCount < MaxDetoursPerMove && FindCorridorDetour(OwnerEnemy->GetActorLocation(), Goal, Detour))
 	{
 		Destination = Detour;
 		DetourPoint = Detour;
@@ -57,16 +56,13 @@ void UEnemyNavigatorComponent::IssueMove()
 		++DetourCount;
 	}
 
-	const EPathFollowingRequestResult::Type Result =
-		AI->MoveToLocation(Destination, bUsingDetour ? 60.f : GoalAcceptRadius, true, true, true, true);
-
-	bFailed = Result == EPathFollowingRequestResult::Failed;
-	bMoving = Result == EPathFollowingRequestResult::RequestSuccessful;
+	bMoving = Driver->MoveTo(Destination, bUsingDetour ? 60.f : GoalAcceptRadius);
+	bFailed = !bMoving;
 	RecheckTimer = CorridorRecheckInterval;
 
+	// 우회 지점으로 못 가면 원래 목적지로
 	if (bUsingDetour && !bMoving)
 	{
-		// 우회 지점에 이미 있거나 갈 수 없음 → 원래 목적지로 직행
 		DetourCount = MaxDetoursPerMove;
 		IssueMove();
 	}
@@ -74,16 +70,16 @@ void UEnemyNavigatorComponent::IssueMove()
 
 void UEnemyNavigatorComponent::StopMove()
 {
-	if (AAIController* AI = GetAI())
-		AI->StopMovement();
-
+	if (UShooterAIDriver* Driver = GetDriver())
+		Driver->StopMove();
 	bRequested = bMoving = bFailed = bUsingDetour = false;
 }
 
 void UEnemyNavigatorComponent::SetSpeed(float Speed)
 {
-	if (OwnerCharacter)
-		OwnerCharacter->GetCharacterMovement()->MaxWalkSpeed = Speed;
+	// 속도는 몸의 보행 상태(걷기·달리기·전력질주)로 정해진다. 요청 속도에 가까운 쪽을 고른다.
+	if (UShooterAIDriver* Driver = GetDriver())
+		Driver->SetGait(Speed <= WalkSpeedMax ? EGait::Walk : Speed < SprintSpeedMin ? EGait::Run : EGait::Sprint);
 }
 
 bool UEnemyNavigatorComponent::FindCorridorDetour(const FVector& From, const FVector& To, FVector& OutDetour) const
@@ -101,7 +97,7 @@ bool UEnemyNavigatorComponent::FindCorridorDetour(const FVector& From, const FVe
 
 	TArray<FVector> Points;
 	if (const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(
-		GetWorld(), From, To, OwnerCharacter))
+		GetWorld(), From, To, OwnerEnemy))
 	{
 		if (Path->IsValid())
 			Points = Path->PathPoints;
@@ -131,28 +127,27 @@ void UEnemyNavigatorComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
-	if (!OwnerCharacter)
+	UShooterAIDriver* Driver = GetDriver();
+	if (!OwnerEnemy || !Driver)
 		return;
 
-	if (bMoving)
+	if (bMoving && !Driver->IsMoving())
 	{
-		AAIController* AI = GetAI();
-		if (!AI || AI->GetMoveStatus() == EPathFollowingStatus::Idle)
+		bMoving = false;
+		if (Driver->MoveFailed())
+			bFailed = true;
+		else if (bUsingDetour)
+			IssueMove();	// 우회 지점 도착 → 원래 목적지로
+	}
+	else if (bMoving && !bUsingDetour && bAvoidCameraCorridor && DetourCount < MaxDetoursPerMove)
+	{
+		RecheckTimer -= DeltaTime;
+		if (RecheckTimer <= 0.f)
 		{
-			bMoving = false;
-			if (bUsingDetour)
-				IssueMove();	// 우회 지점 도착 → 원래 목적지로
-		}
-		else if (!bUsingDetour && bAvoidCameraCorridor && DetourCount < MaxDetoursPerMove)
-		{
-			RecheckTimer -= DeltaTime;
-			if (RecheckTimer <= 0.f)
-			{
-				RecheckTimer = CorridorRecheckInterval;
-				FVector Detour;
-				if (FindCorridorDetour(OwnerCharacter->GetActorLocation(), Goal, Detour))
-					IssueMove();
-			}
+			RecheckTimer = CorridorRecheckInterval;
+			FVector Detour;
+			if (FindCorridorDetour(OwnerEnemy->GetActorLocation(), Goal, Detour))
+				IssueMove();
 		}
 	}
 
@@ -166,51 +161,49 @@ void UEnemyNavigatorComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 
 void UEnemyNavigatorComponent::UpdateRotation(float DeltaTime)
 {
+	UShooterAIDriver* Driver = GetDriver();
+	// 사격 중엔 무기 쪽이 조준점(오차 포함)을 정한다
+	if (OwnerEnemy->Weapon && OwnerEnemy->Weapon->IsTriggerHeld())
+		return;
 	if (bHasFocus)
 	{
-		FVector Dir = FocusLocation - OwnerCharacter->GetActorLocation();
-		Dir.Z = 0.f;
-		if (!Dir.IsNearlyZero())
-		{
-			OwnerCharacter->SetActorRotation(
-				FMath::RInterpTo(OwnerCharacter->GetActorRotation(), Dir.Rotation(), DeltaTime, TurnSpeed));
-		}
+		Driver->SetAimLocation(FocusLocation);
 	}
 	else if (bLookAround && !bMoving)
 	{
 		LookTime += DeltaTime;
 		const float Yaw = LookBaseYaw + FMath::Sin(LookTime * LookAroundSpeed) * LookAroundAngle;
-		OwnerCharacter->SetActorRotation(
-			FMath::RInterpTo(OwnerCharacter->GetActorRotation(), FRotator(0.f, Yaw, 0.f), DeltaTime, TurnSpeed * 0.5f));
+		FVector Eye, Dir;
+		OwnerEnemy->GetAimView(Eye, Dir);
+		Driver->SetAimLocation(Eye + FRotator(0.f, Yaw, 0.f).Vector() * 1000.f);
+	}
+	else
+	{
+		Driver->ClearAimLocation();
 	}
 }
 
 void UEnemyNavigatorComponent::SetFocus(const FVector& Location)
 {
 	FocusLocation = Location;
-	if (!bHasFocus && OwnerCharacter)
-		OwnerCharacter->GetCharacterMovement()->bOrientRotationToMovement = false;
 	bHasFocus = true;
 }
 
 void UEnemyNavigatorComponent::ClearFocus()
 {
-	if (bHasFocus && OwnerCharacter)
-		OwnerCharacter->GetCharacterMovement()->bOrientRotationToMovement = true;
 	bHasFocus = false;
 }
 
 bool UEnemyNavigatorComponent::IsFacing(const FVector& Location, float ToleranceDeg) const
 {
-	if (!OwnerCharacter)
+	if (!OwnerEnemy)
 		return false;
-
-	FVector Dir = Location - OwnerCharacter->GetActorLocation();
+	// 몸이 아니라 조준(컨트롤 회전) 방향 기준: 총이 그쪽을 보고 있나
+	FVector Dir = Location - OwnerEnemy->GetActorLocation();
 	Dir.Z = 0.f;
 	if (Dir.IsNearlyZero())
 		return true;
-
-	const float Delta = FRotator::NormalizeAxis(Dir.Rotation().Yaw - OwnerCharacter->GetActorRotation().Yaw);
+	const float Delta = FRotator::NormalizeAxis(Dir.Rotation().Yaw - OwnerEnemy->GetControlRotation().Yaw);
 	return FMath::Abs(Delta) <= ToleranceDeg;
 }
 
@@ -218,5 +211,5 @@ void UEnemyNavigatorComponent::StartLookAround()
 {
 	bLookAround = true;
 	LookTime = 0.f;
-	LookBaseYaw = OwnerCharacter ? OwnerCharacter->GetActorRotation().Yaw : 0.f;
+	LookBaseYaw = OwnerEnemy ? OwnerEnemy->GetControlRotation().Yaw : 0.f;
 }

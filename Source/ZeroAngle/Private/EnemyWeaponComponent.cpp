@@ -1,12 +1,13 @@
 ﻿#include "EnemyWeaponComponent.h"
 
-#include "DrawDebugHelpers.h"
+#include "Enemy.h"
 #include "EnemyAIUtils.h"
-#include "Components/SkeletalMeshComponent.h"
+#include "HitscanLibrary.h"
+#include "PlayerWeaponComponent.h"
+#include "ShooterAIDriver.h"
+#include "Weapon.h"
+#include "WeaponData.h"
 #include "Engine/World.h"
-#include "GameFramework/DamageType.h"
-#include "GameFramework/Pawn.h"
-#include "Kismet/GameplayStatics.h"
 
 UEnemyWeaponComponent::UEnemyWeaponComponent()
 {
@@ -16,8 +17,32 @@ UEnemyWeaponComponent::UEnemyWeaponComponent()
 void UEnemyWeaponComponent::BeginPlay()
 {
 	Super::BeginPlay();
-	Ammo = MagazineSize;
-	OwnerMesh = GetOwner()->FindComponentByClass<USkeletalMeshComponent>();
+	OwnerEnemy = Cast<AEnemy>(GetOwner());
+	if (UPlayerWeaponComponent* Body = GetBodyWeapon())
+		Body->OnShotFired.AddDynamic(this, &UEnemyWeaponComponent::HandleBodyShot);
+}
+
+void UEnemyWeaponComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UPlayerWeaponComponent* Body = GetBodyWeapon())
+		Body->OnShotFired.RemoveDynamic(this, &UEnemyWeaponComponent::HandleBodyShot);
+	Super::EndPlay(EndPlayReason);
+}
+
+UShooterAIDriver* UEnemyWeaponComponent::GetDriver() const
+{
+	return OwnerEnemy ? OwnerEnemy->Driver.Get() : nullptr;
+}
+
+UPlayerWeaponComponent* UEnemyWeaponComponent::GetBodyWeapon() const
+{
+	return OwnerEnemy ? OwnerEnemy->GetWeaponComp() : nullptr;
+}
+
+AWeapon* UEnemyWeaponComponent::GetGun() const
+{
+	const UPlayerWeaponComponent* Body = GetBodyWeapon();
+	return Body ? Body->GetCurrentWeapon() : nullptr;
 }
 
 void UEnemyWeaponComponent::SetTarget(AActor* NewTarget)
@@ -27,11 +52,14 @@ void UEnemyWeaponComponent::SetTarget(AActor* NewTarget)
 		Target = NewTarget;
 		SettleTimer = AimSettleTime;
 		LastClearShotCheck = -1.0;
+		bHasShotAim = false;
 	}
 }
 
 void UEnemyWeaponComponent::StartFiring(bool bInSuppressive)
 {
+	if (bSuppressive != bInSuppressive)
+		bHasShotAim = false;
 	bSuppressive = bInSuppressive;
 	if (bTriggerHeld)
 		return;
@@ -45,6 +73,19 @@ void UEnemyWeaponComponent::StopFiring()
 {
 	bTriggerHeld = false;
 	ShotsLeftInBurst = 0;
+	bHasShotAim = false;
+	PendingShotTime = -1.f;
+}
+
+void UEnemyWeaponComponent::StopAll()
+{
+	StopFiring();
+	InterruptTimer = 0.f;
+	if (UShooterAIDriver* Driver = GetDriver())
+		Driver->SetAiming(false);
+	bAimRequested = false;
+	if (UPlayerWeaponComponent* Body = GetBodyWeapon())
+		Body->StopFire();
 }
 
 void UEnemyWeaponComponent::Interrupt(float Duration)
@@ -53,6 +94,33 @@ void UEnemyWeaponComponent::Interrupt(float Duration)
 	ShotsLeftInBurst = 0;
 	SettleTimer = AimSettleTime;	// 다시 조준해야 함
 	Bloom = FMath::Min(Bloom + SpreadPerShot * 2.f, MaxSpread);
+	bHasShotAim = false;
+	PendingShotTime = -1.f;
+}
+
+bool UEnemyWeaponComponent::IsReloading() const
+{
+	const UPlayerWeaponComponent* Body = GetBodyWeapon();
+	return Body && Body->IsReloading();
+}
+
+void UEnemyWeaponComponent::TickReload(float DeltaTime)
+{
+	const bool bReloading = IsReloading();
+	if (bReloading && !bWasReloading)
+		OnReloadStarted.Broadcast();
+	bWasReloading = bReloading;
+	if (bReloading)
+		return;
+
+	const AWeapon* Gun = GetGun();
+	const UWeaponData* Data = Gun ? Gun->GetData() : nullptr;
+	UShooterAIDriver* Driver = GetDriver();
+	if (!Data || !Driver)
+		return;
+	// 빈 탄창이면 바로, 쏘지 않을 때 탄이 적으면 미리 장전한다 (엄폐 전환 중엔 무기 쪽이 거절 → 다음 틱에 다시)
+	if (Gun->AmmoInMag <= 0 || (!bTriggerHeld && Gun->AmmoInMag < Data->MagazineSize * ReloadBelowRatio))
+		Driver->Reload();
 }
 
 void UEnemyWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
@@ -60,23 +128,14 @@ void UEnemyWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
+	UShooterAIDriver* Driver = GetDriver();
+	if (!Driver)
+		return;
+
 	Bloom = FMath::Max(0.f, Bloom - SpreadRecoveryRate * DeltaTime);
 	SettleTimer = FMath::Max(0.f, SettleTimer - DeltaTime);
 
-	if (ReloadTimer > 0.f)
-	{
-		ReloadTimer -= DeltaTime;
-		if (ReloadTimer <= 0.f)
-			Ammo = MagazineSize;
-		return;
-	}
-
-	// 쏘지 않을 때 탄이 적으면 미리 재장전
-	if (!bTriggerHeld && Ammo < MagazineSize * 0.3f)
-	{
-		StartReload();
-		return;
-	}
+	TickReload(DeltaTime);
 
 	if (InterruptTimer > 0.f)
 	{
@@ -85,41 +144,86 @@ void UEnemyWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	}
 
 	if (!bTriggerHeld || !Target.IsValid())
+	{
+		// 점사 사이·잠깐 못 쏘는 동안 팔을 접었다 폈다 하지 않게 조금 기다렸다 조준을 푼다
+		// 내가 켠 조준만 푼다 (엄폐 내밀기 등 다른 쪽이 켠 조준은 건드리지 않는다)
+		if (bAimRequested)
+		{
+			AimReleaseTimer += DeltaTime;
+			if (AimReleaseTimer >= AimHoldTime)
+			{
+				Driver->SetAiming(false);
+				bAimRequested = false;
+			}
+		}
+		return;
+	}
+	AimReleaseTimer = 0.f;
+	Driver->SetAiming(true);
+	bAimRequested = true;
+
+	if (!bHasShotAim)
+	{
+		ShotAimOffset = PickAimPoint() - GetTargetCenter(Target.Get());
+		bHasShotAim = true;
+	}
+	Driver->SetAimLocation(GetTargetCenter(Target.Get()) + ShotAimOffset);
+
+	if (IsReloading())
+		return;
+	const AWeapon* Gun = GetGun();
+	if (!Gun || Gun->AmmoInMag <= 0)
 		return;
 
 	ShotTimer -= DeltaTime;
 	if (ShotTimer > 0.f)
 		return;
 
-	if (Ammo <= 0)
+	// 당긴 한 발이 무기 쪽에서 대기 중(팔 뻗기·몸 돌리기)이면 기다린다. 너무 오래면 다시 당긴다.
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (PendingShotTime >= 0.f)
 	{
-		StartReload();
-		return;
+		if (Now - PendingShotTime < 0.3f)
+			return;
+		PendingShotTime = -1.f;
 	}
+
+	// 점사 첫 발만 조준이 맞기를 기다린다 (이어지는 발은 반동이 있어도 그대로 쏜다)
+	const bool bBurstStart = ShotsLeftInBurst <= 0;
+	if ((bBurstStart && !Driver->IsAimSettled(FireAimTolerance)) || !HasClearShot())
+		return;
 
 	if (ShotsLeftInBurst <= 0)
 		ShotsLeftInBurst = FMath::RandRange(BurstMin, BurstMax);
 
-	FireShot();
-	--Ammo;
+	PendingShotTime = Now;
+	Driver->PullTrigger();
+}
+
+void UEnemyWeaponComponent::HandleBodyShot(const FHitscanResult& Result)
+{
+	PendingShotTime = -1.f;
+	Bloom = FMath::Min(Bloom + SpreadPerShot, MaxSpread);
+	++ShotCount;
 	--ShotsLeftInBurst;
 
 	if (ShotsLeftInBurst > 0)
 	{
-		ShotTimer = TimeBetweenShots;
+		// 점사 안에서는 조준점을 그대로 두고(공용 무기가 발마다 퍼짐을 더한다) 무기 연사 간격보다 빨리 당기지 않는다
+		const AWeapon* Gun = GetGun();
+		const float Rpm = Gun && Gun->GetData() ? Gun->GetData()->RoundsPerMinute : 0.f;
+		ShotTimer = FMath::Max(TimeBetweenShots, Rpm > 0.f ? 60.f / Rpm + 0.02f : 0.f);
 	}
 	else
 	{
+		bHasShotAim = false;	// 다음 점사는 새 조준점(오차)으로
+		ShotsLeftInBurst = 0;
 		const float Mult = bSuppressive ? SuppressiveIntervalMultiplier : 1.f;
 		ShotTimer = FMath::FRandRange(BurstIntervalMin, BurstIntervalMax) * Mult;
 	}
-}
 
-void UEnemyWeaponComponent::StartReload()
-{
-	ReloadTimer = ReloadTime;
-	ShotsLeftInBurst = 0;
-	OnReloadStarted.Broadcast();
+	const FVector Impact = Result.bHit ? FVector(Result.Hit.ImpactPoint) : Result.TraceEnd;
+	OnShotFired.Broadcast(GetMuzzleLocation(), Impact, Result.bHit);
 }
 
 float UEnemyWeaponComponent::GetCurrentSpread() const
@@ -138,9 +242,8 @@ float UEnemyWeaponComponent::GetCurrentSpread() const
 
 FVector UEnemyWeaponComponent::GetMuzzleLocation() const
 {
-	if (OwnerMesh && OwnerMesh->DoesSocketExist(MuzzleSocketName))
-		return OwnerMesh->GetSocketLocation(MuzzleSocketName);
-
+	if (const AWeapon* Gun = GetGun())
+		return Gun->GetMuzzleTransform().GetLocation();
 	const APawn* Pawn = Cast<APawn>(GetOwner());
 	const FVector Base = Pawn ? Pawn->GetPawnViewLocation() : GetOwner()->GetActorLocation();
 	return Base + GetOwner()->GetActorForwardVector() * 60.f;
@@ -152,55 +255,31 @@ FVector UEnemyWeaponComponent::GetTargetCenter(const AActor* TargetActor) const
 	return TargetActor->GetActorLocation() + FVector(0.f, 0.f, TargetActor->GetSimpleCollisionHalfHeight() * 0.3f);
 }
 
-FVector UEnemyWeaponComponent::ComputeAimPoint(const FVector& Muzzle) const
+FVector UEnemyWeaponComponent::PickAimPoint() const
 {
 	const AActor* TargetActor = Target.Get();
 	FVector Aim = GetTargetCenter(TargetActor);
 
+	FVector Eye, Dir;
+	if (OwnerEnemy)
+		OwnerEnemy->GetAimView(Eye, Dir);
+	else
+		Eye = GetOwner()->GetActorLocation();
+
 	if (bSuppressive)
 	{
 		// 견제 사격: 옆/위로 일부러 빗나감 (위협만 줌)
-		const FVector Dir = (Aim - Muzzle).GetSafeNormal();
-		const FVector Right = FVector::CrossProduct(Dir, FVector::UpVector).GetSafeNormal();
+		const FVector ToAim = (Aim - Eye).GetSafeNormal();
+		const FVector Right = FVector::CrossProduct(ToAim, FVector::UpVector).GetSafeNormal();
 		const float Side = FMath::RandBool() ? 1.f : -1.f;
 		Aim += Right * Side * SuppressiveMissOffset * FMath::FRandRange(0.7f, 1.3f);
 		Aim.Z += FMath::FRandRange(-40.f, 80.f);
 	}
-	return Aim;
-}
 
-void UEnemyWeaponComponent::FireShot()
-{
-	AActor* OwnerActor = GetOwner();
-	if (!OwnerActor || !Target.IsValid())
-		return;
-
-	const FVector Start = GetMuzzleLocation();
-	const FVector AimDir = (ComputeAimPoint(Start) - Start).GetSafeNormal();
-	const FVector ShotDir = FMath::VRandCone(AimDir, FMath::DegreesToRadians(GetCurrentSpread()));
-	const FVector End = Start + ShotDir * Range;
-
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(EnemyShot), true, OwnerActor);
-	FHitResult Hit;
-	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, TraceChannel, Params);
-
-	if (bHit && Hit.GetActor() && !EnemyAI::IsEnemyAI(Hit.GetActor()))
-	{
-		const APawn* Pawn = Cast<APawn>(OwnerActor);
-		UGameplayStatics::ApplyPointDamage(Hit.GetActor(), Damage, ShotDir, Hit,
-		                                   Pawn ? Pawn->GetController() : nullptr, OwnerActor,
-		                                   DamageType ? DamageType : TSubclassOf<UDamageType>(UDamageType::StaticClass()));
-	}
-
-	Bloom = FMath::Min(Bloom + SpreadPerShot, MaxSpread);
-
-	const FVector Impact = bHit ? Hit.ImpactPoint : End;
-	OnShotFired.Broadcast(Start, Impact, bHit);
-
-#if ENABLE_DRAW_DEBUG
-	if (EnemyAI::IsDebugEnabled())
-		DrawDebugLine(GetWorld(), Start, Impact, bSuppressive ? FColor::Yellow : FColor::Red, false, 0.2f, 0, 0.8f);
-#endif
+	// 조준 오차: 눈에서 조준점까지 방향을 원뿔 안에서 흔든다 (공용 무기의 퍼짐은 그 위에 더해진다)
+	const float Dist = FVector::Dist(Eye, Aim);
+	const FVector ErrDir = FMath::VRandCone((Aim - Eye).GetSafeNormal(), FMath::DegreesToRadians(GetCurrentSpread()));
+	return Eye + ErrDir * Dist;
 }
 
 bool UEnemyWeaponComponent::HasClearShot()
@@ -216,6 +295,8 @@ bool UEnemyWeaponComponent::HasClearShot()
 
 	const FVector Start = GetMuzzleLocation();
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(EnemyClearShot), false, GetOwner());
+	if (const AWeapon* Gun = GetGun())
+		Params.AddIgnoredActor(Gun);
 	FHitResult Hit;
 
 	if (!GetWorld()->LineTraceSingleByChannel(Hit, Start, GetTargetCenter(TargetActor), TraceChannel, Params) ||

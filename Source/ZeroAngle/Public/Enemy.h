@@ -33,6 +33,13 @@ public:
 	// 적은 카메라가 없다: 머리에서 컨트롤 회전(AI가 보는 방향) 쪽으로 본다
 	virtual void GetAimView(FVector& OutLoc, FVector& OutDir) const override;
 
+	// 죽을 때 몸 정리: 엄폐 해제(전환 클립 포함), 사격 중지·장전 취소, 조종 멈춤, 메시 래그돌, 캡슐 충돌 끔
+	void OnDied();
+
+	// 죽을 때 메시에 물리 에셋이 없으면 이걸 넣어 래그돌로 만든다 (마네킹 메시는 물리 에셋이 비어 있다)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "AI")
+	TObjectPtr<class UPhysicsAsset> RagdollPhysicsAsset;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
 	TObjectPtr<UEnemyFSM> FSM;
 

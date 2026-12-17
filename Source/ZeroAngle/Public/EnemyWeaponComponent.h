@@ -5,13 +5,17 @@
 #include "Engine/EngineTypes.h"
 #include "EnemyWeaponComponent.generated.h"
 
-class UDamageType;
-class USkeletalMeshComponent;
+class AEnemy;
+class AWeapon;
+class UPlayerWeaponComponent;
+class UShooterAIDriver;
+struct FHitscanResult;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnEnemyShotFired, FVector, MuzzleLocation, FVector, ImpactLocation, bool, bHitSomething);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnEnemyReloadStarted);
 
-/** 총: 점사, 탄 퍼짐, 조준 안정화, 재장전, 아군 오사 방지 */
+/** 사격 결정만 한다: 반응 시간·점사·조준 오차(퍼짐)·견제 빗나감·아군 오사 방지로 조준점과 쏠 때를 정해
+ *  드라이버(UShooterAIDriver)로 플레이어와 같은 공용 무기(UPlayerWeaponComponent)를 쏘고 장전한다. */
 UCLASS(ClassGroup=(AI), meta=(BlueprintSpawnableComponent))
 class ZEROANGLE_API UEnemyWeaponComponent : public UActorComponent
 {
@@ -20,17 +24,7 @@ class ZEROANGLE_API UEnemyWeaponComponent : public UActorComponent
 public:
 	UEnemyWeaponComponent();
 
-	// ---------- 데미지 ----------
-	UPROPERTY(EditAnywhere, Category = "Weapon|Damage")
-	float Damage = 10.f;
-
-	UPROPERTY(EditAnywhere, Category = "Weapon|Damage")
-	float Range = 5000.f;
-
-	UPROPERTY(EditAnywhere, Category = "Weapon|Damage")
-	TSubclassOf<UDamageType> DamageType;
-
-	UPROPERTY(EditAnywhere, Category = "Weapon|Damage")
+	UPROPERTY(EditAnywhere, Category = "Weapon")
 	TEnumAsByte<ECollisionChannel> TraceChannel = ECC_Visibility;
 
 	// ---------- 발사 ----------
@@ -40,6 +34,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Weapon|Fire")
 	int32 BurstMax = 4;
 
+	/** 점사 안 발 사이 간격 (공용 무기의 연사 속도보다 빠르면 무기 쪽이 정한다) */
 	UPROPERTY(EditAnywhere, Category = "Weapon|Fire")
 	float TimeBetweenShots = 0.12f;
 
@@ -60,20 +55,26 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Weapon|Fire")
 	float ReactionTimeMax = 0.5f;
 
+	/** 쏘지 않을 때 탄창이 이 비율 아래면 미리 장전 */
 	UPROPERTY(EditAnywhere, Category = "Weapon|Fire")
-	int32 MagazineSize = 30;
+	float ReloadBelowRatio = 0.3f;
 
+	/** 조준점 방향에서 이 각도(도) 안에 들어와야 방아쇠를 당긴다 */
 	UPROPERTY(EditAnywhere, Category = "Weapon|Fire")
-	float ReloadTime = 2.2f;
+	float FireAimTolerance = 2.f;
 
-	// ---------- 탄 퍼짐 (원뿔 반각, 도) ----------
+	/** 사격을 멈춘 뒤 이 시간 동안 다시 쏘지 않으면 조준(팔 뻗기)을 푼다 */
+	UPROPERTY(EditAnywhere, Category = "Weapon|Fire")
+	float AimHoldTime = 1.2f;
+
+	// ---------- 조준 오차 (원뿔 반각, 도) ----------
 	UPROPERTY(EditAnywhere, Category = "Weapon|Spread")
 	float BaseSpread = 1.5f;
 
 	UPROPERTY(EditAnywhere, Category = "Weapon|Spread")
 	float MaxSpread = 12.f;
 
-	/** 한 발 쏠 때마다 늘어나는 퍼짐 (반동) */
+	/** 한 발 쏠 때마다 늘어나는 오차 (반동) */
 	UPROPERTY(EditAnywhere, Category = "Weapon|Spread")
 	float SpreadPerShot = 0.5f;
 
@@ -83,7 +84,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Weapon|Spread")
 	float MovingSpreadMultiplier = 1.7f;
 
-	/** 조준 직후 첫 발 퍼짐 배율 → AimSettleTime 동안 1까지 줄어듦 */
+	/** 조준 직후 첫 발 오차 배율 → AimSettleTime 동안 1까지 줄어듦 */
 	UPROPERTY(EditAnywhere, Category = "Weapon|Spread")
 	float FirstShotSpreadMultiplier = 3.f;
 
@@ -94,9 +95,6 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Weapon|Spread")
 	float SuppressiveMissOffset = 180.f;
 
-	UPROPERTY(EditAnywhere, Category = "Weapon")
-	FName MuzzleSocketName = TEXT("Muzzle");
-
 	UPROPERTY(BlueprintAssignable, Category = "Weapon")
 	FOnEnemyShotFired OnShotFired;
 
@@ -106,9 +104,13 @@ public:
 	void SetTarget(AActor* NewTarget);
 	void StartFiring(bool bInSuppressive);
 	void StopFiring();
+	bool IsTriggerHeld() const { return bTriggerHeld; }
 
 	/** 피격 등으로 사격 중단 + 조준 다시 */
 	void Interrupt(float Duration);
+
+	/** 사격을 멈추고 조준도 바로 푼다 (경직·사망) */
+	void StopAll();
 
 	void SetExternalSpreadMultiplier(float Multiplier) { ExternalSpreadMultiplier = FMath::Max(0.1f, Multiplier); }
 
@@ -119,35 +121,54 @@ public:
 	float GetCurrentSpread() const;
 
 	UFUNCTION(BlueprintPure, Category = "Weapon")
-	bool IsReloading() const { return ReloadTimer > 0.f; }
+	bool IsReloading() const;
+
+	// 지금까지 쏜 발 수 (테스트·디버그용)
+	int32 GetShotCount() const { return ShotCount; }
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
 	                           FActorComponentTickFunction* ThisTickFunction) override;
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
-	void FireShot();
-	void StartReload();
+	UShooterAIDriver* GetDriver() const;
+	UPlayerWeaponComponent* GetBodyWeapon() const;
+	AWeapon* GetGun() const;
 	FVector GetMuzzleLocation() const;
 	FVector GetTargetCenter(const AActor* TargetActor) const;
-	FVector ComputeAimPoint(const FVector& Muzzle) const;
+	/** 이번 발의 조준점: 목표 가슴 + 견제 빗나감 + 오차 원뿔 */
+	FVector PickAimPoint() const;
+	void TickReload(float DeltaTime);
+
+	UFUNCTION()
+	void HandleBodyShot(const FHitscanResult& Result);
 
 	UPROPERTY()
-	TObjectPtr<USkeletalMeshComponent> OwnerMesh;
+	TObjectPtr<AEnemy> OwnerEnemy;
 
 	TWeakObjectPtr<AActor> Target;
 	bool bTriggerHeld = false;
+	int32 ShotCount = 0;
 	bool bSuppressive = false;
-	int32 Ammo = 0;
 	int32 ShotsLeftInBurst = 0;
 	float ShotTimer = 0.f;
-	float ReloadTimer = 0.f;
 	float InterruptTimer = 0.f;
 	float SettleTimer = 0.f;
 	float Bloom = 0.f;
 	float ExternalSpreadMultiplier = 1.f;
+	float AimReleaseTimer = 0.f;
+	// 조준을 이 컴포넌트가 켰는지 (켠 것만 푼다)
+	bool bAimRequested = false;
+	bool bWasReloading = false;
+
+	// 이번 발의 조준점 (오차 포함). 쏘고 나면 다시 고른다.
+	bool bHasShotAim = false;
+	FVector ShotAimOffset = FVector::ZeroVector;	// 목표 기준 상대 위치 (목표가 움직여도 따라간다)
+	// 방아쇠를 당겼고 아직 발사(공용 무기 OnShotFired)를 못 봤다
+	float PendingShotTime = -1.f;
 
 	double LastClearShotCheck = -1.0;
 	bool bCachedClearShot = false;

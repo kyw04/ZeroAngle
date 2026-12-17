@@ -216,6 +216,16 @@ void UShooterAIDriver::FeedMove(const FVector& WorldDir)
 		if (Cover->HandleMoveInput(CamForward * Keys.X + CamRight * Keys.Y, Keys, CamForward, CamRight))
 			return;
 	}
+	// 길을 가다 벽에 비스듬히 막히면 몸은 입력을 버린다(사람은 스틱을 틀어 벽을 따라 미끄러진다): 벽을 따라가는 방향으로 바꿔 넣는다.
+	// 엄폐하려고 일부러 벽 쪽으로 미는 중(bCoverPending)이면 그대로 민다.
+	FVector WallN;
+	if (!bCoverPending && Move->IsPushingIntoWall(Dir, &WallN))
+	{
+		const FVector N = WallN.GetSafeNormal2D();
+		const FVector Slide = (Dir - N * FVector::DotProduct(Dir, N)).GetSafeNormal2D();
+		if (!Slide.IsNearlyZero() && !Move->IsPushingIntoWall(Slide))
+			Dir = Slide;
+	}
 	const FVector2D Input = FShooterAIMath::WorldDirToInput(Dir, Me->GetControlRotation().Yaw);
 	if (!Input.IsNearlyZero())
 		Move->MoveByInput(Input);
@@ -317,6 +327,10 @@ void UShooterAIDriver::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 		else
 			Me->UnCrouch();
 	}
+
+	// 길을 가다 벽에 스쳐 저절로 붙지 않게: 엄폐 명령(EnterCoverAt)을 처리하는 동안만 자동 붙기를 켠다
+	if (UPlayerCoverComponent* Cover = Me->GetCoverComp())
+		Cover->bAutoAttach = bCoverPending;
 
 	TickMove(DeltaTime);
 	TickCover(DeltaTime);

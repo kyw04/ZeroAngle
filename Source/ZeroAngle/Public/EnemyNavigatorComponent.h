@@ -4,10 +4,10 @@
 #include "Components/ActorComponent.h"
 #include "EnemyNavigatorComponent.generated.h"
 
-class AAIController;
-class ACharacter;
+class AEnemy;
+class UShooterAIDriver;
 
-/** 이동/회전 담당. 카메라 통로를 가로지르는 경로는 우회 */
+/** 이동/바라보기 담당. 몸은 UShooterAIDriver를 통해 플레이어와 같은 입력으로 움직인다. 카메라 통로를 가로지르는 경로는 우회 */
 UCLASS(ClassGroup=(AI), meta=(BlueprintSpawnableComponent))
 class ZEROANGLE_API UEnemyNavigatorComponent : public UActorComponent
 {
@@ -16,8 +16,12 @@ class ZEROANGLE_API UEnemyNavigatorComponent : public UActorComponent
 public:
 	UEnemyNavigatorComponent();
 
+	/** SetSpeed가 이 속도 이하면 걷기, SprintSpeedMin 미만이면 달리기, 그 이상이면 전력질주 */
 	UPROPERTY(EditAnywhere, Category = "Navigation")
-	float TurnSpeed = 8.f;
+	float WalkSpeedMax = 250.f;
+
+	UPROPERTY(EditAnywhere, Category = "Navigation")
+	float SprintSpeedMin = 500.f;
 
 	UPROPERTY(EditAnywhere, Category = "Navigation|LookAround")
 	float LookAroundAngle = 60.f;
@@ -47,7 +51,7 @@ public:
 	bool HasArrived() const { return bRequested && !bMoving && !bFailed && !bUsingDetour; }
 	bool MoveFailed() const { return bRequested && bFailed; }
 
-	/** 이동 방향과 상관없이 Location 을 바라봄 (교전 중 옆걸음 등) */
+	/** 이동 방향과 상관없이 Location 을 바라봄 (조준점 = 머리·총이 보는 곳) */
 	void SetFocus(const FVector& Location);
 	void ClearFocus();
 	bool IsFacing(const FVector& Location, float ToleranceDeg) const;
@@ -62,13 +66,13 @@ protected:
 	virtual void BeginPlay() override;
 
 private:
-	AAIController* GetAI() const;
+	UShooterAIDriver* GetDriver() const;
 	void IssueMove();
 	bool FindCorridorDetour(const FVector& From, const FVector& To, FVector& OutDetour) const;
 	void UpdateRotation(float DeltaTime);
 
 	UPROPERTY()
-	TObjectPtr<ACharacter> OwnerCharacter;
+	TObjectPtr<AEnemy> OwnerEnemy;
 
 	FVector Goal = FVector::ZeroVector;
 	FVector DetourPoint = FVector::ZeroVector;

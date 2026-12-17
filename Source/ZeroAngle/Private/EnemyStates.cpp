@@ -1,6 +1,7 @@
 ﻿#include "EnemyStates.h"
 
 #include "AttackTokenSubsystem.h"
+#include "Enemy.h"
 #include "CameraCorridorSubsystem.h"
 #include "EnemyAIUtils.h"
 #include "EnemyAwarenessComponent.h"
@@ -429,7 +430,7 @@ void FCombatState::UpdateFiring(UEnemyFSM& FSM, const FVector& TargetLocation)
 void FStaggerState::Enter(UEnemyFSM& FSM)
 {
 	FSM.GetNavigator()->StopMove();
-	FSM.GetWeapon()->StopFiring();
+	FSM.GetWeapon()->StopAll();	// 경직 중엔 조준(팔 뻗기)도 푼다
 }
 
 void FStaggerState::Tick(UEnemyFSM& FSM, float DeltaTime)
@@ -448,7 +449,7 @@ void FDeadState::Enter(UEnemyFSM& FSM)
 
 	FSM.GetNavigator()->StopMove();
 	FSM.GetNavigator()->ClearFocus();
-	FSM.GetWeapon()->StopFiring();
+	FSM.GetWeapon()->StopAll();
 	FSM.GetWeapon()->SetComponentTickEnabled(false);
 	FSM.GetPerception()->SetPerceptionEnabled(false);
 	FSM.GetCombatPosition()->ReleaseReservation();
@@ -456,9 +457,10 @@ void FDeadState::Enter(UEnemyFSM& FSM)
 	if (UAttackTokenSubsystem* Tokens = FSM.GetTokens())
 		Tokens->ReleaseAll(&FSM);
 
-	if (UCharacterMovementComponent* Movement = OwnerActor->FindComponentByClass<UCharacterMovementComponent>())
+	// 몸 정리(엄폐 해제·장전 취소·래그돌·캡슐 충돌 끔)는 몸 쪽이 한다
+	if (AEnemy* Enemy = Cast<AEnemy>(OwnerActor))
+		Enemy->OnDied();
+	else if (UCharacterMovementComponent* Movement = OwnerActor->FindComponentByClass<UCharacterMovementComponent>())
 		Movement->DisableMovement();
-
-	OwnerActor->SetActorEnableCollision(false);
 	OwnerActor->SetLifeSpan(FSM.DeadLifeSpan);
 }

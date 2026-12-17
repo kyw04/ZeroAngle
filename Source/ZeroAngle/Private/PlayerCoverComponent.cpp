@@ -179,7 +179,7 @@ void UPlayerCoverComponent::DrawDebug(const FCoverInfo& Shown, bool bValid) cons
 
 void UPlayerCoverComponent::NotifyPushingIntoWall(const FVector& MoveDir, const FVector& WallNormal)
 {
-	if (bInCover || !Me)
+	if (bInCover || !Me || !bAutoAttach)
 		return;
 	const uint64 Frame = GFrameCounter;
 	if (LastPushFrame == Frame)
@@ -903,7 +903,7 @@ void UPlayerCoverComponent::UpdateApproach()
 	ApproachAlphaNow = 1.f;
 	const bool bHasInput = LastInputFrame + 1 >= GFrameCounter && !LastInputDir.IsNearlyZero();
 	const UCharacterMovementComponent* CharMove = Me->GetCharacterMovement();
-	if (!bHasInput || CharMove->IsFalling())
+	if (!bHasInput || CharMove->IsFalling() || !bAutoAttach)
 		return;
 	const UPlayerMoveComponent* Move = Me->GetMoveComp();
 	const bool bAiming = Move && Move->IsAiming();
