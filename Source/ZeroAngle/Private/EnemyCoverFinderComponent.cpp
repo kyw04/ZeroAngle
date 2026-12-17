@@ -122,7 +122,23 @@ float UEnemyCoverFinderComponent::FindEdgeDistance(const FVector& Stand, const F
 	return -1.f;
 }
 
-bool UEnemyCoverFinderComponent::BuildSpot(const FVector& Origin, const AActor* Target, const FVector& TargetEye, FEnemyCoverSpot& Out, FCoverSearchStats& Stats) const
+const UPrimitiveComponent* UEnemyCoverFinderComponent::FindTargetCoverWall(const AActor* Target) const
+{
+	const ATPSPlayer* Body = Cast<ATPSPlayer>(Target);
+	const UPlayerCoverComponent* TargetCover = Body ? Body->GetCoverComp() : nullptr;
+	if (!TargetCover || !TargetCover->IsInCover())
+		return nullptr;
+	// 목표 허리에서 붙은 벽 쪽(법선 반대)으로 찔러 벽 부품을 얻는다
+	const FCoverInfo& Info = TargetCover->GetCoverInfo();
+	const FVector From(Target->GetActorLocation().X, Target->GetActorLocation().Y, Info.WallPoint.Z);
+	const FVector To = From - Info.WallNormal.GetSafeNormal2D() * 200.f;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(EnemyCoverTargetWall), false, Target);
+	Params.AddIgnoredActor(OwnerEnemy);
+	FHitResult Hit;
+	return GetWorld()->LineTraceSingleByChannel(Hit, From, To, ECC_Visibility, Params) ? Hit.GetComponent() : nullptr;
+}
+
+bool UEnemyCoverFinderComponent::BuildSpot(const FVector& Origin, const AActor* Target, const FVector& TargetEye, const UPrimitiveComponent* TargetWall, FEnemyCoverSpot& Out, FCoverSearchStats& Stats) const
 {
 	UPlayerCoverComponent* Cover = OwnerEnemy->GetCoverComp();
 	const FVector AwayDir = (Origin - Target->GetActorLocation()).GetSafeNormal2D();
@@ -138,6 +154,13 @@ bool UEnemyCoverFinderComponent::BuildSpot(const FVector& Origin, const AActor* 
 		if (!GetWorld()->LineTraceSingleByChannel(Hit, Waist, Waist - AwayDir * WallSeekDistance, ECC_Visibility, Params)
 			|| FMath::Abs(Hit.ImpactNormal.Z) > 0.3f)
 			return false;
+		// 플레이어가 붙어 있는 벽에는 붙지 않는다 (벽 하나를 사이에 두고 마주 붙음)
+		if (TargetWall && Hit.GetComponent() == TargetWall
+			&& FVector::Dist2D(Hit.ImpactPoint, Target->GetActorLocation()) < TargetWallExcludeRadius)
+		{
+			++Stats.TargetWall;
+			return false;
+		}
 		const FVector N = Hit.ImpactNormal.GetSafeNormal2D();
 		Probe = Hit.ImpactPoint + N * (Radius + Cover->WallGap);
 		Probe.Z = Origin.Z;
@@ -261,6 +284,7 @@ bool UEnemyCoverFinderComponent::FindCover(const AActor* Target, FEnemyCoverSpot
 	const float HalfH = StandHalfHeight;
 	const FVector TargetEye = GetTargetEye(Target);
 	const FVector TargetLoc = Target->GetActorLocation();
+	const UPrimitiveComponent* TargetWall = FindTargetCoverWall(Target);
 
 	float BandMin = 500.f, BandMax = 1100.f;
 	if (const UEnemyCombatPositionComponent* Pos = OwnerEnemy->CombatPosition)
@@ -298,7 +322,7 @@ bool UEnemyCoverFinderComponent::FindCover(const AActor* Target, FEnemyCoverSpot
 	{
 		const FVector Origin(P.X, P.Y, P.Z + HalfH);
 		FEnemyCoverSpot Spot;
-		if (!BuildSpot(Origin, Target, TargetEye, Spot, LastStats))
+		if (!BuildSpot(Origin, Target, TargetEye, TargetWall, Spot, LastStats))
 		{
 			if (bDebug)
 				DrawDebugPoint(World, Origin, 6.f, FColor::Red, false, 3.f);

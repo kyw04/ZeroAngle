@@ -48,6 +48,7 @@ struct FCoverSearchStats
 	int32 NotHidden = 0;	// 숨은 머리가 목표에게 보임
 	int32 NoPeek = 0;		// 내밀어도 목표가 안 보임
 	int32 Reserved = 0;		// 다른 적이 예약함
+	int32 TargetWall = 0;	// 목표가 붙어 있는 벽
 	int32 Candidates = 0;	// 다 통과
 };
 
@@ -132,13 +133,20 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Cover")
 	float DedupeDistance = 60.f;
 
+	// 목표(플레이어)가 엄폐로 붙어 있는 벽은 이 반경 안에서 쓰지 않는다 (벽 하나를 사이에 두고 마주 붙지 않게).
+	// 레벨 벽이 큰 메시 하나로 합쳐져 있어도 먼 곳까지 막지 않게 반경을 둔다.
+	UPROPERTY(EditAnywhere, Category = "Cover")
+	float TargetWallExcludeRadius = 600.f;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	// 서는 자리 하나를 만들고 검사한다. 통과하면 Out을 채우고 true.
-	bool BuildSpot(const FVector& Origin, const AActor* Target, const FVector& TargetEye, FEnemyCoverSpot& Out, FCoverSearchStats& Stats) const;
+	bool BuildSpot(const FVector& Origin, const AActor* Target, const FVector& TargetEye, const UPrimitiveComponent* TargetWall, FEnemyCoverSpot& Out, FCoverSearchStats& Stats) const;
+	// 목표가 엄폐 중이면 붙어 있는 벽 부품 (아니면 null)
+	const UPrimitiveComponent* FindTargetCoverWall(const AActor* Target) const;
 	// 높은 엄폐 끝까지의 거리 (Sign 방향, 못 찾으면 -1)
 	float FindEdgeDistance(const FVector& Stand, const FVector& WallNormal, float Sign) const;
 	bool IsBlocked(const FVector& From, const FVector& To, const AActor* Target) const;

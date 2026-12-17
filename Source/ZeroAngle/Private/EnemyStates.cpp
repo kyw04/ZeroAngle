@@ -413,9 +413,9 @@ bool FCombatState::TryTakeCover(UEnemyFSM& FSM, AActor* Target)
 	}
 	{
 		const FCoverSearchStats& St = Finder->GetLastStats();
-		UE_LOG(LogTemp, Log, TEXT("[%s] 엄폐 고름(목표 %s 눈 %s): 서는곳=%s 벽점=%s 법선=%s 높음=%d 점수=%.0f | 샘플=%d 벽=%d 끝없음=%d 끝가까움=%d 실패=%d 안숨김=%d 안보임=%d 후보=%d"),
+		UE_LOG(LogTemp, Log, TEXT("[%s] 엄폐 고름(목표 %s 눈 %s): 서는곳=%s 벽점=%s 법선=%s 높음=%d 점수=%.0f | 샘플=%d 벽=%d 끝없음=%d 끝가까움=%d 실패=%d 안숨김=%d 안보임=%d 목표벽=%d 후보=%d"),
 			*FSM.GetOwner()->GetName(), *GetNameSafe(Target), *Target->GetActorLocation().ToCompactString(), *NewSpot.StandPoint.ToCompactString(), *NewSpot.Info.WallPoint.ToCompactString(), *NewSpot.Info.WallNormal.ToCompactString(),
-			NewSpot.bHigh ? 1 : 0, NewSpot.Score, St.Samples, St.Walls, St.NoEdge, St.NearEnd, St.Failed, St.NotHidden, St.NoPeek, St.Candidates);
+			NewSpot.bHigh ? 1 : 0, NewSpot.Score, St.Samples, St.Walls, St.NoEdge, St.NearEnd, St.Failed, St.NotHidden, St.NoPeek, St.TargetWall, St.Candidates);
 	}
 	Spot = NewSpot;
 	bHasSpot = true;
