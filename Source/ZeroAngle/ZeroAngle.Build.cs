@@ -28,7 +28,7 @@ public class ZeroAngle : ModuleRules
 			"GameplayTasks"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "AssetRegistry", "AnimationCore" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "AssetRegistry", "AnimationCore", "RHI", "RenderCore" });
 
 		// Uncomment if you are using Slate UI
 		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });

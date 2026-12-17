@@ -5,6 +5,7 @@
 // za.TestEnemyCombat <0 열린 곳 교전|1 순찰 중 발견|2 엄폐·장전 중 사망> : 적 AI 전체(상태 머신 포함)를 돌린다. [EnemyCombat] 로그
 // za.TestEnemyCover <0 낮은 벽 건너편|1 적 둘|2 목표가 같은 편> : 엄폐 자리 찾기(UEnemyCoverFinderComponent)만 확인.
 //   <3 낮은 벽 교전 20초|4 내밀 때 맞음|5 탄 1발|6 측면 뚫림|7 높은 벽 끝 교전> : 상태 머신까지 켠 교전 엄폐 단계. [EnemyCover] 로그
+// za.TestEnemyPerf <N> [0|1] : 적 N명 교전 중 평균 프레임·스레드 시간. 둘째 인자로 za.EnemyAnimLOD를 끄고 켜서 비교. [EnemyPerf] 로그
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
 #include "Containers/Ticker.h"
@@ -34,6 +35,9 @@
 #include "PatrolRouteComponent.h"
 #include "Engine/TargetPoint.h"
 #include "Kismet/GameplayStatics.h"
+#include "NavigationSystem.h"
+#include "DynamicRHI.h"
+#include "Misc/App.h"
 
 namespace EnemyTest
 {
@@ -185,6 +189,7 @@ namespace EnemyTest
 		bool bSawReturn = false;
 		float PeekAt = -1.f;
 		FVector Mark = FVector::ZeroVector;
+		int32 MaxEvalRate = 1;	// 애니메이션 평가 빈도 최대 (1=매 프레임, 4=4프레임에 한 번)
 	};
 
 	void TrackCover(AEnemy* E, FDriveStats& S, float T)
@@ -204,11 +209,14 @@ namespace EnemyTest
 		const UPlayerWeaponComponent* W = E->GetWeaponComp();
 		if (S.AimAppliedAt < 0.f && W && W->GetAimState() != EAimState::None)
 			S.AimAppliedAt = T;
+		const USkeletalMeshComponent* M = E->GetMesh();
+		if (M && M->ShouldUseUpdateRateOptimizations() && M->AnimUpdateRateParams)
+			S.MaxEvalRate = FMath::Max(S.MaxEvalRate, M->AnimUpdateRateParams->EvaluationRate);
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs TestEnemyDriveCmd(
 		TEXT("za.TestEnemyDrive"),
-		TEXT("za.TestEnemyDrive <0 걷기|1 갈 수 없는 곳|2 조준·사격|3 낮은 엄폐 붙기 중 명령|4 높은 엄폐 끝 내밀기>"),
+		TEXT("za.TestEnemyDrive <0 걷기|1 갈 수 없는 곳|2 조준·사격|3 낮은 엄폐 붙기 중 명령|4 높은 엄폐 끝 내밀기> [3·4: 플레이어(카메라)와 벽 거리 m, 기본 9]"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = ResolveWorld(InWorld);
@@ -243,8 +251,11 @@ namespace EnemyTest
 				Cover->GetActorBounds(true, Origin, Extent);
 				const float OffY = Case == 4 ? Extent.Y - 30.f : 0.f;
 				Where = FTransform(FRotator(0.f, 180.f, 0.f), CoverFront(Cover, OffY, 260.f, Z));
-				// 플레이어가 가리지 않게 멀리 둔다
-				Player->SetActorLocation(CoverFront(Cover, 0.f, 900.f, Z));
+				// 플레이어가 가리지 않게 멀리 둔다. 둘째 인자로 거리를 바꾸면 먼 적(애니메이션 갱신을 줄인 몸)의 전환을 본다
+				const float PlayerDist = Args.Num() > 1 ? FMath::Max(3.f, FCString::Atof(*Args[1])) * 100.f : 900.f;
+				Player->SetActorLocation(CoverFront(Cover, 0.f, PlayerDist, Z));
+				if (AController* PC = Player->GetController())
+					PC->SetControlRotation(FRotator(0.f, 0.f, 0.f));	// 벽(+X) 쪽을 본다: 적이 화면 안에 작게 보인다
 			}
 			AEnemy* Enemy = SpawnEnemy(World, Where);
 			if (!Enemy || !Enemy->Driver)
@@ -350,7 +361,8 @@ namespace EnemyTest
 					const FVector AimAt = Case == 3 ? Origin + FVector(800.f, 0.f, 0.f) : Origin + FVector(800.f, Extent.Y + 250.f, 0.f);
 					// 벽 따라 120cm (벽 앞 선 위)
 					const FVector WallGoal = CoverFront(Cover, OffY + 120.f, Radius + 10.f, E->GetActorLocation().Z);
-					RunFrames(Case == 3 ? 9.f : 11.f, [WeakE, S, Case, AimAt, Origin, WallGoal](float T)
+					const float WallFaceX = Origin.X - Extent.X;	// 적 쪽(-X) 벽 면
+					RunFrames(Case == 3 ? 9.f : 11.f, [WeakE, S, Case, AimAt, Origin, WallGoal, WallFaceX](float T)
 					{
 						AEnemy* E = WeakE.Get();
 						if (!E) return false;
@@ -384,8 +396,9 @@ namespace EnemyTest
 							}
 							if (S->Phase == 3 && T > S->PhaseAt + 2.5f)
 							{
-								UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 끝 case 3: 붙은 시각=%.2f 엄폐 끊김=%d 조준 적용=%.2f 전환 끝=%.2f 마지막 엄폐=%d 벽 따라 이동=%.0fcm"),
-									S->CoverAt, S->CoverDrops, S->AimAppliedAt, S->BusyTo, D->IsInCover() ? 1 : 0, E->GetActorLocation().Y - S->Mark.Y);
+								UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 끝 case 3: 붙은 시각=%.2f 엄폐 끊김=%d 조준 적용=%.2f 전환 끝=%.2f 마지막 엄폐=%d 벽 따라 이동=%.0fcm 벽과 거리=%.1fcm 평가 빈도 최대=%d"),
+									S->CoverAt, S->CoverDrops, S->AimAppliedAt, S->BusyTo, D->IsInCover() ? 1 : 0, E->GetActorLocation().Y - S->Mark.Y,
+									WallFaceX - E->GetActorLocation().X, S->MaxEvalRate);
 								return false;
 							}
 							return true;
@@ -913,6 +926,128 @@ namespace EnemyTest
 					Case, S->CombatAt, S->TriggerAt, S->FirstShotAt, S->FirstShotAt >= 0.f && S->CombatAt >= 0.f ? S->FirstShotAt - S->CombatAt : -1.f,
 					S->LastShots, S->Bursts, S->AimedShots, S->MaxFacingErr, *S->States);
 				return false;
+			});
+		}));
+
+	struct FPerfStats
+	{
+		int32 Frames = 0;
+		double FrameMs = 0.0, GameMs = 0.0, RenderMs = 0.0, GpuMs = 0.0, MaxFrameMs = 0.0;
+		// 거리 구간(가까이 <10m, 중간 <25m, 멀리)별: 적 수 합, 평가 빈도 합, LOD 합 (프레임마다 더함)
+		int32 BandCount[3] = { 0, 0, 0 };
+		double BandEvalRate[3] = { 0.0, 0.0, 0.0 };
+		double BandLOD[3] = { 0.0, 0.0, 0.0 };
+		double BandScreen[3] = { 0.0, 0.0, 0.0 };
+		int32 CombatSamples = 0, EnemySamples = 0;
+		bool bPoked = false;
+	};
+
+	FAutoConsoleCommandWithWorldAndArgs TestEnemyPerfCmd(
+		TEXT("za.TestEnemyPerf"),
+		TEXT("za.TestEnemyPerf <적 수 N> [za.EnemyAnimLOD 값 0|1] : 플레이어 주변 5~40m(모든 방향)에 N명 띄워 교전시키고 3초 뒤 10초 동안 평균 프레임·게임/렌더 스레드·GPU 시간을 [EnemyPerf]로 남긴다"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
+		{
+			UWorld* World = ResolveWorld(InWorld);
+			ATPSPlayer* Player = GetPlayer(World);
+			const int32 N = Args.Num() > 0 ? FMath::Max(0, FCString::Atoi(*Args[0])) : 12;
+			if (!Player)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[EnemyPerf] PIE 플레이어 없음"));
+				return;
+			}
+			ClearSpawned(World);
+			// 두 번째 인자가 있으면 za.EnemyAnimLOD를 그 값으로 바꾸고 잰다 (PIE 한 번에 명령 하나만 넣을 수 있을 때)
+			IConsoleVariable* LODVar = IConsoleManager::Get().FindConsoleVariable(TEXT("za.EnemyAnimLOD"));
+			if (Args.Num() > 1 && LODVar)
+				LODVar->Set(FCString::Atoi(*Args[1]), ECVF_SetByConsole);
+			UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
+			const FVector Origin = Player->GetActorLocation();
+			TArray<TWeakObjectPtr<AEnemy>> Enemies;
+			for (int32 i = 0; i < N; ++i)
+			{
+				// 거리는 5~40m 고르게, 방향은 황금각으로 흩뿌린다 (일부는 카메라 뒤 = 화면 밖)
+				const float Dist = N > 1 ? FMath::Lerp(500.f, 4000.f, float(i) / float(N - 1)) : 1500.f;
+				const float Yaw = Player->GetActorRotation().Yaw + i * 137.5f;
+				FVector At = Origin + FRotator(0.f, Yaw, 0.f).Vector() * Dist;
+				FNavLocation OnNav;
+				if (Nav && Nav->ProjectPointToNavigation(At, OnNav, FVector(500.f, 500.f, 500.f)))
+					At = OnNav.Location + FVector(0.f, 0.f, 90.f);
+				const FRotator Face = (Origin - At).GetSafeNormal2D().Rotation();
+				if (AEnemy* E = SpawnEnemy(World, FTransform(Face, At)))
+					Enemies.Add(E);
+			}
+			UE_LOG(LogTemp, Display, TEXT("[EnemyPerf] 시작 N=%d 띄움=%d za.EnemyAnimLOD=%d"), N, Enemies.Num(), LODVar ? LODVar->GetInt() : -1);
+			TWeakObjectPtr<ATPSPlayer> WeakP(Player);
+			TSharedRef<FPerfStats> S = MakeShared<FPerfStats>();
+			const float Warmup = 3.f, Measure = 10.f;
+			RunFrames(Warmup + Measure + 0.1f, [Enemies, WeakP, S, N, Warmup, Measure](float T)
+			{
+				ATPSPlayer* P = WeakP.Get();
+				if (!P)
+					return false;
+				// 모두 교전으로 (맞은 적은 쏜 쪽을 목표로 잡는다)
+				if (T > 0.3f && !S->bPoked)
+				{
+					S->bPoked = true;
+					for (const TWeakObjectPtr<AEnemy>& W : Enemies)
+						if (AEnemy* E = W.Get())
+							UGameplayStatics::ApplyDamage(E, 1.f, P->GetController(), P, nullptr);
+				}
+				if (T < Warmup)
+					return true;
+				if (T >= Warmup + Measure)
+				{
+					const double F = FMath::Max(1, S->Frames);
+					UE_LOG(LogTemp, Display, TEXT("[EnemyPerf] 끝 N=%d: 프레임 %d개 평균 프레임=%.2fms(%.0ffps) 최대=%.2fms 게임 스레드=%.2fms 렌더 스레드=%.2fms GPU=%.2fms 교전 비율=%.0f%%"),
+						N, S->Frames, S->FrameMs / F, 1000.0 / FMath::Max(0.001, S->FrameMs / F), S->MaxFrameMs, S->GameMs / F, S->RenderMs / F, S->GpuMs / F,
+						S->EnemySamples > 0 ? 100.0 * S->CombatSamples / S->EnemySamples : 0.0);
+					static const TCHAR* BandName[3] = { TEXT("가까이(<10m)"), TEXT("중간(<25m)"), TEXT("멀리") };
+					for (int32 b = 0; b < 3; ++b)
+					{
+						if (S->BandCount[b] == 0)
+							continue;
+						const double C = S->BandCount[b];
+						UE_LOG(LogTemp, Display, TEXT("[EnemyPerf]   %s: 평균 적 %.1f명 평가 빈도=%.2f(1=매 프레임) LOD=%.2f 화면 크기=%.3f"),
+							BandName[b], C / F, S->BandEvalRate[b] / C, S->BandLOD[b] / C, S->BandScreen[b] / C);
+					}
+					// 적마다 마지막 값 (거리 구간 기준값을 맞출 때 본다)
+					for (const TWeakObjectPtr<AEnemy>& W : Enemies)
+					{
+						const AEnemy* E = W.Get();
+						const USkeletalMeshComponent* M = E ? E->GetMesh() : nullptr;
+						if (!M)
+							continue;
+						UE_LOG(LogTemp, Display, TEXT("[EnemyPerf]     %s 거리=%.0fm 화면=%d LOD=%d/%d 화면 크기=%.4f 평가 빈도=%d"),
+							*E->GetName(), FVector::Dist2D(E->GetActorLocation(), P->GetActorLocation()) / 100.f, M->WasRecentlyRendered(0.1f) ? 1 : 0,
+							M->GetPredictedLODLevel(), M->GetNumLODs(), M->MaxDistanceFactor,
+							(M->ShouldUseUpdateRateOptimizations() && M->AnimUpdateRateParams) ? M->AnimUpdateRateParams->EvaluationRate : 1);
+					}
+					return false;
+				}
+				S->Frames++;
+				const double Frame = FApp::GetDeltaTime() * 1000.0;
+				S->FrameMs += Frame;
+				S->MaxFrameMs = FMath::Max(S->MaxFrameMs, Frame);
+				S->GameMs += FPlatformTime::ToMilliseconds(GGameThreadTime);
+				S->RenderMs += FPlatformTime::ToMilliseconds(GRenderThreadTime);
+				S->GpuMs += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+				for (const TWeakObjectPtr<AEnemy>& W : Enemies)
+				{
+					AEnemy* E = W.Get();
+					if (!E || !E->GetMesh())
+						continue;
+					S->EnemySamples++;
+					if (E->FSM && E->FSM->GetStateId() == EEnemyStateId::Combat)
+						S->CombatSamples++;
+					const float D = FVector::Dist2D(E->GetActorLocation(), P->GetActorLocation());
+					const int32 b = D < 1000.f ? 0 : (D < 2500.f ? 1 : 2);
+					const USkeletalMeshComponent* M = E->GetMesh();
+					S->BandCount[b]++;
+					S->BandEvalRate[b] += (M->ShouldUseUpdateRateOptimizations() && M->AnimUpdateRateParams) ? M->AnimUpdateRateParams->EvaluationRate : 1;
+					S->BandLOD[b] += M->GetPredictedLODLevel();
+					S->BandScreen[b] += M->MaxDistanceFactor;
+				}
+				return true;
 			});
 		}));
 
