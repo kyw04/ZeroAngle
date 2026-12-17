@@ -118,8 +118,6 @@ private:
 	bool TryTakeCover(UEnemyFSM& FSM, AActor* Target);
 	void SetPhase(UEnemyFSM& FSM, ECoverPhase Phase);
 	void DropCover(UEnemyFSM& FSM);
-	// 엄폐로 가는 중·숨은 중이라 목표가 안 보여도 교전을 이어 간다
-	bool IsHoldingCover(const UEnemyFSM& FSM) const;
 	static constexpr float PeekSightGrace = 0.5f;
 	// 내밀기를 시작하고 이 시간 안에 몸이 조준 자세에 못 들어가면 이 엄폐를 버린다
 	static constexpr float PeekStartTimeout = 1.5f;
@@ -129,6 +127,8 @@ private:
 	// 엄폐를 버리고 열린 사격 위치로 바꾼 직후, 목표를 다시 볼 때까지 교전을 이어 가는 시간
 	static constexpr float OpenFallbackGrace = 2.0f;
 	float OpenFallbackTimer = 0.f;
+	// 목표를 마지막으로 본 뒤 이 시간까지는 숨어 있어도 교전을 이어 간다 (마지막 위치를 겨누며 기다림·엄폐 유지)
+	static constexpr float LostTargetHold = 8.0f;
 
 	FEnemyCoverSpot Spot;
 	bool bHasSpot = false;

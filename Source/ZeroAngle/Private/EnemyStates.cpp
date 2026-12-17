@@ -320,10 +320,14 @@ void FCombatState::Tick(UEnemyFSM& FSM, float DeltaTime)
 		return;
 	}
 
-	// 시야도 잃고 단기 기억도 끝남 → 예측 위치 조사
-	// (엄폐에 가거나 숨어 있는 동안은 안 보이는 게 당연하다: 내밀어 봐서 판단한다)
+	// 오래 못 봄 → 예측 위치 조사 (엄폐로 가는 중엔 도착해서 내밀어 볼 때까지 기다린다)
 	OpenFallbackTimer = FMath::Max(0.f, OpenFallbackTimer - DeltaTime);
-	if (!Aw->HasFreshTargetInfo() && !IsHoldingCover(FSM) && OpenFallbackTimer <= 0.f)
+	// 목표가 숨어도 바로 풀지 않는다: 마지막으로 본 뒤 LostTargetHold 동안은 마지막 위치를 겨누며 교전을 잇는다.
+	// 교전은 보거나 맞아야 들어오므로 TimeSinceSeen은 늘 교전 시작 무렵부터 센다.
+	const ECoverPhase CoverPhase = FSM.GetCoverPhase();
+	const bool bCoverInTransit = CoverPhase == ECoverPhase::MoveToCover || CoverPhase == ECoverPhase::Attach || CoverPhase == ECoverPhase::Relocate;
+	const bool bLostTrack = !Aw->CanSeeTarget() && Aw->GetTimeSinceSeen() >= LostTargetHold;
+	if (bLostTrack && !bCoverInTransit && OpenFallbackTimer <= 0.f)
 	{
 		FSM.StartInvestigate(Aw->PredictTargetLocation());
 		return;
@@ -352,25 +356,6 @@ void FCombatState::Exit(UEnemyFSM& FSM)
 	// 경직은 잠깐이니 엄폐 자리를 들고 있는다
 	if (FSM.GetNextStateId() != EEnemyStateId::Stagger)
 		DropCover(FSM);
-}
-
-bool FCombatState::IsHoldingCover(const UEnemyFSM& FSM) const
-{
-	switch (FSM.GetCoverPhase())
-	{
-	case ECoverPhase::MoveToCover:
-	case ECoverPhase::Attach:
-	case ECoverPhase::Hide:
-	case ECoverPhase::Relocate:
-		return true;
-	case ECoverPhase::Peek:
-		return true;	// 내민 뒤 판단은 단계 규칙이 한다 (안 보이면 옮김)
-	case ECoverPhase::Fire:
-		// 내밀어 쏘기 시작할 때 시야가 갱신될 틈을 준다
-		return PhaseTime < PeekSightGrace;
-	default:
-		return false;
-	}
 }
 
 void FCombatState::SetPhase(UEnemyFSM& FSM, ECoverPhase Phase)
@@ -515,6 +500,15 @@ bool FCombatState::UpdateCover(UEnemyFSM& FSM, AActor* Target, float DeltaTime)
 	{
 		Next = ECoverPhase::Relocate;
 		In.bMoveFailed = true;	// 아래에서 실패 자리로 기억
+	}
+	// 내밀어도 안 보이는데 자리 계산으로도 내민 곳에서 목표가 가려졌다 = 목표가 숨었다 (자리 탓 아님):
+	// 자리를 버리지 않고 다시 숨어 기다렸다 또 내민다. 교전을 언제 풀지는 Tick의 LostTargetHold가 정한다.
+	if (Phase == ECoverPhase::Peek && Next == ECoverPhase::Relocate && In.bInCover && !In.bMoveFailed && !In.bTargetVisibleFromPeek)
+	{
+		Finder->EvaluateSpot(Target, Spot, bSpotHides, bSpotPeekOpen);
+		RecheckTimer = FSM.CoverRecheckInterval;
+		if (bSpotHides && !bSpotPeekOpen)
+			Next = ECoverPhase::Hide;
 	}
 	if (Next != Phase)
 	{

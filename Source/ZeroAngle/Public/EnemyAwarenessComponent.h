@@ -81,6 +81,7 @@ public:
 	bool CanSeeTarget() const;
 	bool IsTargetConfirmed() const { return CanSeeTarget() && Suspicion >= MaxSuspicion; }
 	bool HasFreshTargetInfo() const { return CanSeeTarget() || TimeSinceSeen < MemoryTime; }
+	float GetTimeSinceSeen() const { return TimeSinceSeen; }
 	bool IsAlerted() const { return AlertRemaining > 0.f; }
 
 	float GetSuspicion() const { return Suspicion; }
