@@ -35,7 +35,7 @@ void AZeroAngleGameMode::ShowGameOver()
 	Widget->AddToViewport(100);
 
 	FInputModeUIOnly Mode;
-	Mode.SetWidgetToFocus(Widget->TakeWidget());
+	Mode.SetWidgetToFocus(Widget->GetFocusTarget()->TakeWidget());
 	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 	PC->SetInputMode(Mode);
 	PC->bShowMouseCursor = true;

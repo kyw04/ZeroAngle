@@ -12,7 +12,13 @@ void UGameOverWidget::NativeConstruct()
 	}
 }
 
+UWidget* UGameOverWidget::GetFocusTarget() const
+{
+	return RestartButton ? static_cast<UWidget*>(RestartButton) : const_cast<UGameOverWidget*>(this);
+}
+
 void UGameOverWidget::HandleRestartClicked()
 {
+	UE_LOG(LogTemp, Display, TEXT("[GameOver] 다시 시작 버튼"));
 	OnRestartRequested.Broadcast();
 }

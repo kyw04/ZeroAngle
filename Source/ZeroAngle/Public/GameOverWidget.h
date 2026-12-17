@@ -16,6 +16,9 @@ class ZEROANGLE_API UGameOverWidget : public UUserWidget
 public:
 	FSimpleMulticastDelegate OnRestartRequested;
 
+	// 화면이 뜰 때 포커스를 줄 위젯 (Enter·Space·패드 확인으로도 다시 시작)
+	UWidget* GetFocusTarget() const;
+
 protected:
 	virtual void NativeConstruct() override;
 
