@@ -2,6 +2,7 @@
 // za.TestEnemy <0 생성 확인> : 플레이어 앞 6m에 BP_Enemy를 띄우고 몸 구성(애님·무기·컨트롤러·카메라)을 [EnemyTest] 로그로 남긴다
 // za.TestEnemyDrive <0 걷기|1 갈 수 없는 곳|2 조준·사격|3 낮은 엄폐 붙기 중 명령|4 높은 엄폐 끝 내밀기> : AI 조종 계층(UShooterAIDriver)만으로 몸을 움직인다.
 //   적의 상태 머신은 끈다. [EnemyDrive] 로그
+// za.TestEnemyCombat <0 열린 곳 교전|1 순찰 중 발견|2 엄폐·장전 중 사망> : 적 AI 전체(상태 머신 포함)를 돌린다. [EnemyCombat] 로그
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
 #include "Containers/Ticker.h"
@@ -23,6 +24,13 @@
 #include "EnemyNavigatorComponent.h"
 #include "AIController.h"
 #include "Components/CapsuleComponent.h"
+#include "EnemyWeaponComponent.h"
+#include "EnemyHealthComponent.h"
+#include "EnemyAwarenessComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "PatrolRouteComponent.h"
+#include "Engine/TargetPoint.h"
+#include "Kismet/GameplayStatics.h"
 
 namespace EnemyTest
 {
@@ -422,6 +430,179 @@ namespace EnemyTest
 				default:
 					break;
 				}
+			});
+		}));
+
+	struct FCombatStats
+	{
+		EEnemyStateId LastState = EEnemyStateId::Idle;
+		float CombatAt = -1.f;
+		float FirstShotAt = -1.f;
+		float TriggerAt = -1.f;
+		int32 LastShots = 0;
+		float LastShotAt = -10.f;
+		int32 Bursts = 0;
+		int32 AimedShots = 0;
+		float MaxFacingErr = 0.f;
+		int32 Phase = 0;
+		float PhaseAt = 0.f;
+		FVector DeadLoc = FVector::ZeroVector;
+		float MaxCapsuleMoveAfterDeath = 0.f;
+		FString States;
+	};
+
+	FAutoConsoleCommandWithWorldAndArgs TestEnemyCombatCmd(
+		TEXT("za.TestEnemyCombat"),
+		TEXT("za.TestEnemyCombat <0 열린 곳 교전|1 순찰 중 발견|2 엄폐·장전 중 사망>"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
+		{
+			UWorld* World = ResolveWorld(InWorld);
+			ATPSPlayer* Player = GetPlayer(World);
+			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
+			if (!Player)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[EnemyCombat] PIE 플레이어 없음"));
+				return;
+			}
+			ClearSpawned(World);
+			const FVector Fwd = Player->GetActorForwardVector().GetSafeNormal2D();
+			const FVector Right = FVector::CrossProduct(FVector::UpVector, Fwd);
+			AEnemy* Enemy = nullptr;
+			if (Case == 0 || Case == 2)
+			{
+				Enemy = SpawnEnemy(World, FTransform((-Fwd).Rotation(), Player->GetActorLocation() + Fwd * 1000.f));
+			}
+			else
+			{
+				// 플레이어 앞 22m(시야 15m 밖)에서 플레이어 쪽으로 걸어오는 순찰 (22m ↔ 10m 왕복)
+				const FVector Base = Player->GetActorLocation() + Fwd * 2200.f;
+				UClass* Class = LoadClass<AEnemy>(nullptr, TEXT("/Game/Blueprint/BP_Enemy.BP_Enemy_C"));
+				const FTransform Start((-Fwd).Rotation(), Base);
+				Enemy = Class ? World->SpawnActorDeferred<AEnemy>(Class, Start, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn) : nullptr;
+				if (Enemy)
+				{
+					Enemy->Tags.Add(SpawnedTag);
+					for (int32 i = 0; i < 2; ++i)
+					{
+						ATargetPoint* Pt = World->SpawnActor<ATargetPoint>(ATargetPoint::StaticClass(), FTransform(i == 0 ? Base - Fwd * 1200.f : Base));
+						if (Pt)
+						{
+							Pt->Tags.Add(SpawnedTag);
+							Enemy->PatrolRoute->PatrolPoints.Add(Pt);
+						}
+					}
+					Enemy->PatrolRoute->bPingPong = true;
+					Enemy->FinishSpawning(Start);
+				}
+			}
+			if (!Enemy)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[EnemyCombat] 적 생성 실패"));
+				return;
+			}
+			UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] 시작 case %d 적=%s 거리=%.0f"), Case, *Enemy->GetName(), FVector::Dist2D(Enemy->GetActorLocation(), Player->GetActorLocation()));
+			TWeakObjectPtr<AEnemy> WeakE(Enemy);
+			TWeakObjectPtr<ATPSPlayer> WeakP(Player);
+			TSharedRef<FCombatStats> S = MakeShared<FCombatStats>();
+			const float Duration = Case == 2 ? 14.f : 15.f;
+			RunFrames(Duration + 0.1f, [WeakE, WeakP, S, Case, Duration](float T)
+			{
+				AEnemy* E = WeakE.Get();
+				ATPSPlayer* P = WeakP.Get();
+				if (!E || !P)
+				{
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] 끝 case %d: 적 사라짐 t=%.2f"), Case, T);
+					return false;
+				}
+				const EEnemyStateId State = E->FSM->GetStateId();
+				if (State != S->LastState || S->States.IsEmpty())
+				{
+					S->States += FString::Printf(TEXT("%s(%.1f) "), *UEnum::GetValueAsString(State).RightChop(15), T);
+					S->LastState = State;
+					if (State == EEnemyStateId::Combat && S->CombatAt < 0.f)
+						S->CombatAt = T;
+				}
+				// 1초마다: 몸·조준이 목표에서 몇 도 벗어났는지, 의심 수치, 보이는지
+				if (FMath::FloorToInt(T) != FMath::FloorToInt(T - E->GetWorld()->GetDeltaSeconds()))
+				{
+					const float ToPYaw = (P->GetActorLocation() - E->GetActorLocation()).GetSafeNormal2D().Rotation().Yaw;
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCombat]   t=%.1f %s 몸-목표=%.0f 조준-목표=%.0f 의심=%.2f 보임=%d 속도=%.0f 조준=%d"),
+						T, *UEnum::GetValueAsString(State).RightChop(15),
+						FMath::FindDeltaAngleDegrees(E->GetActorRotation().Yaw, ToPYaw), FMath::FindDeltaAngleDegrees(E->GetControlRotation().Yaw, ToPYaw),
+						E->Awareness->GetSuspicionRatio(), E->Awareness->CanSeeTarget() ? 1 : 0, E->GetVelocity().Size2D(),
+						E->GetWeaponComp() && E->GetWeaponComp()->GetAimState() != EAimState::None ? 1 : 0);
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCombat]     거리=%.0f 길찾기 이동=%d 도착=%d 실패=%d 조종 이동=%d 조종 도착=%d 조종 실패=%d 조사 지점 거리=%.0f"),
+						FVector::Dist2D(E->GetActorLocation(), P->GetActorLocation()),
+						E->Navigator->IsMoving() ? 1 : 0, E->Navigator->HasArrived() ? 1 : 0, E->Navigator->MoveFailed() ? 1 : 0,
+						E->Driver->IsMoving() ? 1 : 0, E->Driver->HasArrived() ? 1 : 0, E->Driver->MoveFailed() ? 1 : 0,
+						FVector::Dist2D(E->GetActorLocation(), E->FSM->GetInvestigateLocation()));
+					const UCharacterMovementComponent* CM = E->GetCharacterMovement();
+					UE_LOG(LogTemp, Display, TEXT("[EnemyCombat]     엄폐=%d 전환중=%d 앉음=%d 최대속도=%.0f 이동모드=%d 입력=%s 위치=%s"),
+						E->GetCoverComp()->IsInCover() ? 1 : 0, E->GetCoverComp()->IsTransitioning() ? 1 : 0, E->bIsCrouched ? 1 : 0,
+						CM->GetMaxSpeed(), (int32)CM->MovementMode.GetValue(), *CM->GetLastInputVector().ToCompactString(), *E->GetActorLocation().ToCompactString());
+				}
+				if (S->TriggerAt < 0.f && E->Weapon->IsTriggerHeld())
+					S->TriggerAt = T;
+				const int32 Shots = E->Weapon->GetShotCount();
+				if (Shots > S->LastShots)
+				{
+					if (S->FirstShotAt < 0.f)
+						S->FirstShotAt = T;
+					if (T - S->LastShotAt > 0.5f)
+						++S->Bursts;
+					S->LastShotAt = T;
+					if (E->GetWeaponComp() && E->GetWeaponComp()->GetAimState() != EAimState::None)
+						S->AimedShots += Shots - S->LastShots;
+					S->LastShots = Shots;
+				}
+				// 몸이 목표 쪽을 얼마나 못 따라가나 (교전 2초 뒤부터)
+				if (State == EEnemyStateId::Combat && T > S->CombatAt + 2.f)
+				{
+					const FVector ToP = (P->GetActorLocation() - E->GetActorLocation()).GetSafeNormal2D();
+					S->MaxFacingErr = FMath::Max(S->MaxFacingErr, FMath::Abs(FMath::FindDeltaAngleDegrees(E->GetActorRotation().Yaw, ToP.Rotation().Yaw)));
+				}
+				if (Case == 2)
+				{
+					// 교전 4초 뒤 탄을 비워 장전하게 하고, 장전 중 죽인다
+					if (S->Phase == 0 && S->CombatAt >= 0.f && T > S->CombatAt + 4.f)
+					{
+						S->Phase = 1;
+						S->PhaseAt = T;
+						if (AWeapon* Gun = E->GetWeaponComp() ? E->GetWeaponComp()->GetCurrentWeapon() : nullptr)
+							Gun->AmmoInMag = 0;
+					}
+					const bool bReloading = (E->GetWeaponComp() && E->GetWeaponComp()->IsReloading()) || E->Weapon->IsReloading();
+					if (S->Phase == 1 && (bReloading || T > S->PhaseAt + 2.f))
+					{
+						S->Phase = 2;
+						S->PhaseAt = T;
+						UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] 사망 데미지 t=%.2f 장전중=%d 엄폐=%d 전환중=%d"), T, bReloading ? 1 : 0,
+							E->GetCoverComp()->IsInCover() ? 1 : 0, E->GetCoverComp()->IsTransitioning() ? 1 : 0);
+						UGameplayStatics::ApplyDamage(E, 10000.f, P->GetController(), P, nullptr);
+						S->DeadLoc = E->GetActorLocation();
+					}
+					if (S->Phase == 2)
+					{
+						S->MaxCapsuleMoveAfterDeath = FMath::Max(S->MaxCapsuleMoveAfterDeath, (float)FVector::Dist2D(E->GetActorLocation(), S->DeadLoc));
+						if (T > S->PhaseAt + 2.f)
+						{
+							const USkeletalMeshComponent* Mesh = E->GetMesh();
+							UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] 끝 case 2: 상태=%s 래그돌=%d 캡슐충돌=%d 엄폐=%d 전환중=%d 장전중=%d 캡슐 수평이동=%.1fcm 상태들=%s"),
+								*UEnum::GetValueAsString(State), Mesh && Mesh->IsSimulatingPhysics() ? 1 : 0,
+								E->GetCapsuleComponent()->GetCollisionEnabled() != ECollisionEnabled::NoCollision ? 1 : 0,
+								E->GetCoverComp()->IsInCover() ? 1 : 0, E->GetCoverComp()->IsTransitioning() ? 1 : 0,
+								E->GetWeaponComp() && E->GetWeaponComp()->IsReloading() ? 1 : 0, S->MaxCapsuleMoveAfterDeath, *S->States);
+							return false;
+						}
+					}
+					return true;
+				}
+				if (T < Duration)
+					return true;
+				UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] 끝 case %d: 교전 진입=%.2f 방아쇠=%.2f 첫 발=%.2f(교전 뒤 %.2f) 발 수=%d 점사=%d 조준 자세 발=%d 몸-목표 최대 각도=%.0f 상태들=%s"),
+					Case, S->CombatAt, S->TriggerAt, S->FirstShotAt, S->FirstShotAt >= 0.f && S->CombatAt >= 0.f ? S->FirstShotAt - S->CombatAt : -1.f,
+					S->LastShots, S->Bursts, S->AimedShots, S->MaxFacingErr, *S->States);
+				return false;
 			});
 		}));
 
