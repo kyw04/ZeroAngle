@@ -265,7 +265,7 @@ bool UPlayerWeaponComponent::IsMuzzleBlocked(float NearDist) const
 	Me->GetAimView(CamLoc, CamDir);
 	const FVector CamEnd = CamLoc + CamDir * 10000.f;
 	FHitResult Hit;
-	const FVector Target = GetWorld()->LineTraceSingleByChannel(Hit, CamLoc, CamEnd, ECC_Visibility, Params) ? FVector(Hit.ImpactPoint) : CamEnd;
+	const FVector Target = GetWorld()->LineTraceSingleByChannel(Hit, CamLoc, CamEnd, ECC_Bullet, Params) ? FVector(Hit.ImpactPoint) : CamEnd;
 	const FVector Muzzle = W->GetMuzzleTransform().GetLocation();
 	// 총구가 벽 속에 들어가 있으면 총구에서 시작한 선은 벽을 못 맞힌다. 어깨에서 총구까지도 본다.
 	const FVector Shoulder = Me->GetMesh()->GetSocketLocation(TEXT("upperarm_r"));

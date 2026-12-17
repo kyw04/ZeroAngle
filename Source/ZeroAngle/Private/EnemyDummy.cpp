@@ -1,4 +1,5 @@
 #include "EnemyDummy.h"
+#include "HitscanLibrary.h"
 
 #include "HealthComponent.h"
 #include "Animation/AnimInstance.h"
@@ -40,11 +41,14 @@ AEnemyDummy::AEnemyDummy()
 	HeadHitbox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	HeadHitbox->SetCollisionResponseToAllChannels(ECR_Ignore);
 	HeadHitbox->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	HeadHitbox->SetCollisionResponseToChannel(ECC_Bullet, ECR_Block);
 
 	// 탄 판정은 캡슐이 아니라 메시의 피직스 바디(부위별)로 받는다
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Bullet, ECR_Ignore);
 	SkelMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	SkelMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	SkelMesh->SetCollisionResponseToChannel(ECC_Bullet, ECR_Block);
 }
 
 void AEnemyDummy::BeginPlay()
@@ -141,6 +145,7 @@ void AEnemyDummy::Respawn()
 	SkelMesh->SetRelativeLocationAndRotation(MeshRelLoc, MeshRelRot);
 	SkelMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	SkelMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	SkelMesh->SetCollisionResponseToChannel(ECC_Bullet, ECR_Block);
 
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	SetActorTransform(SpawnTransform, false, nullptr, ETeleportType::TeleportPhysics);

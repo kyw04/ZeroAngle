@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Engine/EngineTypes.h"
+#include "HitscanLibrary.h"
 #include "EnemyWeaponComponent.generated.h"
 
 class AEnemy;
@@ -25,7 +26,7 @@ public:
 	UEnemyWeaponComponent();
 
 	UPROPERTY(EditAnywhere, Category = "Weapon")
-	TEnumAsByte<ECollisionChannel> TraceChannel = ECC_Visibility;
+	TEnumAsByte<ECollisionChannel> TraceChannel = ECC_Bullet;	// 탄과 같은 채널: 사선의 아군 몸도 막힌 것으로 본다
 
 	// ---------- 발사 ----------
 	UPROPERTY(EditAnywhere, Category = "Weapon|Fire")

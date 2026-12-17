@@ -14,6 +14,8 @@
 #include "Camera/CameraComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "PhysicsEngine/PhysicsAsset.h"
+#include "UObject/ConstructorHelpers.h"
 
 // Sets default values
 ATPSPlayer::ATPSPlayer()
@@ -30,7 +32,11 @@ ATPSPlayer::ATPSPlayer()
 		GetMesh()->SetRelativeLocation(FVector(0.0f, 0.0f, -90.0f));
 		GetMesh()->SetRelativeRotation(FRotator(0.0f, -90.0f, 0.0f));
 	}
-	
+	static ConstructorHelpers::FObjectFinder<UPhysicsAsset> HitPhysFinder(
+		TEXT("/Game/Fab/UEFN_Mannequin/Model/SKM_UEFN_Mannequin_PhysicsAsset.SKM_UEFN_Mannequin_PhysicsAsset"));
+	if (HitPhysFinder.Succeeded())
+		HitPhysicsAsset = HitPhysFinder.Object;
+
 	SpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("SpringArm"));
 	SpringArm->SetupAttachment(RootComponent);
 	SpringArm->bUsePawnControlRotation = true;
@@ -56,7 +62,11 @@ ATPSPlayer::ATPSPlayer()
 void ATPSPlayer::BeginPlay()
 {
 	Super::BeginPlay();
-	
+
+	// 탄(Bullet 채널)은 캡슐이 아니라 메시의 피직스 바디가 받는다: 바디가 없으면 아무도 이 몸을 못 맞힌다
+	if (USkeletalMeshComponent* Body = GetMesh(); Body && !Body->GetPhysicsAsset() && HitPhysicsAsset)
+		Body->SetPhysicsAsset(HitPhysicsAsset, true);
+
 	if (auto* PlayerController = Cast<APlayerController>(GetController()))
 	{
 		if (auto* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PlayerController->GetLocalPlayer()))

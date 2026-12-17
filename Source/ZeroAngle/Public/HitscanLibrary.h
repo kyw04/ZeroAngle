@@ -4,6 +4,10 @@
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "HitscanLibrary.generated.h"
 
+// 탄 판정 전용 트레이스 채널 (Config/DefaultEngine.ini의 "Bullet").
+// 벽 등은 Visibility와 똑같이 반응하고, 캐릭터는 캡슐이 아니라 메시의 피직스 바디가 막는다.
+inline constexpr ECollisionChannel ECC_Bullet = ECC_GameTraceChannel1;
+
 USTRUCT(BlueprintType)
 struct FHitscanResult
 {

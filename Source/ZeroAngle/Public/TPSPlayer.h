@@ -47,6 +47,10 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<class UShooterHUDWidget> HUD;
 
+	// 살아 있는 몸의 탄 판정(부위별 피직스 바디)용. 메시에 피직스 에셋이 없으면 시작할 때 넣는다.
+	UPROPERTY(EditAnywhere, Category = "Combat")
+	TObjectPtr<class UPhysicsAsset> HitPhysicsAsset;
+
 public:
 	class UCameraComponent* GetCamera() const { return Camera; }
 	class USpringArmComponent* GetSpringArm() const { return SpringArm; }

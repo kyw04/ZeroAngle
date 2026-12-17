@@ -18,13 +18,13 @@ FHitscanResult UHitscanLibrary::Trace(UWorld* World, const FVector& CameraLoc, c
 
 	const FVector CamEnd = CameraLoc + AimDir.GetSafeNormal() * Range;
 	FHitResult CamHit;
-	const FVector Target = World->LineTraceSingleByChannel(CamHit, CameraLoc, CamEnd, ECC_Visibility, Params)
+	const FVector Target = World->LineTraceSingleByChannel(CamHit, CameraLoc, CamEnd, ECC_Bullet, Params)
 		                       ? CamHit.ImpactPoint
 		                       : CamEnd;
 
 	const FVector MuzzleDir = (Target - MuzzleLoc).GetSafeNormal();
 	const FVector MuzzleEnd = MuzzleLoc + MuzzleDir * Range;
-	Result.bHit = World->LineTraceSingleByChannel(Result.Hit, MuzzleLoc, MuzzleEnd, ECC_Visibility, Params);
+	Result.bHit = World->LineTraceSingleByChannel(Result.Hit, MuzzleLoc, MuzzleEnd, ECC_Bullet, Params);
 	Result.TraceEnd = Result.bHit ? FVector(Result.Hit.ImpactPoint) : MuzzleEnd;
 	return Result;
 }
