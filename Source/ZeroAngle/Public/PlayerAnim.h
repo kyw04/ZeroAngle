@@ -51,6 +51,19 @@ struct FPlayerAnimProxy : public FAnimInstanceProxy
 	float ReadyPoleDown = 40.0f;
 	bool bReadyMuzzleValid = false;
 	bool bReadyInCover = false;	// 엄폐 중 하이 레디면 쇄골을 기본 자세 쪽으로 돌린다 (za.ReadyClavicleRef)
+	// 줌(정조준): 총을 화면 기준 고정 자리(조준점 바로 아래)에 두도록 두 팔을 IK로 맞춘다. 0이면 끔.
+	float ADSLockAlpha = 0.0f;
+	FTransform ADSHandTargetCS = FTransform::Identity;	// 오른손(hand_r) 목표, 컴포넌트 공간
+	FVector ADSForwardCS = FVector::YAxisVector;	// 카메라 정면(수평), 컴포넌트 공간. 팔꿈치 방향 기준
+	float ADSPoleOut = 40.0f;
+	float ADSPoleDown = 20.0f;
+	float ADSSwaySpeedScale = 0.0f;	// 이동 속도에 따른 흔들림 비율 (멈추면 0이 되어 총이 가운데로 돌아온다)
+	// 줌 흔들림: 클립의 손 움직임 중 빠른 부분(걸음 흔들림)만 목표에 더한다
+	float ADSSwayWeight = 0.5f;
+	float ADSSwaySmoothTime = 0.25f;
+	float ADSSwayMax = 4.0f;
+	FVector ADSSwaySmoothed = FVector::ZeroVector;
+	bool bADSSwayValid = false;
 	// 낮은 엄폐: 골반이 이 높이(컴포넌트 공간 cm)보다 높으면 내리고, 다리 IK로 발은 제자리에 둔다
 	float CoverPelvisAlpha = 0.0f;
 	float CoverPelvisTarget = 55.0f;
@@ -75,6 +88,7 @@ private:
 	void ApplyUpperBodyPose(FPoseContext& Output);
 	void ApplyCoverReloadUpperBody(FPoseContext& Output);
 	void ApplyReadyPose(FPoseContext& Output);
+	void ApplyADSLock(FPoseContext& Output);
 	void ApplyCoverPelvisDrop(FPoseContext& Output);
 	void ApplyPoseFreeze(FPoseContext& Output);
 	TArray<FTransform> CapturedPose;
@@ -308,6 +322,14 @@ public:
 	FVector DebugFootR = FVector::ZeroVector;
 	UPROPERTY(VisibleAnywhere, Transient, Category = Debug)
 	TObjectPtr<const UPoseSearchDatabase> DebugSelectedDatabase;
+
+	// 줌(정조준) 총 고정 (FPlayerAnimProxy::ApplyADSLock): 총을 카메라 기준 고정 자리에 두는 손 목표를 정한다
+	void UpdateADSLock(float DeltaSeconds);
+	float ADSLockAlpha = 0.0f;
+	bool bADSLockValid = false;
+	FTransform ADSHandTargetCS = FTransform::Identity;
+	FVector ADSForwardCS = FVector::YAxisVector;
+	FVector ADSMuzzleUpLocal = FVector::ZAxisVector;	// 총구 로컬에서 총 위쪽 축 (켜질 때 정함)
 
 	// 하이 레디와 팔 뻗기 (FPlayerAnimProxy::ApplyReadyPose)
 	void UpdateReadyPose(float DeltaSeconds);

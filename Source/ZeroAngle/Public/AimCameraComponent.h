@@ -36,6 +36,16 @@ public:
 	UPROPERTY(EditAnywhere, Category = Aim)
 	FVector ADSOffset = FVector(10.f, 14.f, 68.f);
 
+	// 정조준 중 아래를 볼 때 카메라를 옮기는 양(카메라 Yaw 기준, cm). 내려다본 정도(sin)만큼 건다.
+	// 고개를 숙이면 눈이 앞·아래로 가듯 옮겨, 숙인 상체의 어깨·등이 화면에 들어오지 않게 한다.
+	UPROPERTY(EditAnywhere, Category = Aim)
+	FVector ADSLookDownOffset = FVector(14.f, 0.f, -4.f);
+
+	// 정조준 중 몸(루트 본)이 캡슐보다 앞서거나 뒤처진 만큼(수평) 카메라를 따라 옮기는 비율.
+	// 이동·정지 클립은 몸을 캡슐에서 30cm까지 밀어내, 카메라가 캡슐에 붙어 있으면 어깨가 총 자리까지 나와 팔이 접힌다.
+	UPROPERTY(EditAnywhere, Category = Aim)
+	float ADSFollowBody = 1.f;
+
 	// 정조준 중 숨길 머리 본 (카메라가 머리 안에 들어가므로)
 	UPROPERTY(EditAnywhere, Category = Aim)
 	FName HeadBoneName = TEXT("head");
@@ -46,9 +56,16 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	void ApplyHeadVisibility(bool bHideHead);
+	// 머리를 숨기면 그림자에서도 머리가 빠진다. 정조준 중엔 화면엔 안 그리고 그림자만 그리는 몸을 따로 두고
+	// 본체 자세를 매 프레임 옮겨 받는다 (본체 그림자는 끈다).
+	void CopyShadowPose();
+	UPROPERTY(Transient)
+	TObjectPtr<class UPoseableMeshComponent> ShadowMesh;
+	FDelegateHandle ShadowPoseHandle;
 
 	float HipArmLength = 250.f;
 	FVector HipOffset = FVector::ZeroVector;
@@ -61,5 +78,7 @@ private:
 	float ShoulderSign = 1.f;
 	// 캡슐 높이가 바뀌어 카메라가 한 번에 내려가거나 올라간 만큼을 되돌려 두었다가 서서히 0으로 줄인다
 	float CrouchZOffset = 0.f;
+	// 정조준 비율(0~1, 카메라 보간과 같은 속도). 몸 따라가기를 이만큼 건다.
+	float ADSWeight = 0.f;
 	float LastHalfHeight = 0.f;
 };

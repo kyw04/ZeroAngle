@@ -9,6 +9,7 @@
 #include "WeaponData.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/PoseableMeshComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
@@ -36,6 +37,37 @@ void UAimCameraComponent::BeginPlay()
 		// 엄폐 전환이 끝나며 캡슐 방향을 바꾼 뒤에 축 위치를 잡는다. 먼저 잡으면 그 프레임에 축이 반대쪽 어깨로 가 화면이 튄다.
 		if (UPlayerCoverComponent* Cover = Me->GetCoverComp())
 			AddTickPrerequisiteComponent(Cover);
+
+		USkeletalMeshComponent* Body = Me->GetMesh();
+		ShadowMesh = NewObject<UPoseableMeshComponent>(Me, TEXT("ADSShadowMesh"));
+		ShadowMesh->SetupAttachment(Body);
+		ShadowMesh->SetSkinnedAssetAndUpdate(Body->GetSkinnedAsset());
+		ShadowMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		ShadowMesh->SetRenderInMainPass(false);
+		ShadowMesh->SetRenderInDepthPass(false);
+		ShadowMesh->SetCastShadow(true);
+		ShadowMesh->SetVisibility(false);
+		ShadowMesh->SetComponentTickEnabled(false);
+		ShadowMesh->RegisterComponent();
+		ShadowPoseHandle = Body->RegisterOnBoneTransformsFinalizedDelegate(
+			FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateUObject(this, &UAimCameraComponent::CopyShadowPose));
+	}
+}
+
+void UAimCameraComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (ShadowPoseHandle.IsValid() && Me && Me->GetMesh())
+		Me->GetMesh()->UnregisterOnBoneTransformsFinalizedDelegate(ShadowPoseHandle);
+	ShadowPoseHandle.Reset();
+	Super::EndPlay(EndPlayReason);
+}
+
+void UAimCameraComponent::CopyShadowPose()
+{
+	if (ShadowMesh && ShadowMesh->IsVisible() && Me && Me->GetMesh())
+	{
+		ShadowMesh->CopyPoseFromSkeletalComponent(Me->GetMesh());
+		ShadowMesh->RefreshBoneTransforms();
 	}
 }
 
@@ -93,6 +125,12 @@ void UAimCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	Arm->TargetArmLength = FMath::Lerp(Arm->TargetArmLength, TargetArm, Alpha);
 	// 축 오프셋은 카메라 Yaw 기준으로 둔다. 캡슐 기준이면 몸이 돌 때(지향 사격·이동 방향 전환) 축이 캡슐 둘레를 돌며
 	// 카메라가 옆으로 밀려 화면이 흔들리고 조준점이 바뀐다. 조준 중엔 캡슐이 카메라 Yaw를 따르므로 결과가 같다.
+	if (State == EAimState::ADS)
+	{
+		// 내려다본 정도(0~1)만큼 눈을 앞·아래로 옮긴다
+		const float LookDown = FMath::Max(0.f, -FMath::Sin(FMath::DegreesToRadians(FRotator::NormalizeAxis(Me->GetControlRotation().Pitch))));
+		TargetOffset += ADSLookDownOffset * LookDown;
+	}
 	CurrentOffset = FMath::Lerp(CurrentOffset, TargetOffset, Alpha);
 	const FRotator ViewYaw(0.f, Me->GetControlRotation().Yaw, 0.f);
 	// 웅크리면 캡슐 중심이 한 번에 내려가 카메라도 같이 떨어진다(일어서면 튀어 오른다). 그만큼 되돌려 두고 서서히 따라간다.
@@ -103,7 +141,21 @@ void UAimCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	CrouchZOffset *= FMath::Exp(-CrouchCameraSpeed * DeltaTime);
 	if (FMath::Abs(CrouchZOffset) < 0.05f)
 		CrouchZOffset = 0.f;
-	Arm->SetRelativeLocation(Me->GetActorQuat().UnrotateVector(ViewYaw.RotateVector(CurrentOffset)) + FVector(0.f, 0.f, CrouchZOffset));
+	// 정조준: 몸이 캡슐에서 밀려난 만큼(수평) 카메라도 옮긴다. 보간 없이 바로 따라가야 몸과 카메라 사이가 벌어지지 않는다.
+	ADSWeight = FMath::Lerp(ADSWeight, State == EAimState::ADS ? 1.f : 0.f, Alpha);
+	FVector BodyOffset = FVector::ZeroVector;
+	if (ADSWeight > 0.001f && ADSFollowBody > 0.f)
+	{
+		const USkeletalMeshComponent* Body = Me->GetMesh();
+		const TArray<FTransform>& Pose = Body->GetComponentSpaceTransforms();
+		if (Pose.Num() > 0)
+		{
+			BodyOffset = Me->GetActorQuat().UnrotateVector(Body->GetComponentQuat().RotateVector(Pose[0].GetLocation()));
+			BodyOffset.Z = 0.f;
+			BodyOffset *= ADSWeight * ADSFollowBody;
+		}
+	}
+	Arm->SetRelativeLocation(Me->GetActorQuat().UnrotateVector(ViewYaw.RotateVector(CurrentOffset)) + BodyOffset + FVector(0.f, 0.f, CrouchZOffset));
 	UCameraComponent* Camera = Me->GetCamera();
 	Camera->SetFieldOfView(FMath::Lerp(Camera->FieldOfView, TargetFOV, Alpha));
 
@@ -125,5 +177,12 @@ void UAimCameraComponent::ApplyHeadVisibility(bool bHideHead)
 	else
 	{
 		Mesh->UnHideBoneByName(HeadBoneName);
+	}
+	if (ShadowMesh)
+	{
+		ShadowMesh->SetVisibility(bHideHead);
+		Mesh->SetCastShadow(!bHideHead);
+		if (bHideHead)
+			CopyShadowPose();
 	}
 }
