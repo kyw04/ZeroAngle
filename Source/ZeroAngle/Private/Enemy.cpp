@@ -3,6 +3,7 @@
 #include "Enemy.h"
 
 #include "AIController.h"
+#include "ShooterAIController.h"
 #include "EnemyAIUtils.h"
 #include "EnemyAwarenessComponent.h"
 #include "EnemyCombatPositionComponent.h"
@@ -57,7 +58,7 @@ AEnemy::AEnemy()
 	Tags.Add(EnemyAI::EnemyTag);
 
 	AutoPossessPlayer = EAutoReceiveInput::Disabled;
-	AIControllerClass = AAIController::StaticClass();
+	AIControllerClass = AShooterAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 
 	// 몸 회전·속도는 플레이어와 같은 이동 컴포넌트(PlayerMoveComponent)가 정한다
