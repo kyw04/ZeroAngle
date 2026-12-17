@@ -60,6 +60,8 @@ struct FPlayerAnimProxy : public FAnimInstanceProxy
 	int32 FreezeSerial = 0;
 	float FreezeYaw = 0.0f;
 	float FreezeAlpha = 0.0f;
+	// 성능: 먼 몸(메시 LOD ≥ UPlayerAnim::CheapPostProcessLOD, 허용된 몸만)은 조준 상체 풀이·상체 자세·엄폐 장전 상체·준비 자세를 건너뛴다
+	bool bCheapPost = false;
 	// 디버그: 이번 프레임 보정 전 오차와 보정 후 남은 오차 (도)
 	FVector2D SolvedError = FVector2D::ZeroVector;
 	FVector2D SolvedTotal = FVector2D::ZeroVector;
@@ -94,7 +96,16 @@ public:
 	// 지난 프레임에 보인 자세를 붙잡아 BlendTime 동안 새 자세로 넘긴다. 캡슐 Yaw를 YawDelta만큼 막 돌렸으면
 	// 붙잡은 자세를 그만큼 되돌려 월드에서 같은 자세로 보이게 한다 (엄폐 전환이 끝나며 몸 방향이 바뀔 때).
 	void StartPoseFreeze(float YawDelta, float BlendTime);
-	
+
+	// 성능: 이 몸은 멀거나 화면 밖이면 자세 계산을 줄여도 된다 (적만 켠다. 플레이어는 늘 꺼져 있어 영향 없음)
+	bool bAllowCheapPostProcess = false;
+	// 메시 LOD가 이 값 이상이면 무거운 후처리를 건너뛴다 (bAllowCheapPostProcess일 때만)
+	UPROPERTY(EditAnywhere, Category = Performance)
+	int32 CheapPostProcessLOD = 2;
+	// 보이는 자세가 대충인지 (멀어서 조준 후처리를 건너뜀).
+	// 이때는 총열 정렬 같은 자세 검사가 지난 자세라 믿을 수 없다
+	bool IsPoseApproximate() const;
+
 	UPROPERTY(BlueprintReadOnly, Category = MotionMatching)
 	FTransformTrajectory Trajectory;
 	UPROPERTY(BlueprintReadOnly, Category = MotionMatching)

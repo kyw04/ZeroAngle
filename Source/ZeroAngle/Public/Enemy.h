@@ -36,6 +36,25 @@ public:
 	// 죽을 때 몸 정리: 엄폐 해제(전환 클립 포함), 사격 중지·장전 취소, 조종 멈춤, 메시 래그돌, 캡슐 충돌 끔
 	void OnDied();
 
+	// 성능(za.EnemyAnimLOD): 켜면 먼 적은 애니메이션 갱신 프레임을 건너뛰고(화면 크기 구간별), 화면 밖이면 4프레임에 한 번 갱신하며,
+	// 메시 LOD가 높으면 무거운 후처리를 건너뛴다. 끄면 플레이어와 같이 매 프레임 전부 한다
+	void ApplyAnimLOD(bool bOn);
+
+	// 애니메이션 갱신 빈도 구간 (엔진 MaxDistanceFactor 값: 7m≈0.026, 15m≈0.003, 카메라 뒤 그림자로만 그려지면 0).
+	// 이보다 크면 매 프레임, 그다음 구간까지는 1프레임 건너뜀, 그보다 작으면 3프레임 건너뜀
+	UPROPERTY(EditAnywhere, Category = "AI|Performance")
+	float AnimFullRateScreenSize = 0.015f;
+	UPROPERTY(EditAnywhere, Category = "AI|Performance")
+	float AnimHalfRateScreenSize = 0.002f;
+
+protected:
+	virtual void BeginPlay() override;
+
+private:
+	void OnAnimUpdateRateParamsCreated(struct FAnimUpdateRateParameters* Params);
+
+public:
+
 	// 죽을 때 메시에 물리 에셋이 없으면 이걸 넣어 래그돌로 만든다 (마네킹 메시는 물리 에셋이 비어 있다)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "AI")
 	TObjectPtr<class UPhysicsAsset> RagdollPhysicsAsset;

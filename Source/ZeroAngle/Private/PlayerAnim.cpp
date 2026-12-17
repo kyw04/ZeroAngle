@@ -731,6 +731,8 @@ void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
 	FreezeSerial = Anim->PoseFreezeSerial;
 	FreezeYaw = Anim->PoseFreezeYaw;
 	FreezeAlpha = Anim->PoseFreezeAlpha;
+	const USkeletalMeshComponent* Comp = Anim->GetSkelMeshComponent();
+	bCheapPost = Anim->bAllowCheapPostProcess && Comp && Comp->GetPredictedLODLevel() >= Anim->CheapPostProcessLOD;
 }
 
 void FPlayerAnimProxy::ApplyUpperBodyPose(FPoseContext& Output)
@@ -906,16 +908,18 @@ bool FPlayerAnimProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* I
 		EvaluateAnimationNode_WithRoot(Output, InRootNode);
 	if (InRootNode == GetRootNode() && CoverPelvisAlpha > 0.0f && CoverPelvisStrength > 0.0f)
 		ApplyCoverPelvisDrop(Output);
-	if (InRootNode == GetRootNode() && CoverReloadAlpha > 0.0f && UpperPoseAnim)
+	// 먼 몸은 아래 무거운 후처리를 건너뛴다 (자세 붙잡기는 전환 끝 몸 돌기를 가리므로 그대로 둔다)
+	const bool bFull = !bCheapPost;
+	if (bFull && InRootNode == GetRootNode() && CoverReloadAlpha > 0.0f && UpperPoseAnim)
 		ApplyCoverReloadUpperBody(Output);
-	if (InRootNode == GetRootNode() && UpperAlpha > 0.0f && UpperPoseAnim)
+	if (bFull && InRootNode == GetRootNode() && UpperAlpha > 0.0f && UpperPoseAnim)
 		ApplyUpperBodyPose(Output);
-	if (InRootNode == GetRootNode() && bAimActive)
+	if (bFull && InRootNode == GetRootNode() && bAimActive)
 	{
 		SolveAimSpine(Output);
 		AimHeadAtPoint(Output.Pose, GetComponentTransform().InverseTransformPosition(AimPointWorld), AimAlpha);
 	}
-	if (InRootNode == GetRootNode() && ReadyAlpha > 0.0f && ExtendAlpha < 1.0f && bReadyMuzzleValid)
+	if (bFull && InRootNode == GetRootNode() && ReadyAlpha > 0.0f && ExtendAlpha < 1.0f && bReadyMuzzleValid)
 		ApplyReadyPose(Output);
 	if (InRootNode == GetRootNode())
 		ApplyPoseFreeze(Output);
@@ -1635,6 +1639,14 @@ void UPlayerAnim::UpdateReadyPose(float DeltaSeconds)
 	const FVector Head = Mesh->GetSocketLocation(TEXT("head"));
 	DebugHandHeadDist = FMath::Min3(FVector::Dist(Head, Muzzle.GetLocation()), FVector::Dist(Head, Mesh->GetSocketLocation(TEXT("hand_r"))),
 		FVector::Dist(Head, Mesh->GetSocketLocation(TEXT("hand_l"))));
+}
+
+bool UPlayerAnim::IsPoseApproximate() const
+{
+	if (!bAllowCheapPostProcess)
+		return false;
+	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
+	return !Mesh || Mesh->GetPredictedLODLevel() >= CheapPostProcessLOD;
 }
 
 bool UPlayerAnim::IsArmExtended() const

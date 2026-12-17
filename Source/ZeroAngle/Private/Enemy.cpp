@@ -25,6 +25,30 @@
 #include "Camera/CameraComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "PlayerAnim.h"
+#include "Engine/Engine.h"
+#include "EngineUtils.h"
+#include "HAL/IConsoleManager.h"
+
+// 먼·화면 밖 적 애니메이션 줄이기. 바꾸면 지금 있는 적 모두에 바로 적용 (끄고 켜서 비교용)
+static int32 GEnemyAnimLOD = 1;
+static void OnEnemyAnimLODChanged(IConsoleVariable*)
+{
+	if (!GEngine)
+		return;
+	for (const FWorldContext& Context : GEngine->GetWorldContexts())
+	{
+		UWorld* World = Context.World();
+		if (!World || !World->IsGameWorld())
+			continue;
+		for (TActorIterator<AEnemy> It(World); It; ++It)
+			It->ApplyAnimLOD(GEnemyAnimLOD != 0);
+	}
+}
+static FAutoConsoleVariableRef CVarEnemyAnimLOD(
+	TEXT("za.EnemyAnimLOD"), GEnemyAnimLOD,
+	TEXT("1: 먼 적은 애니메이션 갱신 프레임을 건너뛰고 화면 밖이면 뼈 계산을 안 하며 LOD가 높으면 후처리를 건너뜀. 0: 매 프레임 전부"),
+	FConsoleVariableDelegate::CreateStatic(&OnEnemyAnimLODChanged));
 
 AEnemy::AEnemy()
 {
@@ -57,10 +81,45 @@ AEnemy::AEnemy()
 	Driver = CreateDefaultSubobject<UShooterAIDriver>(TEXT("Driver"));
 	CoverFinder = CreateDefaultSubobject<UEnemyCoverFinderComponent>(TEXT("CoverFinder"));
 
+	// 애니메이션 갱신 빈도 파라미터는 등록 전에 만들어지며 이 콜백으로 구간을 정한다. 켜고 끄기는 ApplyAnimLOD
+	GetMesh()->bEnableUpdateRateOptimizations = true;
+	GetMesh()->OnAnimUpdateRateParamsCreated.BindUObject(this, &AEnemy::OnAnimUpdateRateParamsCreated);
+
 	static ConstructorHelpers::FObjectFinder<UPhysicsAsset> RagdollFinder(
 		TEXT("/Game/Fab/UEFN_Mannequin/Model/SKM_UEFN_Mannequin_PhysicsAsset.SKM_UEFN_Mannequin_PhysicsAsset"));
 	if (RagdollFinder.Succeeded())
 		RagdollPhysicsAsset = RagdollFinder.Object;
+}
+
+void AEnemy::BeginPlay()
+{
+	Super::BeginPlay();
+	ApplyAnimLOD(GEnemyAnimLOD != 0);
+}
+
+void AEnemy::OnAnimUpdateRateParamsCreated(FAnimUpdateRateParameters* Params)
+{
+	if (!Params)
+		return;
+	// 화면 크기 > Full: 매 프레임, > Half: 1프레임 건너뜀, 그 아래: 3프레임 건너뜀 (같은 값을 두 번 넣어 2를 건너뛴다)
+	Params->bShouldUseLodMap = false;
+	Params->BaseVisibleDistanceFactorThesholds = { AnimFullRateScreenSize, AnimHalfRateScreenSize, AnimHalfRateScreenSize };
+	Params->BaseNonRenderedUpdateRate = 4;
+	// 건너뛴 프레임은 앞뒤 자세를 보간해 끊겨 보이지 않게 한다
+	Params->bInterpolateSkippedFrames = true;
+	Params->MaxEvalRateForInterpolation = 4;
+}
+
+void AEnemy::ApplyAnimLOD(bool bOn)
+{
+	USkeletalMeshComponent* Body = GetMesh();
+	if (!Body)
+		return;
+	// 화면 밖이어도 뼈 계산은 멈추지 않는다 (갱신 빈도만 BaseNonRenderedUpdateRate로 줄인다):
+	// 무기의 사격 판단이 애님 값(조준·팔 뻗기)을, 시야·조준이 머리 뼈 위치를 읽기 때문 — 카메라 뒤 적도 내밀어 보고 쏴야 한다
+	Body->bEnableUpdateRateOptimizations = bOn;
+	if (UPlayerAnim* Anim = Cast<UPlayerAnim>(Body->GetAnimInstance()))
+		Anim->bAllowCheapPostProcess = bOn;
 }
 
 void AEnemy::GetAimView(FVector& OutLoc, FVector& OutDir) const

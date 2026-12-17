@@ -538,7 +538,8 @@ bool UPlayerWeaponComponent::PrepareHipShot()
 	const float YawGap = Me->GetController() ? FMath::Abs(FMath::FindDeltaAngleDegrees(Me->GetActorRotation().Yaw, Me->GetControlRotation().Yaw)) : 0.f;
 	// 캡슐이 돌아와도 보이는 몸·총열은 조금 늦으므로 총열이 조준선에 들어올 때(지난 프레임 오차)까지 기다린다
 	const UPlayerAnim* Anim = Me->GetMesh() ? Cast<UPlayerAnim>(Me->GetMesh()->GetAnimInstance()) : nullptr;
-	const bool bBarrelOnTarget = !Anim || (Anim->AimSpineAlpha > 0.9f && Anim->DebugAimError.GetAbsMax() <= CVarHipAimFireBarrelError.GetValueOnGameThread());
+	// 자세가 대충인 몸(먼·화면 밖 적)은 지난 자세의 총열로 재면 안 맞으므로 이 검사를 건너뛴다 (플레이어는 해당 없음)
+	const bool bBarrelOnTarget = !Anim || Anim->IsPoseApproximate() || (Anim->AimSpineAlpha > 0.9f && Anim->DebugAimError.GetAbsMax() <= CVarHipAimFireBarrelError.GetValueOnGameThread());
 	if ((YawGap > HipAimFireYaw || !bBarrelOnTarget) && Now < HipFireDeadline)
 	{
 		bHipFireQueued = true;
