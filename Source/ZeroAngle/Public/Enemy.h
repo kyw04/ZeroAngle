@@ -55,9 +55,6 @@ private:
 
 public:
 
-	// 죽을 때 메시에 물리 에셋이 없으면 이걸 넣어 래그돌로 만든다 (마네킹 메시는 물리 에셋이 비어 있다)
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "AI")
-	TObjectPtr<class UPhysicsAsset> RagdollPhysicsAsset;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
 	TObjectPtr<UEnemyFSM> FSM;

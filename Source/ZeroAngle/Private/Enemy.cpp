@@ -98,11 +98,6 @@ AEnemy::AEnemy(const FObjectInitializer& ObjectInitializer)
 	// 애니메이션 갱신 빈도 파라미터는 등록 전에 만들어지며 이 콜백으로 구간을 정한다. 켜고 끄기는 ApplyAnimLOD
 	GetMesh()->bEnableUpdateRateOptimizations = true;
 	GetMesh()->OnAnimUpdateRateParamsCreated.BindUObject(this, &AEnemy::OnAnimUpdateRateParamsCreated);
-
-	static ConstructorHelpers::FObjectFinder<UPhysicsAsset> RagdollFinder(
-		TEXT("/Game/Fab/UEFN_Mannequin/Model/SKM_UEFN_Mannequin_PhysicsAsset.SKM_UEFN_Mannequin_PhysicsAsset"));
-	if (RagdollFinder.Succeeded())
-		RagdollPhysicsAsset = RagdollFinder.Object;
 }
 
 void AEnemy::BeginPlay()
@@ -155,10 +150,7 @@ void AEnemy::OnDied()
 		CoverFinder->Release();
 	if (HeadHitbox)
 		HeadHitbox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	// 래그돌용 물리 에셋: 메시에 없으면 적 설정 값을 먼저 넣는다 (나머지는 몸 공용)
-	if (USkeletalMeshComponent* Body = GetMesh(); Body && !Body->GetPhysicsAsset() && RagdollPhysicsAsset)
-		Body->SetPhysicsAsset(RagdollPhysicsAsset, true);
-	EnterDeadBody();
+	EnterDeadBody();	// 래그돌 물리 에셋 교체·쓰러뜨리기는 몸 공용
 }
 
 float AEnemy::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent,

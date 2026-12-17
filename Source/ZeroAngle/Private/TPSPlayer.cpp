@@ -43,6 +43,9 @@ ATPSPlayer::ATPSPlayer(const FObjectInitializer& ObjectInitializer)
 		TEXT("/Game/Fab/UEFN_Mannequin/Model/SKM_UEFN_Mannequin_PhysicsAsset.SKM_UEFN_Mannequin_PhysicsAsset"));
 	if (HitPhysFinder.Succeeded())
 		HitPhysicsAsset = HitPhysFinder.Object;
+	static ConstructorHelpers::FObjectFinder<UPhysicsAsset> RagdollPhysFinder(TEXT("/Game/Physics/PA_Mannequin_Ragdoll.PA_Mannequin_Ragdoll"));
+	if (RagdollPhysFinder.Succeeded())
+		RagdollPhysicsAsset = RagdollPhysFinder.Object;
 
 	// 카메라 부품: 파생이 DoNotCreateDefaultSubobject로 빼면 null (적은 카메라를 쓰지 않는다)
 	SpringArm = CreateOptionalDefaultSubobject<USpringArmComponent>(TEXT("SpringArm"));
@@ -159,7 +162,9 @@ void ATPSPlayer::EnterDeadBody()
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	if (USkeletalMeshComponent* Body = GetMesh())
 	{
-		if (!Body->GetPhysicsAsset() && HitPhysicsAsset)
+		if (RagdollPhysicsAsset && Body->GetPhysicsAsset() != RagdollPhysicsAsset)
+			Body->SetPhysicsAsset(RagdollPhysicsAsset, true);	// 살아 있을 때(탄 판정) 에셋 → 래그돌 전용 에셋
+		else if (!Body->GetPhysicsAsset() && HitPhysicsAsset)
 			Body->SetPhysicsAsset(HitPhysicsAsset, true);
 		if (!Body->GetPhysicsAsset())
 			UE_LOG(LogTemp, Warning, TEXT("[Body] %s: 물리 에셋이 없어 래그돌을 못 한다"), *GetName());

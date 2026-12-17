@@ -65,6 +65,12 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Combat")
 	TObjectPtr<class UPhysicsAsset> HitPhysicsAsset;
 
+	// 쓰러질 때 바꿔 끼우는 래그돌 전용 물리 에셋. 비우면 살아 있을 때 에셋을 그대로 쓴다.
+	// 탄 판정용 에셋은 손 바디가 곧은 팔(위팔+아래팔 한 덩어리)에 바로 붙어 있어, 팔꿈치를 굽혀 총을 든 자세에서 래그돌을 켜면
+	// 손 관절이 수십 cm 어긋난 채 시작해 물리가 한 번에 당겨 몸 전체가 튄다. 래그돌 에셋은 손 바디를 뺐다.
+	UPROPERTY(EditAnywhere, Category = "Combat")
+	TObjectPtr<class UPhysicsAsset> RagdollPhysicsAsset;
+
 public:
 	class UCameraComponent* GetCamera() const { return Camera; }
 	class USpringArmComponent* GetSpringArm() const { return SpringArm; }
