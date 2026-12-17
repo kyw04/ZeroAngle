@@ -3,9 +3,11 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "WeaponTypes.h"
+#include "HudFeedbackMath.h"
 #include "ShooterHUDWidget.generated.h"
 
 class UPlayerWeaponComponent;
+class ATPSPlayer;
 class UCameraComponent;
 class UImage;
 class UTextBlock;
@@ -21,6 +23,9 @@ class ZEROANGLE_API UShooterHUDWidget : public UUserWidget
 public:
 	// 플레이어의 무기 컴포넌트에 연결한다 (CreateWidget 직후 호출)
 	void Init(UPlayerWeaponComponent* InWeaponComp, UCameraComponent* InCamera);
+
+	// 플레이어 몸의 맞음 알림에 연결한다 (Init 다음에 호출). 번쩍임과 맞은 방향 표시를 띄운다.
+	void BindBody(ATPSPlayer* Body);
 
 	// 매 프레임 플레이어가 호출한다. (블루프린트 위젯은 C++ NativeTick이 기본으로 돌지 않는다)
 	void UpdateHUD(float DeltaTime);
@@ -67,8 +72,36 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Gauge")
 	FLinearColor GaugeWarnColor = FLinearColor(1.f, 0.4f, 0.2f, 0.95f);
 
+	// 체력 호의 붉은 꼬리: 맞은 뒤 머무는 시간 / 따라 줄어드는 시간(초)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Health")
+	float TrailHoldTime = 0.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Health")
+	float TrailShrinkTime = 1.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Health")
+	FLinearColor TrailColor = FLinearColor(1.f, 0.25f, 0.2f, 0.9f);
+	// 이 비율 미만이면 체력 호를 붉게
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Health")
+	float LowHealthRatio = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Health")
+	FLinearColor LowHealthColor = FLinearColor(1.f, 0.2f, 0.15f, 0.95f);
+	// 맞았을 때 화면 가장자리 번쩍임
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Health")
+	float HitFlashTime = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Health")
+	FLinearColor HitFlashColor = FLinearColor(1.f, 0.f, 0.f, 0.35f);
+	// 맞은 방향 표시: 보이는 시간, 원 반지름(화면 높이 비율, 게이지 반지름보다 크면 게이지 바깥), 호 반각(도), 색
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Health")
+	float HitIndicatorTime = 1.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Health")
+	float HitIndicatorRadius = 0.36f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Health")
+	float HitIndicatorHalfAngle = 14.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Health")
+	FLinearColor HitIndicatorColor = FLinearColor(1.f, 0.15f, 0.1f, 0.9f);
+
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual void NativeDestruct() override;
 	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
 		FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override;
 
@@ -112,4 +145,21 @@ private:
 	int32 GaugeMagSize = 0;
 	bool bGaugeReloading = false;
 	bool bGaugeHasWeapon = false;
+
+	// 체력 알림
+	void HandleBodyHit(float Damage, AActor* Source, FVector SourceLocation);
+	struct FHitMarkerEntry
+	{
+		TWeakObjectPtr<AActor> Source;
+		FVector Location = FVector::ZeroVector;
+		double Time = 0.0;
+	};
+	TWeakObjectPtr<ATPSPlayer> BoundBody;
+	FDelegateHandle BodyHitHandle;
+	FHealthTrail HealthTrail;
+	TArray<FHitMarkerEntry> HitIndicators;
+	double LastBodyHitTime = -1000.0;
+	// 그리기용 (UpdateHUD에서 갱신)
+	float FlashAlpha = 0.f;
+	TArray<FVector2D> PaintIndicators;	// X = 화면 각도(라디안), Y = 알파 배율
 };

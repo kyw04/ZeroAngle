@@ -96,6 +96,7 @@ void ATPSPlayer::BeginPlay()
 			if (HUD)
 			{
 				HUD->Init(WeaponComp, Camera);
+				HUD->BindBody(this);
 				HUD->AddToViewport(0);
 			}
 		}

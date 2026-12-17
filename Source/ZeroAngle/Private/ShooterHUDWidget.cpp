@@ -33,6 +33,46 @@ void UShooterHUDWidget::Init(UPlayerWeaponComponent* InWeaponComp, UCameraCompon
 	}
 }
 
+void UShooterHUDWidget::BindBody(ATPSPlayer* Body)
+{
+	if (ATPSPlayer* Old = BoundBody.Get())
+	{
+		Old->OnBodyHit.Remove(BodyHitHandle);
+	}
+	BoundBody = Body;
+	BodyHitHandle = Body ? Body->OnBodyHit.AddUObject(this, &UShooterHUDWidget::HandleBodyHit) : FDelegateHandle();
+}
+
+void UShooterHUDWidget::NativeDestruct()
+{
+	if (ATPSPlayer* Body = BoundBody.Get())
+	{
+		Body->OnBodyHit.Remove(BodyHitHandle);
+	}
+	BoundBody.Reset();
+	Super::NativeDestruct();
+}
+
+void UShooterHUDWidget::HandleBodyHit(float Damage, AActor* Source, FVector SourceLocation)
+{
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	LastBodyHitTime = Now;
+	if (!Source)
+	{
+		return;	// 쏜 쪽이 없으면 방향 표시는 없다
+	}
+	for (FHitMarkerEntry& E : HitIndicators)
+	{
+		if (E.Source.Get() == Source)
+		{
+			E.Location = SourceLocation;
+			E.Time = Now;
+			return;
+		}
+	}
+	HitIndicators.Add({ Source, SourceLocation, Now });
+}
+
 void UShooterHUDWidget::HandleHitConfirmed(EHitKind Kind)
 {
 	if (Kind == EHitKind::None)
@@ -138,6 +178,31 @@ void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 		GaugeAmmo = bHasWeapon ? Weapon->AmmoInMag : 0;
 		GaugeMagSize = bHasWeapon ? Weapon->GetData()->MagazineSize : 0;
 		bGaugeReloading = bHasWeapon && WC->IsReloading();
+		HealthTrail.Update(GaugeHealthRatio, DeltaTime, TrailHoldTime, TrailShrinkTime);
+	}
+
+	// 피격 번쩍임과 맞은 방향 (방향은 매 프레임 지금 보는 방향 기준으로 다시 계산)
+	{
+		FlashAlpha = HitFlashTime > 0.f ? FMath::Clamp(1.f - static_cast<float>(Now - LastBodyHitTime) / HitFlashTime, 0.f, 1.f) : 0.f;
+		PaintIndicators.Reset();
+		const ATPSPlayer* Body = BoundBody.Get();
+		// 위치는 맞은 몸 기준(어깨 너머 카메라 기준이면 오른쪽 적이 1시 방향으로 보인다), 방향은 카메라가 보는 쪽
+		FVector ViewLoc = Body ? Body->GetActorLocation() : (Camera.IsValid() ? Camera->GetComponentLocation() : FVector::ZeroVector);
+		float ViewYaw = 0.f;
+		if (Camera.IsValid())
+		{
+			ViewYaw = Camera->GetComponentRotation().Yaw;
+		}
+		else if (Body)
+		{
+			ViewYaw = Body->GetControlRotation().Yaw;
+		}
+		HitIndicators.RemoveAll([&](const FHitMarkerEntry& E) { return Now - E.Time >= HitIndicatorTime; });
+		for (const FHitMarkerEntry& E : HitIndicators)
+		{
+			const float Alpha = HitIndicatorTime > 0.f ? FMath::Clamp(1.f - static_cast<float>(Now - E.Time) / HitIndicatorTime, 0.f, 1.f) : 0.f;
+			PaintIndicators.Add(FVector2D(FHitDirection::ScreenAngle(ViewLoc, ViewYaw, E.Location), Alpha));
+		}
 	}
 
 	// 탄약: 현재 / 탄창, 재장전 중엔 RELOADING (옆 게이지를 그리면 글자는 숨긴다)
@@ -168,17 +233,54 @@ int32 UShooterHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 	FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
 {
 	int32 Layer = Super::NativePaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
-	if (!bDrawSideGauges)
-	{
-		return Layer;
-	}
-
 	const FVector2D Size = AllottedGeometry.GetLocalSize();
 	if (Size.X <= 0.f || Size.Y <= 0.f)
 	{
 		return Layer;
 	}
 	++Layer;
+	const FVector2D Center = Size * 0.5f;
+	const FPaintGeometry PaintGeo = AllottedGeometry.ToPaintGeometry();
+	const FLinearColor Tint = InWidgetStyle.GetColorAndOpacityTint();
+
+	// 피격 번쩍임: 화면 네 가장자리 띠 (안쪽으로 갈수록 옅게 여러 겹)
+	if (FlashAlpha > 0.f)
+	{
+		const float Band = Size.Y * 0.06f;
+		const int32 Layers = 6;
+		for (int32 k = 0; k < Layers; ++k)
+		{
+			const float Inset = Band * (k + 0.5f) / Layers;
+			FLinearColor Col = HitFlashColor;
+			Col.A *= FlashAlpha * (1.f - float(k) / Layers);
+			const TArray<FVector2D> Rect = { FVector2D(Inset, Inset), FVector2D(Size.X - Inset, Inset), FVector2D(Size.X - Inset, Size.Y - Inset),
+				FVector2D(Inset, Size.Y - Inset), FVector2D(Inset, Inset) };
+			FSlateDrawElement::MakeLines(OutDrawElements, Layer, PaintGeo, Rect, ESlateDrawEffect::None, Col * Tint, true, Band / Layers * AllottedGeometry.Scale);
+		}
+	}
+
+	// 맞은 방향: 화면 가운데 원 위의 짧은 호 (0 = 위, 시계 방향 +)
+	for (const FVector2D& Ind : PaintIndicators)
+	{
+		const float Radius = Size.Y * HitIndicatorRadius;
+		const float HalfA = FMath::DegreesToRadians(HitIndicatorHalfAngle);
+		const int32 Steps = FMath::Max(2, FMath::CeilToInt(HitIndicatorHalfAngle * 2.f / 1.5f));
+		TArray<FVector2D> Pts;
+		Pts.Reserve(Steps + 1);
+		for (int32 i = 0; i <= Steps; ++i)
+		{
+			const float A = Ind.X + FMath::Lerp(-HalfA, HalfA, float(i) / Steps);
+			Pts.Add(FVector2D(Center.X + Radius * FMath::Sin(A), Center.Y - Radius * FMath::Cos(A)));
+		}
+		FLinearColor Col = HitIndicatorColor;
+		Col.A *= Ind.Y;
+		FSlateDrawElement::MakeLines(OutDrawElements, Layer, PaintGeo, Pts, ESlateDrawEffect::None, Col * Tint, true, FMath::Max(2.f, Size.Y * 0.008f) * AllottedGeometry.Scale);
+	}
+
+	if (!bDrawSideGauges)
+	{
+		return Layer;
+	}
 	const FVector2D C = Size * 0.5f;
 	const float U = Size.Y / 1449.f * GaugeThicknessScale;	// 기준 이미지(높이 1449) 픽셀 → 화면
 	const float R = Size.Y * GaugeRadius;
@@ -219,12 +321,14 @@ int32 UShooterHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 		}
 	};
 
-	// 왼쪽: 체력 호. 아래에서 위로 비율만큼 채운다
+	// 왼쪽: 체력 호. 아래에서 위로 비율만큼 채운다. 회색 → 붉은 꼬리(지금~꼬리) → 흰색(낮으면 붉게)
 	{
 		const float Thick = 20.f * U;
 		const float FillTop = -Half + 2.f * Half * GaugeHealthRatio;
-		Arc(-1.f, FillTop, Half, R, GaugeEmptyColor, Thick);
-		Arc(-1.f, -Half, FillTop, R, GaugeFillColor, Thick);
+		const float TrailTop = -Half + 2.f * Half * FMath::Clamp(HealthTrail.Trail, GaugeHealthRatio, 1.f);
+		Arc(-1.f, TrailTop, Half, R, GaugeEmptyColor, Thick);
+		Arc(-1.f, FillTop, TrailTop, R, TrailColor, Thick);
+		Arc(-1.f, -Half, FillTop, R, GaugeHealthRatio < LowHealthRatio ? LowHealthColor : GaugeFillColor, Thick);
 		Caps(-1.f);
 	}
 
