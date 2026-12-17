@@ -88,6 +88,10 @@ void UPlayerWeaponComponent::SetupPlayerInputBinding(UEnhancedInputComponent* Pl
 
 // 견착·정조준 중 카메라 위아래 한도. 이 범위를 넘으면 상체 보정이 한도에 걸려 총열이 조준선에서 벗어나고,
 // 아래로 -83° 아래에서는 보정이 매 프레임 크게 바뀌어 애니메이션이 떨린다 (za.TestPitchSweep으로 측정: 정렬 유지 -75°~71°).
+// AI가 조종하는 몸(적)의 탄선 그리기. 플레이어 탄선은 늘 그린다.
+static TAutoConsoleVariable<int32> CVarDebugAIShotLines(
+	TEXT("za.DebugAIShotLines"), 0, TEXT("적(AI 몸)이 쏜 탄선 그리기 (0 = 끔, 1 = 켬)"));
+
 static TAutoConsoleVariable<float> CVarAimPitchMin(
 	TEXT("za.AimPitchMin"),
 	-74.0f,
@@ -649,7 +653,8 @@ void UPlayerWeaponComponent::TryFire()
 	const FVector MuzzleLoc = Weapon->GetMuzzleTransform().GetLocation();
 	const FHitscanResult Result = UHitscanLibrary::Trace(GetWorld(), CameraLoc, AimDir, MuzzleLoc, Data->Range, Ignore);
 
-	DrawDebugLine(GetWorld(), MuzzleLoc, Result.TraceEnd, Result.bHit ? FColor::Red : FColor::Yellow, false, 1.0f, 0, 0.5f);
+	if (!Me->IsBodyLogVerbose() || CVarDebugAIShotLines.GetValueOnGameThread() != 0)
+		DrawDebugLine(GetWorld(), MuzzleLoc, Result.TraceEnd, Result.bHit ? FColor::Red : FColor::Yellow, false, 1.0f, 0, 0.5f);
 	// 탄이 엉뚱한 방향(예: 하늘)으로 나가는지 추적용: 카메라 정면과 실제 탄 방향(총구→끝점)의 차이
 	{
 		const FVector CamFwd = CameraDir;

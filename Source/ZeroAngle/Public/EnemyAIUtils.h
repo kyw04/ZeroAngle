@@ -14,6 +14,8 @@ namespace EnemyAI
 
 	/** 콘솔: ai.EnemyDebug 0/1 */
 	ZEROANGLE_API bool IsDebugEnabled();
+	// 시야 원뿔 그리기 (선이 많아 따로 끈다, ai.EnemyDebugSight)
+	ZEROANGLE_API bool IsSightDebugEnabled();
 
 	ZEROANGLE_API bool IsEnemyAI(const AActor* Actor);
 

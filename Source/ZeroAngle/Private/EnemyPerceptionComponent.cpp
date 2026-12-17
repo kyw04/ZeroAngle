@@ -86,7 +86,7 @@ void UEnemyPerceptionComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 	}
 
 #if ENABLE_DRAW_DEBUG
-	if (EnemyAI::IsDebugEnabled())
+	if (EnemyAI::IsSightDebugEnabled())
 		DrawDebug();
 #endif
 }
