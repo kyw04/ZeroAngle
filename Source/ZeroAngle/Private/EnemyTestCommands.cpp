@@ -62,10 +62,14 @@ namespace EnemyTest
 		return nullptr;
 	}
 
+	// 적 테스트는 적의 행동을 보는 것이라 플레이어가 맞아 죽지 않게 한다 (플레이어 체력 테스트는 다시 켠다)
 	ATPSPlayer* GetPlayer(UWorld* World)
 	{
 		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
-		return PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+		ATPSPlayer* P = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+		if (P)
+			P->SetCanBeDamaged(false);
+		return P;
 	}
 
 	// 지난 테스트가 띄운 적을 지운다

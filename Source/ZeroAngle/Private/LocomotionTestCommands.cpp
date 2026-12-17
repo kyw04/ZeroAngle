@@ -44,7 +44,9 @@ namespace
 	{
 		World = ResolveGameWorld(World);
 		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
-		return PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+		ATPSPlayer* P = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+		if (P) P->SetCanBeDamaged(false);	// 맵에 놓인 적에게 맞아 죽지 않게 (플레이어 동작 테스트)
+		return P;
 	}
 
 	void StartAim(ATPSPlayer* Player, bool bCrouch)

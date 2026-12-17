@@ -208,6 +208,7 @@ namespace
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			if (Player) Player->SetCanBeDamaged(false);	// 맵에 놓인 적에게 맞아 죽지 않게 (플레이어 동작 테스트)
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			static const TCHAR* Tags[] = { TEXT("CoverTest_Low"), TEXT("CoverTest_High"), TEXT("CoverTest_Box"), TEXT("CoverTest_Step"), TEXT("CoverTest_Low") };
 			if (!Player || Case < 0 || Case > 4)
@@ -281,6 +282,7 @@ namespace
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			if (Player) Player->SetCanBeDamaged(false);	// 맵에 놓인 적에게 맞아 죽지 않게 (플레이어 동작 테스트)
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			if (!Player || Case < 0 || Case > 3)
 			{
@@ -393,6 +395,7 @@ namespace
 			World = CoverResolveWorld(World);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			if (Player) Player->SetCanBeDamaged(false);	// 맵에 놓인 적에게 맞아 죽지 않게 (플레이어 동작 테스트)
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			const float ViewYaw = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.f;
 			if (!Player || Case < 0 || Case > 13)
@@ -626,6 +629,7 @@ namespace
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			if (Player) Player->SetCanBeDamaged(false);	// 맵에 놓인 적에게 맞아 죽지 않게 (플레이어 동작 테스트)
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			if (!Player || Case < 0 || Case > 25)
 			{
@@ -932,6 +936,7 @@ namespace
 			World = CoverResolveWorld(World);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			if (Player) Player->SetCanBeDamaged(false);	// 맵에 놓인 적에게 맞아 죽지 않게 (플레이어 동작 테스트)
 			if (!Player)
 				return;
 			const USkeletalMeshComponent* Mesh = Player->GetMesh();
