@@ -1,5 +1,5 @@
 // 플레이어 체력·죽음을 사람 입력 없이 확인하는 디버그 콘솔 명령. PIE 중에 쓴다. [PlayerHealth] 로그
-// za.TestPlayerHealth <0 쏜 쪽 없는 피해와 회복|1 죽음(적은 쏘기를 멈춤)|2 게임 오버 화면과 다시 시작|3 적 이중 피해 없음|4 HUD 알림(오른쪽 적에게 30 피해, 화면 두 장)|5 낮은 체력 HUD(쏜 쪽 없이 80 피해, 화면 한 장)>
+// za.TestPlayerHealth <0 쏜 쪽 없는 피해와 회복|1 죽음(적은 쏘기를 멈춤)|2 게임 오버 화면과 다시 시작|3 적 이중 피해 없음|4 HUD 알림(오른쪽 적에게 30 피해, 화면 두 장)|5 낮은 체력 HUD(쏜 쪽 없이 80 피해, 화면 한 장)|6 죽을 때 래그돌 튐 측정(적·플레이어)>
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
 #include "Engine/World.h"
@@ -17,6 +17,8 @@
 #include "ZeroAngleGameMode.h"
 #include "GameOverWidget.h"
 #include "Components/Button.h"
+#include "Containers/Ticker.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "GameFramework/PlayerController.h"
 
@@ -190,6 +192,82 @@ namespace PlayerHealthTest
 		});
 	}
 
+	// 래그돌 튐 측정: 몸의 모든 뼈 중 가장 빠른 속도, 골반이 처음보다 가장 높이 뜬 높이, 3초 뒤 골반 수평 이동
+	struct FRagdollProbe
+	{
+		TWeakObjectPtr<ATPSPlayer> Body;
+		FString Label;
+		FVector PelvisStart = FVector::ZeroVector;
+		float MaxSpeed = 0.f;
+		FName MaxSpeedBone;
+		float MaxSpeedAt = 0.f;
+		float MaxRise = 0.f;
+		float MaxHoriz = 0.f;
+		float Time = 0.f;
+	};
+
+	void ProbeRagdoll(ATPSPlayer* Body, const FString& Label)
+	{
+		TSharedRef<FRagdollProbe> R = MakeShared<FRagdollProbe>();
+		R->Body = Body;
+		R->Label = Label;
+		R->PelvisStart = Body->GetMesh()->GetBoneLocation(TEXT("pelvis"));
+		const float AnimSpeed = Body->GetVelocity().Size();
+		UE_LOG(LogTemp, Display, TEXT("[Ragdoll] %s 시작: 몸 속도=%.0f 골반=(%.0f,%.0f,%.0f) 바디수=%d"), *Label, AnimSpeed,
+			R->PelvisStart.X, R->PelvisStart.Y, R->PelvisStart.Z, Body->GetMesh()->Bodies.Num());
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([R](float Dt)
+		{
+			ATPSPlayer* B = R->Body.Get();
+			if (!B)
+				return false;
+			R->Time += Dt;
+			USkeletalMeshComponent* M = B->GetMesh();
+			for (const FBodyInstance* BI : M->Bodies)
+			{
+				if (!BI || !BI->IsValidBodyInstance())
+					continue;
+				const float S = BI->GetUnrealWorldVelocity().Size();
+				if (S > R->MaxSpeed)
+				{
+					R->MaxSpeed = S;
+					R->MaxSpeedAt = R->Time;
+					R->MaxSpeedBone = BI->BodySetup.IsValid() ? BI->BodySetup->BoneName : NAME_None;
+				}
+			}
+			const FVector Pel = M->GetBoneLocation(TEXT("pelvis"));
+			R->MaxRise = FMath::Max(R->MaxRise, Pel.Z - R->PelvisStart.Z);
+			R->MaxHoriz = FMath::Max(R->MaxHoriz, FVector::Dist2D(Pel, R->PelvisStart));
+			if (R->Time < 3.f)
+				return true;
+			UE_LOG(LogTemp, Display, TEXT("[Ragdoll] 끝 %s: 뼈 최대 속도=%.0f(%s, t=%.2f) 골반 최대 상승=%.0f 골반 최대 수평 이동=%.0f 3초 뒤 수평=%.0f"),
+				*R->Label, R->MaxSpeed, *R->MaxSpeedBone.ToString(), R->MaxSpeedAt, R->MaxRise, R->MaxHoriz, FVector::Dist2D(Pel, R->PelvisStart));
+			return false;
+		}));
+	}
+
+	// 적은 앞 6m에서 플레이어가 쏜 것으로 몸통에 큰 피해, 플레이어는 쏜 쪽 없이 큰 피해로 동시에 쓰러뜨려 잰다
+	void RunCase6(UWorld* World, ATPSPlayer* P)
+	{
+		const FVector Fwd = P->GetActorForwardVector().GetSafeNormal2D();
+		AEnemy* E = SpawnEnemy(World, FTransform((-Fwd).Rotation(), P->GetActorLocation() + Fwd * 600.f));
+		TWeakObjectPtr<ATPSPlayer> WeakP(P);
+		TWeakObjectPtr<AEnemy> WeakE(E);
+		After(1.0f, [WeakP, WeakE]()
+		{
+			if (AEnemy* E2 = WeakE.Get())
+			{
+				ProbeRagdoll(E2, TEXT("적"));
+				if (ATPSPlayer* P2 = WeakP.Get())
+					Hit(E2, 1000.f, P2->GetController(), P2);
+			}
+			if (ATPSPlayer* P2 = WeakP.Get())
+			{
+				ProbeRagdoll(P2, TEXT("플레이어"));
+				Hit(P2, 1000.f, nullptr, nullptr);
+			}
+		});
+	}
+
 	void RunCase3(UWorld* World, ATPSPlayer* P)
 	{
 		const FVector Fwd = P->GetActorForwardVector().GetSafeNormal2D();
@@ -216,7 +294,7 @@ namespace PlayerHealthTest
 
 	FAutoConsoleCommandWithWorldAndArgs TestPlayerHealthCmd(
 		TEXT("za.TestPlayerHealth"),
-		TEXT("za.TestPlayerHealth <0 쏜 쪽 없는 피해와 회복|1 죽음|2 게임 오버와 다시 시작|3 적 이중 피해 없음|4 HUD 알림|5 낮은 체력 HUD>"),
+		TEXT("za.TestPlayerHealth <0 쏜 쪽 없는 피해와 회복|1 죽음|2 게임 오버와 다시 시작|3 적 이중 피해 없음|4 HUD 알림|5 낮은 체력 HUD|6 래그돌 튐 측정>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = ResolveWorld(InWorld);
@@ -238,6 +316,7 @@ namespace PlayerHealthTest
 			case 3: RunCase3(World, P); break;
 			case 4: RunCase4(World, P); break;
 			case 5: RunCase5(World, P); break;
+			case 6: RunCase6(World, P); break;
 			default: UE_LOG(LogTemp, Warning, TEXT("[PlayerHealth] 모르는 case %d"), Case); break;
 			}
 		}));
