@@ -75,7 +75,7 @@ public:
 
 	// 게임 시작 때 화면 위쪽 가운데에 잠깐 띄우는 안내 문구. 비우면 안 띄운다
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|StartBanner")
-	FText StartBannerText = FText::FromString(TEXT("모든 목표를 달성하세요!"));
+	FText StartBannerText = FText::FromString(TEXT("모든 미션을 달성하세요!"));
 	// 보이는 시간(초, 나타나고 사라지는 시간 포함)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|StartBanner")
 	float StartBannerDuration = 4.f;
