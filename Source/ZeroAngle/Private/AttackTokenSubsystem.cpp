@@ -56,11 +56,44 @@ void UAttackTokenSubsystem::Release(AActor* Target, UObject* Requester, float Co
 		CooldownUntil.Add(Key, GetWorld()->GetTimeSeconds() + Cooldown);
 }
 
+bool UAttackTokenSubsystem::IsFlankFree(const AActor* Target) const
+{
+	const TWeakObjectPtr<AActor> Key(const_cast<AActor*>(Target));
+	if (const TWeakObjectPtr<UObject>* Holder = Flankers.Find(Key); Holder && Holder->IsValid())
+		return false;
+	if (const double* Until = FlankCooldownUntil.Find(Key); Until && GetWorld()->GetTimeSeconds() < *Until)
+		return false;
+	return true;
+}
+
+bool UAttackTokenSubsystem::TryClaimFlank(AActor* Target, UObject* Requester)
+{
+	if (!Target || !Requester || !IsFlankFree(Target))
+		return false;
+	Flankers.Add(TWeakObjectPtr<AActor>(Target), TWeakObjectPtr<UObject>(Requester));
+	return true;
+}
+
+void UAttackTokenSubsystem::ReleaseFlank(AActor* Target, UObject* Requester, float Cooldown)
+{
+	const TWeakObjectPtr<AActor> Key(Target);
+	const TWeakObjectPtr<UObject>* Holder = Flankers.Find(Key);
+	if (!Holder || Holder->Get() != Requester)
+		return;
+	Flankers.Remove(Key);
+	FlankCooldownUntil.Add(Key, GetWorld()->GetTimeSeconds() + Cooldown);
+}
+
 void UAttackTokenSubsystem::ReleaseAll(UObject* Requester)
 {
 	const TWeakObjectPtr<UObject> Key(Requester);
 	for (TPair<TWeakObjectPtr<AActor>, FTokenPool>& Pair : Pools)
 		Pair.Value.Holders.Remove(Key);
+	for (auto It = Flankers.CreateIterator(); It; ++It)
+	{
+		if (It.Value() == Key)
+			It.RemoveCurrent();
+	}
 }
 
 bool UAttackTokenSubsystem::HasToken(const AActor* Target, const UObject* Requester) const

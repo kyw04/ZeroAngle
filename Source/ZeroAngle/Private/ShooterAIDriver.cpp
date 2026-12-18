@@ -4,11 +4,19 @@
 #include "PlayerMoveComponent.h"
 #include "PlayerWeaponComponent.h"
 #include "PlayerCoverComponent.h"
+#include "EnemyFSM.h"
 #include "AIController.h"
+#include "GameFramework/PlayerController.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+
+static TAutoConsoleVariable<float> CVarAIRunDelay(TEXT("ai.RunDelay"), 0.7f,
+	TEXT("적이 달리기 전에 걷는 시간(초). 0이면 바로 달린다 (서 있다 바로 달리면 달리기 시작 클립이 몸을 숙였다 편다)"));
+static TAutoConsoleVariable<int32> CVarDebugBackwardMove(TEXT("ai.DebugBackwardMove"), 0,
+	TEXT("1이면 적 몸이 이동 방향을 등지고(110도 넘게) 움직일 때 상태를 [BackMove] 로그로 남긴다 (적마다 0.5초에 한 번). 진단용"));
 
 UShooterAIDriver::UShooterAIDriver()
 {
@@ -79,11 +87,20 @@ void UShooterAIDriver::StopMove()
 void UShooterAIDriver::SetGait(EGait Gait)
 {
 	TakeControl();
-	if (UPlayerMoveComponent* Move = Me ? Me->GetMoveComp() : nullptr)
-	{
-		Move->bWalkToggled = Gait == EGait::Walk;
-		Move->bSprintHeld = Gait == EGait::Sprint;
-	}
+	DesiredGait = Gait;
+	ApplyGait();
+}
+
+void UShooterAIDriver::ApplyGait()
+{
+	UPlayerMoveComponent* Move = Me ? Me->GetMoveComp() : nullptr;
+	if (!Move)
+		return;
+	// 이동을 막 시작했으면(걸음이 붙기 전) 걷기로 출발한다
+	const bool bWalkStart = DesiredGait != EGait::Walk && MoveTime < CVarAIRunDelay.GetValueOnGameThread();
+	const EGait Gait = bWalkStart ? EGait::Walk : DesiredGait;
+	Move->bWalkToggled = Gait == EGait::Walk;
+	Move->bSprintHeld = Gait == EGait::Sprint;
 }
 
 void UShooterAIDriver::SetCrouch(bool bCrouch)
@@ -163,6 +180,10 @@ bool UShooterAIDriver::EnterCoverAt(const FCoverInfo& Info)
 	Stand.Z = Me->GetActorLocation().Z;
 	// 붙기 전에 조준을 푼다 (조준 중엔 붙지 않는다)
 	bWantAim = false;
+	bAimHold = false;
+	// 다른 엄폐에 붙은 채로 새 엄폐를 고르면 먼저 떨어진다. 붙은 채면 FSM이 '이미 엄폐함'으로 보고
+	// 옛 자리에서 숨기 단계로 건너뛰어, 몸은 옛 벽을 따라 미끄러지며 새 자리로 끌려간다.
+	LeaveCover();
 	if (!MoveTo(Stand, 25.f))
 		return false;
 	PendingCover = Info;
@@ -227,8 +248,11 @@ void UShooterAIDriver::FeedMove(const FVector& WorldDir)
 			Dir = Slide;
 	}
 	const FVector2D Input = FShooterAIMath::WorldDirToInput(Dir, Me->GetControlRotation().Yaw);
+	// 길을 따라가는 중엔 벽 밀기 검사로 입력을 버리지 않는다: 문틀·패널·모서리처럼 미끄러질 방향도 막히면
+	// 입력이 통째로 버려져 제자리에 서고, 1초 뒤 이동 실패 -> 다른 곳 고르기를 반복했다 (갈까 말까).
+	// 충돌은 캐릭터 이동이 알아서 벽을 따라 미끄러뜨린다. 길이 끝나고 엄폐하려고 벽을 미는 중(이동 아님)엔 검사를 그대로 쓴다(붙기).
 	if (!Input.IsNearlyZero())
-		Move->MoveByInput(Input);
+		Move->MoveByInput(Input, bMoving);
 }
 
 void UShooterAIDriver::TickMove(float DeltaTime)
@@ -244,9 +268,44 @@ void UShooterAIDriver::TickMove(float DeltaTime)
 	}
 	if (IsBusy())
 		return;
-	// 마지막 점은 MoveAcceptRadius로만 끝낸다 (중간 점만 넘긴다)
-	PathIndex = FMath::Min(FShooterAIMath::AdvancePathIndex(PathPoints, PathIndex, Loc, PathReachRadius), PathPoints.Num() - 1);
-	const FVector Dir = (PathPoints[PathIndex] - Loc).GetSafeNormal2D();
+	// 마지막 점은 도착 반경으로 끝낸다. 빨리 와서 지나쳤으면(반경 조금 밖) 돌아서지 말고 도착으로 친다.
+	const int32 Next = FShooterAIMath::AdvancePathIndex(PathPoints, PathIndex, Loc, PathReachRadius);
+	if (Next >= PathPoints.Num() && FVector::Dist2D(Loc, MoveGoal) <= MoveAcceptRadius * 3.f)
+	{
+		StopMove();
+		bArrived = true;
+		return;
+	}
+	PathIndex = FMath::Min(Next, PathPoints.Num() - 1);
+	// 바로 다음 꼭짓점 대신 경로를 따라 조금 앞 점을 본다. 걷는 중엔 방향을 부드럽게 돌린다
+	FVector Ahead = FShooterAIMath::PathLookAhead(PathPoints, PathIndex, Loc, PathLookAheadDist);
+	// 앞보기 점이 모퉁이 너머라 가는 길이 내비 밖(벽)을 가로지르면, 모퉁이 점을 그대로 본다.
+	// 가로지르면 몸이 벽을 정면으로 밀며 거의 못 움직이고 1초 뒤 이동 실패가 났다.
+	if (!Ahead.Equals(PathPoints[PathIndex], 1.f))
+	{
+		FVector NavHit;
+		if (UNavigationSystemV1::NavigationRaycast(Me, Loc, Ahead, NavHit, nullptr, Cast<AController>(Me->GetController())))
+			Ahead = PathPoints[PathIndex];
+	}
+	FVector Want = (Ahead - Loc).GetSafeNormal2D();
+	// 바로 앞에 몸이 걸릴 것(서 있는 다른 적, 내비가 모르는 기둥·소품)이 있으면 그 면을 따라 비켜 간다.
+	// 그냥 밀면 캡슐이 정면으로 막혀 1초 뒤 이동 실패 -> 다른 곳 고르기를 반복했다.
+	if (const UCapsuleComponent* Cap = Me->GetCapsuleComponent(); Cap && !Want.IsNearlyZero())
+	{
+		FCollisionQueryParams AP(SCENE_QUERY_STAT(AIAvoid), false, Me);
+		FHitResult AH;
+		const FVector S = Me->GetActorLocation();
+		if (GetWorld()->SweepSingleByChannel(AH, S, S + Want * AvoidProbeDist, Me->GetActorQuat(), Cap->GetCollisionObjectType(),
+			FCollisionShape::MakeCapsule(Cap->GetScaledCapsuleRadius(), Cap->GetScaledCapsuleHalfHeight() * 0.8f), AP)
+			&& !AH.bStartPenetrating && !Me->GetCharacterMovement()->IsWalkable(AH)
+			&& AH.Distance < FVector::Dist2D(Loc, Ahead) - 20.f)	// 가려는 점(엄폐 벽 앞 등)보다 앞에 있을 때만
+		{
+			const FVector Hint = (PathPoints[FMath::Min(PathIndex + 1, PathPoints.Num() - 1)] - Loc).GetSafeNormal2D();
+			Want = FShooterAIMath::AvoidDir(Want, AH.ImpactNormal, Hint.IsNearlyZero() ? Want : Hint);
+		}
+	}
+	const bool bRolling = Me->GetVelocity().Size2D() > 50.f;
+	const FVector Dir = bRolling ? FShooterAIMath::SteerDir(LastMoveDir, Want, MoveTurnRate, DeltaTime) : Want;
 	LastMoveDir = Dir;
 	FeedMove(Dir);
 
@@ -255,6 +314,27 @@ void UShooterAIDriver::TickMove(float DeltaTime)
 		StuckTimer += DeltaTime;
 		if (StuckTimer >= StuckTime)
 		{
+			// 진단: 왜 못 움직였나 (입력이 벽 밀기 검사에 막혔나, 가속이 없나, 속도 한도가 0인가)
+			const UPlayerMoveComponent* MoveC = Me->GetMoveComp();
+			const UCharacterMovementComponent* CM = Me->GetCharacterMovement();
+			const bool bWallBlocked = MoveC && GetWorld()->GetTimeSeconds() - MoveC->LastWallBlockTime < 0.3;
+			// 가려는 쪽으로 몸(캡슐)을 쓸어 무엇에 걸렸는지 찾는다 (다른 적·소품 등 내비가 모르는 것)
+			FString Blocker = TEXT("-");
+			if (const UCapsuleComponent* Cap = Me->GetCapsuleComponent())
+			{
+				FCollisionQueryParams BP(SCENE_QUERY_STAT(AIStuckDiag), false, Me);
+				FHitResult BH;
+				const FVector S = Me->GetActorLocation();
+				if (GetWorld()->SweepSingleByChannel(BH, S, S + Want * 60.f, Me->GetActorQuat(), Cap->GetCollisionObjectType(),
+					FCollisionShape::MakeCapsule(Cap->GetScaledCapsuleRadius(), Cap->GetScaledCapsuleHalfHeight()), BP))
+					Blocker = FString::Printf(TEXT("%s/%s 높이(발기준)=%.0f"), *GetNameSafe(BH.GetActor()), *GetNameSafe(BH.GetComponent()),
+						BH.ImpactPoint.Z - (S.Z - Cap->GetScaledCapsuleHalfHeight()));
+			}
+			UE_LOG(LogTemp, Verbose, TEXT("[Stuck] %s 못 움직여 이동 실패: 앞을막은것=%s 벽막힘=%d(%s) 가속=%.0f 최대속도=%.0f 이동모드=%d 엄폐=%d 경로점=%d/%d 다음점까지=%.0f 원하는방향=%s 위치=%s 목적지=%s"),
+				*Me->GetName(), *Blocker, bWallBlocked ? 1 : 0, bWallBlocked ? *MoveC->LastWallBlockWhat : TEXT("-"),
+				CM ? CM->GetCurrentAcceleration().Size2D() : -1.f, CM ? CM->GetMaxSpeed() : -1.f, CM ? (int32)CM->MovementMode.GetValue() : -1,
+				(Me->GetCoverComp() && Me->GetCoverComp()->IsInCover()) ? 1 : 0, PathIndex, PathPoints.Num(),
+				FVector::Dist2D(Loc, PathPoints[PathIndex]), *Want.ToCompactString(), *Loc.ToCompactString(), *MoveGoal.ToCompactString());
 			StopMove();
 			bMoveFailed = true;
 		}
@@ -310,9 +390,10 @@ void UShooterAIDriver::TickAim(float DeltaTime)
 	Ctl->SetControlRotation(FShooterAIMath::StepAim(Ctl->GetControlRotation(), Desired, AimYawRate, AimPitchRate, DeltaTime));
 
 	UPlayerWeaponComponent* Weapon = Me->GetWeaponComp();
-	if (Weapon && bWantAim != bAimApplied && !IsBusy())
+	const bool bAimNow = WantsAim();
+	if (Weapon && bAimNow != bAimApplied && !IsBusy())
 	{
-		if (bWantAim)
+		if (bAimNow)
 			Weapon->PressAim();
 		else
 		{
@@ -321,7 +402,7 @@ void UShooterAIDriver::TickAim(float DeltaTime)
 			if (Weapon->GetAimState() != EAimState::None)
 				Weapon->SetAimState(EAimState::None);
 		}
-		bAimApplied = bWantAim;
+		bAimApplied = bAimNow;
 	}
 }
 
@@ -344,7 +425,137 @@ void UShooterAIDriver::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 	if (UPlayerCoverComponent* Cover = Me->GetCoverComp())
 		Cover->bAutoAttach = bCoverPending && !bMoving;
 
+	// 서 있다 출발할 때만 걷기로 시작한다 (이미 걷고 있으면 시간을 이어 센다)
+	if (bMoving && Me->GetVelocity().Size2D() > 50.f)
+		MoveTime += DeltaTime;
+	else if (!bMoving || Me->GetVelocity().Size2D() < 20.f)
+		MoveTime = 0.f;
+	ApplyGait();
 	TickMove(DeltaTime);
 	TickCover(DeltaTime);
 	TickAim(DeltaTime);
+	LogBackwardMove();
+	LogApproach();
+	CheckInWall(DeltaTime);
+}
+
+static TAutoConsoleVariable<int32> CVarDebugApproach(TEXT("ai.DebugApproach"), 0,
+	TEXT("1이면 플레이어 20m 안에서 플레이어 쪽으로 오는 적의 몸·가속·메시 방향을 [Approach] 로그로 남긴다. 진단용"));
+
+void UShooterAIDriver::LogApproach()
+{
+	if (CVarDebugApproach.GetValueOnGameThread() == 0 || !Me)
+		return;
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const APawn* Player = PC ? PC->GetPawn() : nullptr;
+	if (!Player)
+		return;
+	const FVector Vel = Me->GetVelocity();
+	const FVector ToPlayer = Player->GetActorLocation() - Me->GetActorLocation();
+	if (Vel.Size2D() < 100.f || ToPlayer.Size2D() > 2000.f)
+		return;
+	auto Angle = [](const FVector& A, const FVector& B)
+	{
+		return FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(A.GetSafeNormal2D(), B.GetSafeNormal2D()), -1.f, 1.f)));
+	};
+	if (Angle(Vel, ToPlayer) > 60.f)
+		return;
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now - LastApproachLog < 0.5)
+		return;
+	LastApproachLog = Now;
+	const UCharacterMovementComponent* CM = Me->GetCharacterMovement();
+	const FVector Fwd = Me->GetActorForwardVector();
+	const FVector Accel = CM->GetCurrentAcceleration();
+	// 보이는 몸 방향: 메시 루트 뼈(컴포넌트 공간)를 월드로. 메시는 보통 -90도 돌려 붙어 있어 컴포넌트 +Y가 몸 앞이다
+	FVector MeshFwd = FVector::ZeroVector;
+	if (const USkeletalMeshComponent* Mesh = Me->GetMesh())
+	{
+		const TArray<FTransform>& Pose = Mesh->GetComponentSpaceTransforms();
+		if (Pose.Num() > 0)
+			MeshFwd = Mesh->GetComponentQuat().RotateVector(Pose[0].GetRotation().RotateVector(FVector::RightVector));
+	}
+	const UEnemyFSM* FSM = Me->FindComponentByClass<UEnemyFSM>();
+	const UPlayerWeaponComponent* Weapon = Me->GetWeaponComp();
+	const UPlayerMoveComponent* Move = Me->GetMoveComp();
+	UE_LOG(LogTemp, Log, TEXT("[Approach] %s 상태=%d 엄폐단계=%d 거리=%.0f 속도=%.0f 이동-몸=%.0f 이동-가속=%.0f 이동-메시=%.0f 몸-메시=%.0f 조준=%d 스트레이프=%d 걸음=%d 루트모션=%d 회전속도=%.0f"),
+		*Me->GetName(), FSM ? (int32)FSM->GetStateId() : -1, FSM ? (int32)FSM->GetCoverPhase() : -1, ToPlayer.Size2D(), Vel.Size2D(),
+		Angle(Vel, Fwd), Accel.IsNearlyZero() ? -1.f : Angle(Vel, Accel), MeshFwd.IsNearlyZero() ? -1.f : Angle(Vel, MeshFwd), MeshFwd.IsNearlyZero() ? -1.f : Angle(Fwd, MeshFwd),
+		Weapon ? (int32)Weapon->GetAimState() : -1, CM->bUseControllerDesiredRotation ? 1 : 0, Move ? (int32)Move->GetGait() : -1,
+		Me->HasAnyRootMotion() ? 1 : 0, CM->RotationRate.Yaw);
+}
+
+static TAutoConsoleVariable<int32> CVarDebugInWall(TEXT("ai.DebugInWall"), 0,
+	TEXT("1이면 적 몸이 벽 안에 들어가거나 한 프레임에 크게 튈 때 [InWall] 로그를 남긴다. 진단용"));
+
+void UShooterAIDriver::CheckInWall(float DeltaTime)
+{
+	if (CVarDebugInWall.GetValueOnGameThread() == 0 || !Me)
+		return;
+	const FVector Loc = Me->GetActorLocation();
+	const UPlayerCoverComponent* Cover = Me->GetCoverComp();
+	const UEnemyFSM* FSM = Me->FindComponentByClass<UEnemyFSM>();
+	auto State = [&]()
+	{
+		return FString::Printf(TEXT("상태=%d 엄폐단계=%d 엄폐=%d 전환중=%d 내밀기=%d 이동중=%d 엄폐가는중=%d 위치=%s"),
+			FSM ? (int32)FSM->GetStateId() : -1, FSM ? (int32)FSM->GetCoverPhase() : -1, Cover && Cover->IsInCover() ? 1 : 0,
+			Cover && Cover->IsTransitioning() ? 1 : 0, Cover && Cover->IsPeeking() ? 1 : 0, bMoving ? 1 : 0, bCoverPending ? 1 : 0, *Loc.ToCompactString());
+	};
+	// 한 프레임 순간이동
+	if (!LastCheckLocation.IsZero() && FVector::Dist2D(Loc, LastCheckLocation) > FMath::Max(80.f, 1200.f * DeltaTime))
+		UE_LOG(LogTemp, Warning, TEXT("[InWall] %s 튐 %.0fcm %s"), *Me->GetName(), FVector::Dist2D(Loc, LastCheckLocation), *State());
+	LastCheckLocation = Loc;
+
+	InWallCheckTimer -= DeltaTime;
+	if (InWallCheckTimer > 0.f)
+		return;
+	InWallCheckTimer = 0.2f;
+	// 캡슐을 조금 줄여 벽(WorldStatic)과 겹치는지 본다
+	const UCapsuleComponent* Capsule = Me->GetCapsuleComponent();
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(AIInWall), false, Me);
+	const bool bInWall = GetWorld()->OverlapAnyTestByObjectType(Loc, Me->GetActorQuat(), FCollisionObjectQueryParams(ECC_WorldStatic),
+		FCollisionShape::MakeCapsule(FMath::Max(Capsule->GetScaledCapsuleRadius() - 10.f, 5.f), FMath::Max(Capsule->GetScaledCapsuleHalfHeight() - 20.f, 10.f)), Params);
+	if (bInWall != bWasInWall)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[InWall] %s %s %s"), *Me->GetName(), bInWall ? TEXT("벽 안에 들어감") : TEXT("벽에서 나옴"), *State());
+	}
+	bWasInWall = bInWall;
+}
+
+void UShooterAIDriver::LogBackwardMove()
+{
+	if (CVarDebugBackwardMove.GetValueOnGameThread() == 0)
+		return;
+	const FVector Vel = Me->GetVelocity();
+	const float Speed = Vel.Size2D();
+	if (Speed < 120.f)
+		return;
+	const FVector Fwd = Me->GetActorForwardVector().GetSafeNormal2D();
+	const float MoveAngle = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Fwd, Vel.GetSafeNormal2D()), -1.f, 1.f)));
+	if (MoveAngle < 110.f)
+		return;
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now - LastBackwardLog < 0.5)
+		return;
+	LastBackwardLog = Now;
+	const UCharacterMovementComponent* CM = Me->GetCharacterMovement();
+	const UPlayerCoverComponent* Cover = Me->GetCoverComp();
+	const UPlayerWeaponComponent* Weapon = Me->GetWeaponComp();
+	const UPlayerMoveComponent* Move = Me->GetMoveComp();
+	const float CtrlYaw = Me->GetControlRotation().Yaw;
+	const float CtrlToVel = FMath::Abs(FMath::FindDeltaAngleDegrees(CtrlYaw, Vel.Rotation().Yaw));
+	const UEnemyFSM* FSM = Me->FindComponentByClass<UEnemyFSM>();
+	// 플레이어 쪽으로 오는지, 몸이 플레이어를 보는지, 조준점이 어디인지
+	const APawn* Player = GetWorld()->GetFirstPlayerController() ? GetWorld()->GetFirstPlayerController()->GetPawn() : nullptr;
+	const FVector ToPlayer = Player ? (Player->GetActorLocation() - Me->GetActorLocation()).GetSafeNormal2D() : FVector::ZeroVector;
+	const float VelToPlayer = Player ? FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Vel.GetSafeNormal2D(), ToPlayer), -1.f, 1.f))) : -1.f;
+	const float FwdToPlayer = Player ? FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Fwd, ToPlayer), -1.f, 1.f))) : -1.f;
+	const float AimToPlayer = Player && bHasAim ? FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct((AimLocation - Me->GetActorLocation()).GetSafeNormal2D(), ToPlayer), -1.f, 1.f))) : -1.f;
+	UE_LOG(LogTemp, Log, TEXT("[BackMove] %s 상태=%d 엄폐단계=%d 이동-플레이어각=%.0f 몸-플레이어각=%.0f 조준점-플레이어각=%.0f 플레이어거리=%.0f"), *Me->GetName(),
+		FSM ? (int32)FSM->GetStateId() : -1, FSM ? (int32)FSM->GetCoverPhase() : -1, VelToPlayer, FwdToPlayer, AimToPlayer,
+		Player ? FVector::Dist2D(Player->GetActorLocation(), Me->GetActorLocation()) : -1.f);
+	UE_LOG(LogTemp, Log, TEXT("[BackMove] %s 이동-몸각=%.0f 조준-이동각=%.0f 속도=%.0f 이동중=%d 엄폐가는중=%d 엄폐=%d 전환중=%d 조준원함=%d 조준상태=%d 스트레이프=%d 이동방향회전=%d 걸음=%d 웅크림=%d 조준점있음=%d 위치=%s"),
+		*Me->GetName(), MoveAngle, CtrlToVel, Speed, bMoving ? 1 : 0, bCoverPending ? 1 : 0, Cover && Cover->IsInCover() ? 1 : 0, IsBusy() ? 1 : 0,
+		bWantAim ? 1 : 0, Weapon ? (int32)Weapon->GetAimState() : -1, CM->bUseControllerDesiredRotation ? 1 : 0, CM->bOrientRotationToMovement ? 1 : 0,
+		Move ? (int32)Move->GetGait() : -1, Me->bIsCrouched ? 1 : 0, bHasAim ? 1 : 0, *Me->GetActorLocation().ToCompactString());
 }

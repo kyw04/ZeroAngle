@@ -5,6 +5,7 @@
 #include "Enemy.h"
 #include "EnemyCombatPositionComponent.h"
 #include "NavigationSystem.h"
+#include "NavigationPath.h"
 #include "PlayerCoverComponent.h"
 #include "ShooterAIMath.h"
 #include "TacticalPositionSubsystem.h"
@@ -354,6 +355,26 @@ bool UEnemyCoverFinderComponent::FindCover(const AActor* Target, FEnemyCoverSpot
 		In.BandMax = BandMax;
 		In.bHasToken = bHasToken;
 		In.bHigh = Spot.bHigh;
+		// 길 노출은 점수를 더하기만 하므로, 노출 없이도 지금 최선보다 나쁘면 길을 구하지 않는다 (길 찾기가 비싸다)
+		if (bFound && FShooterAIMath::ScoreCover(In) >= Best.Score)
+			continue;
+		// 가는 길: 실제 길을 구해, 목표 눈에 몸(발 위 ExposureBodyHeight)이 보이는 길이를 잰다
+		{
+			const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(World, OwnerEnemy->GetNavAgentLocation(), StandNav.Location, OwnerEnemy);
+			if (!Path || !Path->IsValid() || Path->IsPartial() || Path->PathPoints.Num() < 2)
+			{
+				++LastStats.NoPath;
+				continue;
+			}
+			const float BodyUp = ExposureBodyHeight;
+			In.ExposedDist = FShooterAIMath::ExposedLength(Path->PathPoints, ExposureStep,
+				[&](const FVector& P) { return !IsBlocked(TargetEye, P + FVector(0.f, 0.f, BodyUp), Target); });
+			if (In.ExposedDist > MaxExposedPath)
+			{
+				++LastStats.Exposed;
+				continue;
+			}
+		}
 		Spot.Score = FShooterAIMath::ScoreCover(In);
 		if (bDebug)
 			DrawDebugSphere(World, Spot.StandPoint, 20.f, 8, FColor::Yellow, false, 3.f);
@@ -365,7 +386,19 @@ bool UEnemyCoverFinderComponent::FindCover(const AActor* Target, FEnemyCoverSpot
 	}
 
 	if (!bFound)
+	{
+		// 못 찾은 이유 (적마다 3초에 한 번)
+		const double Now = World->GetTimeSeconds();
+		if (Now - LastFailLogTime >= 3.0)
+		{
+			LastFailLogTime = Now;
+			const FCoverSearchStats& St = LastStats;
+			UE_LOG(LogTemp, Log, TEXT("[%s] 엄폐 못 찾음 | 샘플=%d 벽=%d 끝없음=%d 끝가까움=%d 실패=%d 안숨김=%d 안보임=%d 목표벽=%d 예약=%d 거리밖=%d 길없음=%d 가는길보임=%d"),
+				*OwnerEnemy->GetName(), St.Samples, St.Walls, St.NoEdge, St.NearEnd, St.Failed, St.NotHidden, St.NoPeek, St.TargetWall, St.Reserved,
+				St.OutOfBand, St.NoPath, St.Exposed);
+		}
 		return false;
+	}
 	Out = Best;
 	if (Tactical)
 	{

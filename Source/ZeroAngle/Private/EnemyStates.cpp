@@ -16,6 +16,12 @@
 #include "PlayerWeaponComponent.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "HAL/IConsoleManager.h"
+
+// 보이는 목표를 쏘기 좋은 거리에 있으면 자리를 지키며 쏜다. 0이면 예전처럼 3~6초마다·토큰이 바뀔 때마다 자리를 옮긴다
+// (예전: 토큰을 5초 들고 반납 -> 11~16m로 물러남 -> 1.5초 뒤 다시 받음 -> 5~11m로 다가감, 이걸 반복하며 가다 서다·왔다 갔다 하고 걷는 동안 잘 안 쐈다)
+static TAutoConsoleVariable<int32> CVarHoldVisiblePosition(TEXT("ai.HoldVisiblePosition"), 1,
+	TEXT("1이면 목표가 보이고 거리가 적당하면 자리를 옮기지 않고 쏜다"));
 
 // =====================================================================
 // 공통
@@ -65,7 +71,7 @@ static float GetCautiousSpeed(const UEnemyFSM& FSM)
 
 void FIdleState::Enter(UEnemyFSM& FSM)
 {
-	FSM.GetNavigator()->StopMove();
+	FSM.GetNavigator()->StopMove(TEXT("FIdleState::Enter"));
 	FSM.GetNavigator()->SetSpeed(FSM.PatrolSpeed);
 }
 
@@ -134,7 +140,10 @@ void FPatrolState::Exit(UEnemyFSM& FSM)
 
 void FSuspiciousState::Enter(UEnemyFSM& FSM)
 {
-	FSM.GetNavigator()->StopMove();
+	// 걷던 중이면 멈추지 않는다: 멈췄다가 조금 뒤 조사하러 다시 출발해 갈까 말까 하는 것처럼 보였다.
+	// 걸으며 그쪽을 본다 (보는 방향은 아래 SetFocus)
+	if (!FSM.GetNavigator()->IsMoving())
+		FSM.GetNavigator()->StopMove(TEXT("FSuspiciousState::Enter"));
 	FSM.GetNavigator()->SetFocus(FSM.GetAwareness()->GetStimulusLocation());
 }
 
@@ -174,6 +183,8 @@ void FInvestigateState::Enter(UEnemyFSM& FSM)
 	Nav->ClearFocus();
 	Nav->SetSpeed(GetCautiousSpeed(FSM));
 	Nav->MoveTo(FSM.GetInvestigateLocation(), 80.f);
+	UE_LOG(LogTemp, Log, TEXT("[%s] 조사하러 감: 거리=%.0f 속도=%.0f"), *FSM.GetOwner()->GetName(),
+		FVector::Dist2D(FSM.GetOwner()->GetActorLocation(), FSM.GetInvestigateLocation()), GetCautiousSpeed(FSM));
 }
 
 void FInvestigateState::Tick(UEnemyFSM& FSM, float DeltaTime)
@@ -236,7 +247,7 @@ void FSearchState::BeginWait(UEnemyFSM& FSM)
 {
 	bWaiting = true;
 	WaitTimer = FSM.SearchPointWaitTime;
-	FSM.GetNavigator()->StopMove();
+	FSM.GetNavigator()->StopMove(TEXT("FSearchState::BeginWait"));
 	FSM.GetNavigator()->StartLookAround();
 }
 
@@ -327,7 +338,7 @@ void FCombatState::Tick(UEnemyFSM& FSM, float DeltaTime)
 	const ECoverPhase CoverPhase = FSM.GetCoverPhase();
 	const bool bCoverInTransit = CoverPhase == ECoverPhase::MoveToCover || CoverPhase == ECoverPhase::Attach || CoverPhase == ECoverPhase::Relocate;
 	const bool bLostTrack = !Aw->CanSeeTarget() && Aw->GetTimeSinceSeen() >= LostTargetHold;
-	if (bLostTrack && !bCoverInTransit && OpenFallbackTimer <= 0.f)
+	if (bLostTrack && !bCoverInTransit && !bFlanking && OpenFallbackTimer <= 0.f)
 	{
 		FSM.StartInvestigate(Aw->PredictTargetLocation());
 		return;
@@ -337,14 +348,26 @@ void FCombatState::Tick(UEnemyFSM& FSM, float DeltaTime)
 	FSM.GetNavigator()->SetFocus(TargetLocation);
 
 	UpdateToken(FSM, Target, DeltaTime);
-	if (UpdateCover(FSM, Target, DeltaTime))
+	if (UpdateFlank(FSM, Target, DeltaTime))
+	{
+		UpdateAlertWalk(FSM, true);
 		return;
+	}
+	if (UpdateCover(FSM, Target, DeltaTime))
+	{
+		UpdateAlertWalk(FSM, false);
+		return;
+	}
+	UpdateAlertWalk(FSM, true);
 	UpdatePosition(FSM, Target, TargetLocation, DeltaTime);
 	UpdateFiring(FSM, TargetLocation);
 }
 
 void FCombatState::Exit(UEnemyFSM& FSM)
 {
+	if (bFlanking)
+		EndFlank(FSM, FSM.GetAwareness()->GetTarget(), TEXT("교전 끝"));
+	UpdateAlertWalk(FSM, false);
 	FSM.GetWeapon()->StopFiring();
 	if (UAttackTokenSubsystem* Tokens = FSM.GetTokens())
 		Tokens->ReleaseAll(&FSM);
@@ -371,6 +394,8 @@ void FCombatState::SetPhase(UEnemyFSM& FSM, ECoverPhase Phase)
 	case ECoverPhase::Peek:
 		PeekReaction = FMath::FRandRange(FSM.PeekReactionMin, FSM.PeekReactionMax);
 		PeekedTime = 0.f;
+		WatchTime = FMath::FRandRange(WatchTimeMin, WatchTimeMax);
+		SuppressTimer = FMath::FRandRange(0.8f, 1.5f);	// 감시 시작하고 조금 뒤 첫 제압
 		RecheckTimer = 0.f;
 		break;
 	case ECoverPhase::Fire:
@@ -404,7 +429,7 @@ bool FCombatState::TryTakeCover(UEnemyFSM& FSM, AActor* Target)
 	if (!Finder->FindCover(Target, NewSpot, bHasToken))
 		return false;
 
-	FSM.GetNavigator()->StopMove();
+	FSM.GetNavigator()->StopMove(TEXT("FCombatState::TryTakeCover"));
 	FSM.GetWeapon()->StopAll();
 	if (!Driver->EnterCoverAt(NewSpot.Info))
 	{
@@ -413,8 +438,8 @@ bool FCombatState::TryTakeCover(UEnemyFSM& FSM, AActor* Target)
 	}
 	{
 		const FCoverSearchStats& St = Finder->GetLastStats();
-		UE_LOG(LogTemp, Log, TEXT("[%s] 엄폐 고름(목표 %s 눈 %s): 서는곳=%s 벽점=%s 법선=%s 높음=%d 점수=%.0f | 샘플=%d 벽=%d 끝없음=%d 끝가까움=%d 실패=%d 안숨김=%d 안보임=%d 목표벽=%d 후보=%d"),
-			*FSM.GetOwner()->GetName(), *GetNameSafe(Target), *Target->GetActorLocation().ToCompactString(), *NewSpot.StandPoint.ToCompactString(), *NewSpot.Info.WallPoint.ToCompactString(), *NewSpot.Info.WallNormal.ToCompactString(),
+		UE_LOG(LogTemp, Log, TEXT("[%s] 엄폐 고름(목표 %s 눈 %s): 이동=%.0f 서는곳=%s 벽점=%s 법선=%s 높음=%d 점수=%.0f | 샘플=%d 벽=%d 끝없음=%d 끝가까움=%d 실패=%d 안숨김=%d 안보임=%d 목표벽=%d 후보=%d"),
+			*FSM.GetOwner()->GetName(), *GetNameSafe(Target), *Target->GetActorLocation().ToCompactString(), FVector::Dist2D(FSM.GetOwner()->GetActorLocation(), NewSpot.StandPoint), *NewSpot.StandPoint.ToCompactString(), *NewSpot.Info.WallPoint.ToCompactString(), *NewSpot.Info.WallNormal.ToCompactString(),
 			NewSpot.bHigh ? 1 : 0, NewSpot.Score, St.Samples, St.Walls, St.NoEdge, St.NearEnd, St.Failed, St.NotHidden, St.NoPeek, St.TargetWall, St.Candidates);
 	}
 	Spot = NewSpot;
@@ -494,21 +519,15 @@ bool FCombatState::UpdateCover(UEnemyFSM& FSM, AActor* Target, float DeltaTime)
 	}
 	In.bBurstDone = Weapon->GetBurstsDone() != BurstsAtFire;
 	In.bHasToken = bHasToken;
+	// 우리 엄폐는 괜찮은데 내민 곳에서 목표가 가려졌다 = 목표가 숨었다 (자리 탓 아님) → 감시
+	In.bTargetHiding = bSpotHides && !bSpotPeekOpen;
+	In.WatchTime = WatchTime;
 	ECoverPhase Next = FShooterAIMath::NextCoverPhase(In);
 	// 여기서는 내밀 수가 없다 (높은 엄폐 끝으로 인정 안 됨 등): 다른 곳으로
 	if (Next == ECoverPhase::Peek && Phase == ECoverPhase::Peek && !bBodyAimed && PhaseTime > PeekStartTimeout)
 	{
 		Next = ECoverPhase::Relocate;
 		In.bMoveFailed = true;	// 아래에서 실패 자리로 기억
-	}
-	// 내밀어도 안 보이는데 자리 계산으로도 내민 곳에서 목표가 가려졌다 = 목표가 숨었다 (자리 탓 아님):
-	// 자리를 버리지 않고 다시 숨어 기다렸다 또 내민다. 교전을 언제 풀지는 Tick의 LostTargetHold가 정한다.
-	if (Phase == ECoverPhase::Peek && Next == ECoverPhase::Relocate && In.bInCover && !In.bMoveFailed && !In.bTargetVisibleFromPeek)
-	{
-		Finder->EvaluateSpot(Target, Spot, bSpotHides, bSpotPeekOpen);
-		RecheckTimer = FSM.CoverRecheckInterval;
-		if (bSpotHides && !bSpotPeekOpen)
-			Next = ECoverPhase::Hide;
 	}
 	if (Next != Phase)
 	{
@@ -525,8 +544,32 @@ bool FCombatState::UpdateCover(UEnemyFSM& FSM, AActor* Target, float DeltaTime)
 	switch (Phase)
 	{
 	case ECoverPhase::Peek:
-		Weapon->StopFiring();
+	{
 		Driver->SetAiming(true);
+		// 감시 중(반응 시간 지나도 안 보임) 토큰 있는 적은 가끔 숨은 곳에 점사한다
+		const bool bWatching = bBodyAimed && PeekedTime >= PeekReaction && !FSM.GetAwareness()->CanSeeTarget() && In.bTargetHiding;
+		if (bWatching && bHasToken && !IsSuppressed(FSM))
+		{
+			if (Weapon->IsSuppressingAtPoint())
+			{
+				if (Weapon->GetBurstsDone() != BurstsAtSuppress)
+				{
+					Weapon->StopFiring();
+					SuppressTimer = FMath::FRandRange(SuppressIntervalMin, SuppressIntervalMax);
+				}
+			}
+			else if ((SuppressTimer -= DeltaTime) <= 0.f)
+			{
+				BurstsAtSuppress = Weapon->GetBurstsDone();
+				const AActor* T = Target;
+				Weapon->StartSuppressingAt(FSM.GetAwareness()->GetLastKnownLocation() + FVector(0.f, 0.f, T ? T->GetSimpleCollisionHalfHeight() * 0.3f : 0.f));
+				UE_LOG(LogTemp, Log, TEXT("[%s] 제압 사격"), *FSM.GetOwner()->GetName());
+			}
+		}
+		else
+		{
+			Weapon->StopFiring();
+		}
 		// 높은 엄폐에서 몸이 끝으로 인정되지 않아 내밀지 못하면 (붙으며 안쪽으로 밀렸을 때) 벽을 따라 끝 쪽으로 조금 간다
 		if (!bBodyAimed)
 		{
@@ -536,6 +579,7 @@ bool FCombatState::UpdateCover(UEnemyFSM& FSM, AActor* Target, float DeltaTime)
 				Driver->SlideInCover(ToPeek);
 		}
 		break;
+	}
 	case ECoverPhase::Fire:
 		Driver->SetAiming(true);
 		if (IsSuppressed(FSM))
@@ -552,6 +596,88 @@ bool FCombatState::UpdateCover(UEnemyFSM& FSM, AActor* Target, float DeltaTime)
 		break;
 	}
 	return true;
+}
+
+void FCombatState::UpdateAlertWalk(UEnemyFSM& FSM, bool bOpen)
+{
+	// 엄폐 밖(열린 자리·측면)에선 보이든 안 보이든 총을 든 채 목표 쪽을 겨누고 움직인다 (몸은 목표를 보며 옆·뒷걸음).
+	// 조준을 켰다 껐다 하면 이동 DB가 스트레이프↔일반으로 바뀌어 돌아서 출발하는 클립이 나왔다 끊겼다 한다.
+	// 엄폐로 가는 중·엄폐 단계에선 엄폐 쪽이 조준을 정한다.
+	if (UShooterAIDriver* Driver = FSM.GetDriver())
+		Driver->SetAimHold(bOpen);
+	// 안 보이면 경계하며 걷는다
+	const bool bAlert = bOpen && !FSM.GetAwareness()->CanSeeTarget();
+	if (bAlert == bAlertAiming)
+		return;
+	bAlertAiming = bAlert;
+	FSM.GetNavigator()->SetSpeed(bAlert ? AlertWalkSpeed : FSM.CombatSpeed);
+}
+
+bool FCombatState::UpdateFlank(UEnemyFSM& FSM, AActor* Target, float DeltaTime)
+{
+	UAttackTokenSubsystem* Tokens = FSM.GetTokens();
+	UEnemyNavigatorComponent* Nav = FSM.GetNavigator();
+	const UEnemyAwarenessComponent* Aw = FSM.GetAwareness();
+	if (!Tokens || !Nav)
+		return false;
+	const bool bCanSee = Aw->CanSeeTarget();
+
+	if (bFlanking)
+	{
+		FlankTime += DeltaTime;
+		if (bCanSee)
+			EndFlank(FSM, Target, TEXT("보임"));
+		else if (Nav->HasArrived())
+			EndFlank(FSM, Target, TEXT("도착"));
+		else if (Nav->MoveFailed())
+			EndFlank(FSM, Target, TEXT("길 실패"));
+		else if (FlankTime > FlankMaxTime)
+			EndFlank(FSM, Target, TEXT("시간 초과"));
+		else
+		{
+			FSM.GetWeapon()->StopFiring();
+			return true;
+		}
+		return false;
+	}
+
+	// 엄폐로 가는 중엔 시작하지 않는다
+	const ECoverPhase Phase = FSM.GetCoverPhase();
+	if (Phase == ECoverPhase::MoveToCover || Phase == ECoverPhase::Attach)
+		return false;
+	if (!FShooterAIMath::ShouldFlank(Aw->GetTimeSinceSeen(), FlankAfter, Tokens->IsFlankFree(Target), bCanSee))
+		return false;
+	if (!Tokens->TryClaimFlank(Target, &FSM))
+		return false;
+
+	// 목표가 보이는 사격 위치(목표 시야 필수) = 숨은 엄폐물의 옆이나 뒤
+	FVector Dest;
+	if (!FSM.GetCombatPosition()->FindPosition(Target, true, Dest))
+	{
+		Tokens->ReleaseFlank(Target, &FSM, FlankCooldown * 0.5f);
+		return false;
+	}
+	FSM.GetWeapon()->StopAll();
+	if (UShooterAIDriver* Driver = FSM.GetDriver())
+		Driver->LeaveCover();
+	DropCover(FSM);
+	Nav->SetSpeed(FSM.CombatSpeed);
+	Nav->MoveTo(Dest, 50.f);
+	bFlanking = true;
+	FlankTime = 0.f;
+	UE_LOG(LogTemp, Log, TEXT("[%s] 측면 돌기 시작: 못 본 지 %.1f초 이동=%.0f 목표까지 %.0f"), *FSM.GetOwner()->GetName(), Aw->GetTimeSinceSeen(),
+		FVector::Dist2D(FSM.GetOwner()->GetActorLocation(), Dest), FVector::Dist2D(Dest, Target->GetActorLocation()));
+	return true;
+}
+
+void FCombatState::EndFlank(UEnemyFSM& FSM, AActor* Target, const TCHAR* Why)
+{
+	bFlanking = false;
+	if (UAttackTokenSubsystem* Tokens = FSM.GetTokens())
+		Tokens->ReleaseFlank(Target, &FSM, FlankCooldown);
+	CoverSearchTimer = 0.f;	// 도착하면 거기서 엄폐를 바로 찾는다
+	RepositionTimer = 0.5f;
+	UE_LOG(LogTemp, Log, TEXT("[%s] 측면 돌기 끝(%s) %.1f초"), *FSM.GetOwner()->GetName(), Why, FlankTime);
 }
 
 bool FCombatState::IsSuppressed(const UEnemyFSM& FSM) const
@@ -580,7 +706,8 @@ void FCombatState::UpdateToken(UEnemyFSM& FSM, AActor* Target, float DeltaTime)
 		{
 			Tokens->Release(Target, &FSM, FSM.TokenCooldown);
 			bHasToken = false;
-			RepositionTimer = 0.f;	// 뒤로 빠짐
+			if (CVarHoldVisiblePosition.GetValueOnGameThread() == 0)
+				RepositionTimer = 0.f;	// 뒤로 빠짐
 		}
 		return;
 	}
@@ -594,7 +721,8 @@ void FCombatState::UpdateToken(UEnemyFSM& FSM, AActor* Target, float DeltaTime)
 	{
 		bHasToken = true;
 		TokenHeldTime = 0.f;
-		RepositionTimer = 0.f;	// 공격 거리로 전진
+		if (CVarHoldVisiblePosition.GetValueOnGameThread() == 0)
+			RepositionTimer = 0.f;	// 공격 거리로 전진
 	}
 }
 
@@ -608,8 +736,10 @@ void FCombatState::UpdatePosition(UEnemyFSM& FSM, AActor* Target, const FVector&
 	if (const UCameraCorridorSubsystem* Corridor = FSM.GetCorridor())
 		bForce |= !Nav->IsMoving() && Corridor->IsPointInCorridor(FSM.GetOwner()->GetActorLocation());
 
-	if (bForce && RepositionTimer > 0.5f)
-		RepositionTimer = 0.5f;
+	// 안 보여서 멈춰 있으면 잠깐 둘러보고 옮긴다 (카메라를 막고 있으면 바로)
+	const float ForceDelay = bCanSee ? 0.5f : FMath::FRandRange(AlertPauseMin, AlertPauseMax);
+	if (bForce && RepositionTimer > ForceDelay)
+		RepositionTimer = ForceDelay;
 
 	RepositionTimer -= DeltaTime;
 	if (RepositionTimer > 0.f)
@@ -618,10 +748,28 @@ void FCombatState::UpdatePosition(UEnemyFSM& FSM, AActor* Target, const FVector&
 	RepositionTimer = FMath::FRandRange(FSM.RepositionIntervalMin, FSM.RepositionIntervalMax);
 
 	FVector Destination;
+	const FVector Me = FSM.GetOwner()->GetActorLocation();
+	// 보이고, 거리가 쏘기 좋은 범위(공격 거리 최소의 0.8배 ~ 대기 거리 최대)면 그 자리에서 쏜다
+	if (CVarHoldVisiblePosition.GetValueOnGameThread() != 0 && bCanSee && !bForce)
+	{
+		const UEnemyCombatPositionComponent* Pos = FSM.GetCombatPosition();
+		const float D = FVector::Dist2D(Me, TargetLocation);
+		if (D >= Pos->AttackRangeMin * 0.8f && D <= Pos->WaitRangeMax)
+			return;
+	}
 	if (FSM.GetCombatPosition()->FindPosition(Target, bHasToken, Destination))
+	{
 		Nav->MoveTo(Destination, 50.f);
-	else if (!bCanSee)
-		Nav->MoveTo(TargetLocation, FSM.ChaseAcceptRadius);	// 사격 위치가 없으면 추격
+		UE_LOG(LogTemp, Log, TEXT("[%s] 자리 옮김: 목표까지 %.0f -> %.0f 이동=%.0f 토큰=%d 보임=%d 강제=%d"), *FSM.GetOwner()->GetName(),
+			FVector::Dist2D(Me, TargetLocation), FVector::Dist2D(Destination, TargetLocation), FVector::Dist2D(Me, Destination), bHasToken ? 1 : 0, bCanSee ? 1 : 0, bForce ? 1 : 0);
+	}
+	else if (!bCanSee && FVector::Dist2D(Me, TargetLocation) > FSM.ChaseAcceptRadius)
+	{
+		// 사격 위치가 없으면 추격. 이미 추격 도착 거리 안이면 다시 걸지 않는다:
+		// 걸어도 바로 도착 처리돼 멈추고, 1~2초마다 다시 걸면서 출발했다 멈췄다를 반복한다 (경계하며 제자리에서 기다림)
+		Nav->MoveTo(TargetLocation, FSM.ChaseAcceptRadius);
+		UE_LOG(LogTemp, Log, TEXT("[%s] 추격(사격 위치 없음): 목표까지 %.0f 토큰=%d"), *FSM.GetOwner()->GetName(), FVector::Dist2D(Me, TargetLocation), bHasToken ? 1 : 0);
+	}
 }
 
 void FCombatState::UpdateFiring(UEnemyFSM& FSM, const FVector& TargetLocation)
@@ -649,7 +797,7 @@ void FCombatState::UpdateFiring(UEnemyFSM& FSM, const FVector& TargetLocation)
 
 void FStaggerState::Enter(UEnemyFSM& FSM)
 {
-	FSM.GetNavigator()->StopMove();
+	FSM.GetNavigator()->StopMove(TEXT("FStaggerState::Enter"));
 	FSM.GetWeapon()->StopAll();	// 경직 중엔 조준(팔 뻗기)도 푼다
 }
 
@@ -667,7 +815,7 @@ void FDeadState::Enter(UEnemyFSM& FSM)
 {
 	AActor* OwnerActor = FSM.GetOwner();
 
-	FSM.GetNavigator()->StopMove();
+	FSM.GetNavigator()->StopMove(TEXT("FDeadState::Enter"));
 	FSM.GetNavigator()->ClearFocus();
 	FSM.GetWeapon()->StopAll();
 	FSM.GetWeapon()->SetComponentTickEnabled(false);

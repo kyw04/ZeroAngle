@@ -110,7 +110,10 @@ FSightResult UEnemyPerceptionComponent::EvaluateSight() const
 
 	const float Range = bCombat ? CombatSightRange : SightRange * RangeMultiplier;
 	if (Dist > Range)
+	{
+		Result.WhyNot = FString::Printf(TEXT("시야거리 밖(%.0f > %.0f)"), Dist, Range);
 		return Result;
+	}
 
 	// 시야각 (수평)
 	const FVector Dir2D = FVector(ToTarget.X, ToTarget.Y, 0.f).GetSafeNormal();
@@ -124,13 +127,24 @@ FSightResult UEnemyPerceptionComponent::EvaluateSight() const
 	const float Cos = FVector::DotProduct(Forward, Dir2D);
 	const float Angle = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Cos, -1.f, 1.f)));
 	const float HalfAngle = bCombat ? CombatSightHalfAngle : SightHalfAngle;
+	Result.Angle = Angle;
 
 	if (Angle > HalfAngle && Dist > ProximityRadius)
+	{
+		Result.WhyNot = FString::Printf(TEXT("시야각 밖(%.0f도 > %.0f도, 보는쪽=%s)"), Angle, HalfAngle,
+			(Driver && Driver->HasAimLocation()) ? TEXT("조준") : TEXT("몸통"));
 		return Result;
+	}
 
 	// 벽 가림
 	if (!EnemyAI::HasLineOfSight(GetWorld(), Eye, T, OwnerActor, SightTraceChannel))
+	{
+		FHitResult Hit;
+		FCollisionQueryParams P(SCENE_QUERY_STAT(EnemyLOSDiag), false, OwnerActor);
+		GetWorld()->LineTraceSingleByChannel(Hit, Eye, T->GetActorLocation(), SightTraceChannel, P);
+		Result.WhyNot = FString::Printf(TEXT("가림(%s/%s)"), *GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()));
 		return Result;
+	}
 
 	// ---- 발견 속도 계수 ----
 	const float DistFactor = FMath::Lerp(2.f, 0.3f, FMath::Clamp(Dist / Range, 0.f, 1.f));

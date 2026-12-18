@@ -2,6 +2,10 @@
 
 #include "Enemy.h"
 #include "EnemyAIUtils.h"
+#include "EnemyAwarenessComponent.h"
+#include "PlayerCoverComponent.h"
+#include "ShooterAIMath.h"
+#include "TPSPlayer.h"
 #include "CombatTarget.h"
 #include "HitscanLibrary.h"
 #include "PlayerWeaponComponent.h"
@@ -57,8 +61,28 @@ void UEnemyWeaponComponent::SetTarget(AActor* NewTarget)
 	}
 }
 
+void UEnemyWeaponComponent::StartSuppressingAt(const FVector& Point)
+{
+	if (!bFireAtPoint || !FirePoint.Equals(Point, 50.f))
+		bHasShotAim = false;
+	FirePoint = Point;
+	if (bTriggerHeld && bFireAtPoint)
+		return;
+	bFireAtPoint = true;
+	bSuppressive = false;
+	bTriggerHeld = true;
+	SettleTimer = 0.f;
+	ShotTimer = FMath::Max(ShotTimer, FMath::FRandRange(ReactionTimeMin, ReactionTimeMax));
+}
+
 void UEnemyWeaponComponent::StartFiring(bool bInSuppressive)
 {
+	if (bFireAtPoint)
+	{
+		bFireAtPoint = false;
+		bHasShotAim = false;
+		bTriggerHeld = false;
+	}
 	if (bSuppressive != bInSuppressive)
 		bHasShotAim = false;
 	bSuppressive = bInSuppressive;
@@ -66,13 +90,16 @@ void UEnemyWeaponComponent::StartFiring(bool bInSuppressive)
 		return;
 
 	bTriggerHeld = true;
-	SettleTimer = AimSettleTime;
-	ShotTimer = FMath::Max(ShotTimer, FMath::FRandRange(ReactionTimeMin, ReactionTimeMax));
+	// 숨었다 곧 다시 나온 목표: 조준을 처음부터 하지 않고 반응도 빠르다
+	const bool bReacquire = FShooterAIMath::IsReacquire(float(GetWorld()->GetTimeSeconds() - LastTriggerTime), ReacquireGrace);
+	SettleTimer = bReacquire ? 0.f : AimSettleTime;
+	ShotTimer = FMath::Max(ShotTimer, FMath::FRandRange(ReactionTimeMin, ReactionTimeMax) * (bReacquire ? 0.5f : 1.f));
 }
 
 void UEnemyWeaponComponent::StopFiring()
 {
 	bTriggerHeld = false;
+	bFireAtPoint = false;
 	ShotsLeftInBurst = 0;
 	bHasShotAim = false;
 	PendingShotTime = -1.f;
@@ -144,6 +171,27 @@ void UEnemyWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 
 	Bloom = FMath::Max(0.f, Bloom - SpreadRecoveryRate * DeltaTime);
 	SettleTimer = FMath::Max(0.f, SettleTimer - DeltaTime);
+	if (bTriggerHeld)
+		LastTriggerTime = GetWorld()->GetTimeSeconds();
+
+	// 노출 시간: 목표가 엄폐 밖에서 보이는 동안 쌓고, ReacquireGrace 넘게 못 보면 0으로
+	{
+		const bool bSee = OwnerEnemy && OwnerEnemy->Awareness && OwnerEnemy->Awareness->CanSeeTarget();
+		const ATPSPlayer* TargetBody = Cast<ATPSPlayer>(Target.Get());
+		const bool bTargetInCover = TargetBody && TargetBody->GetCoverComp() && TargetBody->GetCoverComp()->IsInCover();
+		if (bSee)
+		{
+			UnseenTime = 0.f;
+			if (!bTargetInCover)
+				ExposedTime += DeltaTime;
+		}
+		else
+		{
+			UnseenTime += DeltaTime;
+			if (UnseenTime > ReacquireGrace)
+				ExposedTime = 0.f;
+		}
+	}
 
 	TickReload(DeltaTime);
 
@@ -179,12 +227,13 @@ void UEnemyWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	Driver->SetAiming(true);
 	bAimRequested = true;
 
+	const FVector AimBase = bFireAtPoint ? FirePoint : GetTargetCenter(Target.Get());
 	if (!bHasShotAim)
 	{
-		ShotAimOffset = PickAimPoint() - GetTargetCenter(Target.Get());
+		ShotAimOffset = PickAimPoint() - AimBase;
 		bHasShotAim = true;
 	}
-	Driver->SetAimLocation(GetTargetCenter(Target.Get()) + ShotAimOffset);
+	Driver->SetAimLocation(AimBase + ShotAimOffset);
 
 	if (IsReloading())
 		return;
@@ -207,7 +256,8 @@ void UEnemyWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 
 	// 점사 첫 발만 조준이 맞기를 기다린다 (이어지는 발은 반동이 있어도 그대로 쏜다)
 	const bool bBurstStart = ShotsLeftInBurst <= 0;
-	if ((bBurstStart && !Driver->IsAimSettled(FireAimTolerance)) || !HasClearShot())
+	// 제압 사격은 벽에 맞으라고 쏘므로 사선 검사를 하지 않는다
+	if ((bBurstStart && !Driver->IsAimSettled(FireAimTolerance)) || (!bFireAtPoint && !HasClearShot()))
 		return;
 
 	if (ShotsLeftInBurst <= 0)
@@ -255,6 +305,8 @@ float UEnemyWeaponComponent::GetCurrentSpread() const
 		Spread *= FMath::Lerp(1.f, FirstShotSpreadMultiplier, SettleTimer / AimSettleTime);
 
 	Spread *= ExternalSpreadMultiplier;	// 저지력
+	// 엄폐 밖에서 오래 보인 목표는 점점 잘 맞힌다
+	Spread *= FShooterAIMath::ExposureSpreadMultiplier(ExposedTime, ExposedAccuracyStart, ExposedAccuracyFull, ExposedAccuracyMinMultiplier);
 	return FMath::Min(Spread, MaxSpread);
 }
 
@@ -276,7 +328,7 @@ FVector UEnemyWeaponComponent::GetTargetCenter(const AActor* TargetActor) const
 FVector UEnemyWeaponComponent::PickAimPoint() const
 {
 	const AActor* TargetActor = Target.Get();
-	FVector Aim = GetTargetCenter(TargetActor);
+	FVector Aim = bFireAtPoint ? FirePoint : GetTargetCenter(TargetActor);
 
 	FVector Eye, Dir;
 	if (OwnerEnemy)

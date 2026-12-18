@@ -38,7 +38,7 @@ public:
 
 	/** 이 거리 안에서 보이면 즉시 발견 */
 	UPROPERTY(EditAnywhere, Category = "Awareness|Suspicion")
-	float InstantDetectDistance = 250.f;
+	float InstantDetectDistance = 500.f;
 
 	UPROPERTY(EditAnywhere, Category = "Awareness|Suspicion")
 	float DecayRate = 8.f;
@@ -109,6 +109,7 @@ private:
 
 	UPROPERTY(VisibleInstanceOnly, Category = "Awareness|Runtime")
 	float Suspicion = 0.f;
+	float DiagTimer = 0.f;
 
 	float AlertRemaining = 0.f;
 	float TimeSinceSeen = 999.f;

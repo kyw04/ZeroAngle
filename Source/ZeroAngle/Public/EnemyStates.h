@@ -128,7 +128,34 @@ private:
 	static constexpr float OpenFallbackGrace = 2.0f;
 	float OpenFallbackTimer = 0.f;
 	// 목표를 마지막으로 본 뒤 이 시간까지는 숨어 있어도 교전을 이어 간다 (마지막 위치를 겨누며 기다림·엄폐 유지)
-	static constexpr float LostTargetHold = 8.0f;
+	// 감시하는 적이 금방 다 조사하러 몰려오지 않게 길게 둔다 (오래 숨은 목표는 측면 도는 한 명이 압박)
+	static constexpr float LostTargetHold = 15.0f;
+
+	// 감시: 목표가 숨으면 내민 채 이만큼 기다린다
+	static constexpr float WatchTimeMin = 3.f;
+	static constexpr float WatchTimeMax = 5.f;
+	float WatchTime = 4.f;
+	// 제압 사격: 감시 중 토큰 있는 적이 이 간격으로 숨은 곳에 점사
+	static constexpr float SuppressIntervalMin = 2.5f;
+	static constexpr float SuppressIntervalMax = 4.f;
+	float SuppressTimer = 0.f;
+	int32 BurstsAtSuppress = 0;
+	// 측면: 목표를 이만큼 못 보면 한 명이 보이는 자리로 돈다. 끝나면 그 목표는 FlankCooldown 동안 아무도 안 돈다
+	static constexpr float FlankAfter = 5.f;
+	static constexpr float FlankMaxTime = 8.f;
+	static constexpr float FlankCooldown = 6.f;
+	// 경계 걷기: 엄폐 밖에서 목표가 안 보이면 마지막 위치를 겨눈 채 이 속도로 걸어 다닌다
+	static constexpr float AlertWalkSpeed = 200.f;
+	// 안 보이는데 멈춰 있으면 이만큼 둘러본 뒤 다음 자리로 (바로 또 움직이면 우왕좌왕해 보인다)
+	static constexpr float AlertPauseMin = 1.0f;
+	static constexpr float AlertPauseMax = 2.0f;
+	bool bAlertAiming = false;
+	void UpdateAlertWalk(UEnemyFSM& FSM, bool bOpen);
+	bool bFlanking = false;
+	float FlankTime = 0.f;
+	// 측면 돌기 시작·진행. 측면 중이면 true (그러면 엄폐·자리·사격 갱신을 건너뜀)
+	bool UpdateFlank(UEnemyFSM& FSM, AActor* Target, float DeltaTime);
+	void EndFlank(UEnemyFSM& FSM, AActor* Target, const TCHAR* Why);
 
 	FEnemyCoverSpot Spot;
 	bool bHasSpot = false;

@@ -44,7 +44,7 @@ public:
 	int32 MaxDetoursPerMove = 2;
 
 	void MoveTo(const FVector& Location, float InAcceptRadius = 50.f);
-	void StopMove();
+	void StopMove(const TCHAR* Why = TEXT("?"));
 	void SetSpeed(float Speed);
 
 	bool IsMoving() const { return bMoving; }

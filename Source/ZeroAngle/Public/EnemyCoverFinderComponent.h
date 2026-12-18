@@ -49,6 +49,8 @@ struct FCoverSearchStats
 	int32 NoPeek = 0;		// 내밀어도 목표가 안 보임
 	int32 Reserved = 0;		// 다른 적이 예약함
 	int32 TargetWall = 0;	// 목표가 붙어 있는 벽
+	int32 NoPath = 0;		// 길이 없음
+	int32 Exposed = 0;		// 가는 길이 목표에게 너무 오래 보임
 	int32 Candidates = 0;	// 다 통과
 };
 
@@ -76,7 +78,7 @@ public:
 	bool IsRecentlyFailed(const FVector& StandPoint) const;
 
 	UPROPERTY(EditAnywhere, Category = "Cover")
-	float SearchRadius = 1500.f;
+	float SearchRadius = 800.f;
 
 	// 링 간격과 링마다 샘플 수
 	UPROPERTY(EditAnywhere, Category = "Cover")
@@ -117,7 +119,16 @@ public:
 
 	// 목표까지 거리가 교전 거리(밴드)에서 이만큼 넘게 벗어나면 후보가 아니다
 	UPROPERTY(EditAnywhere, Category = "Cover")
-	float MaxOutOfBand = 500.f;
+	float MaxOutOfBand = 800.f;
+
+	// 가는 길 중 목표 눈에 보이는 길이가 이보다 길면 그 엄폐는 쓰지 않는다 (짧으면 점수만 깎는다)
+	UPROPERTY(EditAnywhere, Category = "Cover")
+	float MaxExposedPath = 400.f;
+	// 가는 길 노출을 재는 간격과 몸 높이(발 기준)
+	UPROPERTY(EditAnywhere, Category = "Cover")
+	float ExposureStep = 50.f;
+	UPROPERTY(EditAnywhere, Category = "Cover")
+	float ExposureBodyHeight = 120.f;
 
 	// 낮은 엄폐는 서는 곳 양옆으로 벽이 이만큼은 이어져야 한다
 	UPROPERTY(EditAnywhere, Category = "Cover")
@@ -157,6 +168,7 @@ private:
 	TObjectPtr<AEnemy> OwnerEnemy;
 
 	FCoverSearchStats LastStats;
+	double LastFailLogTime = -100.0;
 	float StandHalfHeight = 88.f;
 
 	struct FFailedSpot

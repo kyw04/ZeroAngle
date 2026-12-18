@@ -89,6 +89,18 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Weapon|Spread")
 	float FirstShotSpreadMultiplier = 3.f;
 
+	/** 마지막으로 쏘려던 뒤 이 시간 안에 다시 쏘면 조준 안정을 처음부터 하지 않고 반응 시간도 절반 (숨었다 바로 나와도 이득이 없게) */
+	UPROPERTY(EditAnywhere, Category = "AI|Weapon")
+	float ReacquireGrace = 2.f;
+
+	/** 플레이어를 엄폐 밖에서 계속 본 시간이 Start를 넘으면 퍼짐이 줄기 시작해 Full에서 MinMultiplier배가 된다 */
+	UPROPERTY(EditAnywhere, Category = "AI|Weapon")
+	float ExposedAccuracyStart = 1.5f;
+	UPROPERTY(EditAnywhere, Category = "AI|Weapon")
+	float ExposedAccuracyFull = 5.f;
+	UPROPERTY(EditAnywhere, Category = "AI|Weapon")
+	float ExposedAccuracyMinMultiplier = 0.5f;
+
 	UPROPERTY(EditAnywhere, Category = "Weapon|Spread")
 	float AimSettleTime = 0.8f;
 
@@ -104,6 +116,9 @@ public:
 
 	void SetTarget(AActor* NewTarget);
 	void StartFiring(bool bInSuppressive);
+	/** 제압 사격: 목표가 아니라 Point(숨은 엄폐물 쪽)를 쏜다. 사이에 벽이 있어도 쏜다 */
+	void StartSuppressingAt(const FVector& Point);
+	bool IsSuppressingAtPoint() const { return bFireAtPoint && bTriggerHeld; }
 	void StopFiring();
 	bool IsTriggerHeld() const { return bTriggerHeld; }
 
@@ -155,6 +170,13 @@ private:
 
 	TWeakObjectPtr<AActor> Target;
 	bool bTriggerHeld = false;
+	bool bFireAtPoint = false;
+	FVector FirePoint = FVector::ZeroVector;
+	// 마지막으로 방아쇠를 잡고 있던 때 (재포착 판정)
+	double LastTriggerTime = -100.0;
+	// 목표를 계속 본 시간(목표가 엄폐 중이면 쌓지 않음)과 못 본 시간
+	float ExposedTime = 0.f;
+	float UnseenTime = 0.f;
 	int32 ShotCount = 0;
 	int32 BurstsDone = 0;
 	bool bSuppressive = false;

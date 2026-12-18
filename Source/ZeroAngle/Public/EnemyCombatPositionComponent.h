@@ -40,6 +40,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "CombatPosition")
 	float MaxTravelDistance = 1500.f;
 
+	/** 이보다 가까운 자리로는 옮기지 않는다. 몇십 cm 옮기면 출발 클립이 나오자마자 정지 클립으로 끊겨 움찔거린다 */
+	UPROPERTY(EditAnywhere, Category = "CombatPosition")
+	float MinTravelDistance = 200.f;
+
 	UPROPERTY(EditAnywhere, Category = "CombatPosition")
 	float ReservationRadius = 200.f;
 

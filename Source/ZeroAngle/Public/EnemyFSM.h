@@ -136,7 +136,7 @@ public:
 
 	/** 엄폐가 없을 때 다시 찾는 간격 */
 	UPROPERTY(EditAnywhere, Category = "AI|Cover")
-	float CoverSearchInterval = 2.0f;
+	float CoverSearchInterval = 1.0f;
 
 	UPROPERTY(BlueprintAssignable, Category = "AI")
 	FOnEnemyStateChanged OnStateChanged;

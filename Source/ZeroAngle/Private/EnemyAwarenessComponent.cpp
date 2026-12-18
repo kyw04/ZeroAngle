@@ -51,6 +51,20 @@ void UEnemyAwarenessComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	const FSightResult& Sight = Perception->GetSight();
 	const AActor* Target = Perception->GetTarget();
 
+	// 진단: 목표가 가까운데(8m 안) 아직 발견 못 했으면 왜인지 0.5초마다 남긴다
+	if (Target && !bEngaged && Suspicion < MaxSuspicion)
+	{
+		const float D = FVector::Dist(GetOwner()->GetActorLocation(), Target->GetActorLocation());
+		DiagTimer -= DeltaTime;
+		if (D < 800.f && DiagTimer <= 0.f)
+		{
+			DiagTimer = 0.5f;
+			UE_LOG(LogTemp, Verbose, TEXT("[Unaware] %s 거리=%.0f 보임=%d 이유=%s 각도=%.0f 의심=%.0f/%.0f 계수=%.2f 경계=%d"),
+				*GetOwner()->GetName(), D, Sight.bVisible ? 1 : 0, Sight.bVisible ? TEXT("-") : *Sight.WhyNot, Sight.Angle,
+				Suspicion, MaxSuspicion, Sight.Factor, IsAlerted() ? 1 : 0);
+		}
+	}
+
 	if (Sight.bVisible && Target)
 	{
 		TimeSinceSeen = 0.f;
@@ -121,6 +135,13 @@ void UEnemyAwarenessComponent::HandleStimulus(const FEnemyStimulus& Stimulus)
 
 void UEnemyAwarenessComponent::NotifyDamaged(AActor* Attacker)
 {
+	if (!bEngaged && Suspicion < MaxSuspicion && Perception)
+	{
+		const FSightResult& S = Perception->GetSight();
+		UE_LOG(LogTemp, Verbose, TEXT("[Unaware] %s 모른 채 맞음: 거리=%.0f 보임=%d 이유=%s 각도=%.0f 의심=%.0f"), *GetOwner()->GetName(),
+			Attacker ? FVector::Dist(GetOwner()->GetActorLocation(), Attacker->GetActorLocation()) : -1.f, S.bVisible ? 1 : 0,
+			S.bVisible ? TEXT("-") : *S.WhyNot, S.Angle, Suspicion);
+	}
 	Suspicion = MaxSuspicion;
 	AlertRemaining = AlertDuration;
 	TimeSinceStimulus = 0.f;

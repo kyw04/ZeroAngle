@@ -73,4 +73,6 @@ struct FSightResult
 	bool bVisible = false;
 	float Factor = 0.f;		// 발견 속도 계수
 	float Distance = 0.f;
+	float Angle = 0.f;		// 보는 방향과 목표 사이 수평 각도 (진단용)
+	FString WhyNot;			// 안 보이는 이유 (진단용)
 };

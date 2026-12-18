@@ -28,6 +28,11 @@ public:
 	void ReleaseAll(UObject* Requester);
 
 	bool HasToken(const AActor* Target, const UObject* Requester) const;
+
+	/** 측면 돌기: 대상마다 한 명만. 끝나면 대상별로 Cooldown 동안 아무도 못 맡는다 */
+	bool IsFlankFree(const AActor* Target) const;
+	bool TryClaimFlank(AActor* Target, UObject* Requester);
+	void ReleaseFlank(AActor* Target, UObject* Requester, float Cooldown);
 	int32 GetHolderCount(const AActor* Target) const;
 
 private:
@@ -40,4 +45,6 @@ private:
 	int32 DefaultMaxTokens = 2;
 	TMap<TWeakObjectPtr<AActor>, FTokenPool> Pools;
 	TMap<TWeakObjectPtr<UObject>, double> CooldownUntil;
+	TMap<TWeakObjectPtr<AActor>, TWeakObjectPtr<UObject>> Flankers;
+	TMap<TWeakObjectPtr<AActor>, double> FlankCooldownUntil;
 };

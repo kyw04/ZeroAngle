@@ -39,7 +39,11 @@ public:
 
 	// 우클릭 누름/뗌과 같다. 엄폐 전환 중엔 끝날 때까지 미룬다.
 	void SetAiming(bool bAim);
-	bool WantsAim() const { return bWantAim; }
+	bool WantsAim() const { return bWantAim || bAimHold; }
+	// 조준 유지: 켜져 있는 동안엔 SetAiming(false)(무기 쪽 점사 끝 조준 풀기 등)가 와도 조준을 유지한다.
+	// 열린 곳 교전에서 조준이 켜졌다 꺼졌다 하면 이동 애니메이션 DB가 스트레이프↔일반으로 바뀌며
+	// 돌아서 출발하는 클립이 나왔다 끊겼다 한다 (뒷걸음·달리다 말다).
+	void SetAimHold(bool bHold) { if (bHold) TakeControl(); bAimHold = bHold; }
 	// 한 발 쏜다 (클릭 한 번)
 	void PullTrigger();
 	void Reload();
@@ -61,6 +65,15 @@ public:
 	// 경로 중간 점에 이만큼 다가가면 다음 점으로
 	UPROPERTY(EditAnywhere, Category = AI)
 	float PathReachRadius = 60.f;
+	// 경로를 따라 이만큼 앞 점을 보고 걷는다 (모퉁이마다 방향이 툭 꺾여 돌기·출발·정지 클립이 번갈아 나오지 않게)
+	UPROPERTY(EditAnywhere, Category = AI)
+	float PathLookAheadDist = 150.f;
+	// 걷는 중 이동 방향을 초당 이 각도까지만 돌린다 (멈춰 있다 출발할 땐 바로)
+	UPROPERTY(EditAnywhere, Category = AI)
+	float MoveTurnRate = 270.f;
+	// 이만큼 앞에 몸이 걸릴 것이 있으면 비켜 간다
+	UPROPERTY(EditAnywhere, Category = AI)
+	float AvoidProbeDist = 60.f;
 	// 이동 중 이 시간 동안 거의 못 움직이면 실패
 	UPROPERTY(EditAnywhere, Category = AI)
 	float StuckTime = 1.0f;
@@ -79,6 +92,17 @@ private:
 	void TickMove(float DeltaTime);
 	void TickCover(float DeltaTime);
 	void TickAim(float DeltaTime);
+	// ai.DebugBackwardMove: 몸이 이동 방향을 등지고 움직이면(뒷걸음) 그때 상태를 로그로 남긴다
+	void LogBackwardMove();
+	// ai.DebugInWall: 몸이 벽 안에 들어가거나 한 프레임에 크게 튀면 그때 상태를 로그로 남긴다
+	void CheckInWall(float DeltaTime);
+	FVector LastCheckLocation = FVector::ZeroVector;
+	bool bWasInWall = false;
+	float InWallCheckTimer = 0.f;
+	double LastBackwardLog = -100.0;
+	// ai.DebugApproach: 플레이어 가까이에서 플레이어 쪽으로 오는 적의 몸·가속·메시 방향을 0.5초마다 남긴다
+	void LogApproach();
+	double LastApproachLog = -100.0;
 	void FeedMove(const FVector& WorldDir);
 	FVector DesiredAimDir() const;
 
@@ -89,6 +113,10 @@ private:
 	FVector MoveGoal = FVector::ZeroVector;
 	float MoveAcceptRadius = 60.f;
 	bool bMoving = false;
+	// 달리기 요청이어도 출발은 걷기로 하고 잠깐 뒤 달린다 (서 있다 바로 달리면 달리기 시작 클립이 몸을 숙였다 편다)
+	EGait DesiredGait = EGait::Run;
+	float MoveTime = 0.f;
+	void ApplyGait();
 	bool bArrived = false;
 	bool bMoveFailed = false;
 	float StuckTimer = 0.f;
@@ -97,6 +125,7 @@ private:
 	bool bHasAim = false;
 	FVector AimLocation = FVector::ZeroVector;
 	bool bWantAim = false;
+	bool bAimHold = false;
 	bool bAimApplied = false;
 
 	bool bWantCrouch = false;

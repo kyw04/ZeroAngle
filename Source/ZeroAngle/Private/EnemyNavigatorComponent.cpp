@@ -8,6 +8,10 @@
 #include "EnemyAIUtils.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
+#include "HAL/IConsoleManager.h"
+
+// 1이면 적은 달리지 않고 늘 걷는다 (달리기 시작 클립이 몸을 숙였다 펴며 어색하다)
+static TAutoConsoleVariable<int32> CVarAIWalkOnly(TEXT("ai.WalkOnly"), 0, TEXT("1이면 적은 달리지 않고 늘 걷는다"));
 
 
 UEnemyNavigatorComponent::UEnemyNavigatorComponent()
@@ -28,6 +32,10 @@ UShooterAIDriver* UEnemyNavigatorComponent::GetDriver() const
 
 void UEnemyNavigatorComponent::MoveTo(const FVector& Location, float InAcceptRadius)
 {
+	// 진단: 가던 길을 다른 목적지로 바꾸면 남긴다 (갈까 말까 찾기)
+	if (bMoving && GetOwner() && FVector::Dist2D(GetOwner()->GetActorLocation(), Goal) > 150.f && FVector::Dist2D(Goal, Location) > 100.f)
+		UE_LOG(LogTemp, Verbose, TEXT("[MoveCut] %s 가던 길 바꿈: 남은거리=%.0f 새목적지까지=%.0f"), *GetOwner()->GetName(),
+			FVector::Dist2D(GetOwner()->GetActorLocation(), Goal), FVector::Dist2D(GetOwner()->GetActorLocation(), Location));
 	Goal = Location;
 	GoalAcceptRadius = InAcceptRadius;
 	DetourCount = 0;
@@ -68,8 +76,11 @@ void UEnemyNavigatorComponent::IssueMove()
 	}
 }
 
-void UEnemyNavigatorComponent::StopMove()
+void UEnemyNavigatorComponent::StopMove(const TCHAR* Why)
 {
+	if (bMoving && GetOwner() && FVector::Dist2D(GetOwner()->GetActorLocation(), Goal) > 150.f)
+		UE_LOG(LogTemp, Verbose, TEXT("[MoveCut] %s 가다 멈춤(%s): 남은거리=%.0f"), *GetOwner()->GetName(), Why,
+			FVector::Dist2D(GetOwner()->GetActorLocation(), Goal));
 	if (UShooterAIDriver* Driver = GetDriver())
 		Driver->StopMove();
 	bRequested = bMoving = bFailed = bUsingDetour = false;
@@ -79,7 +90,7 @@ void UEnemyNavigatorComponent::SetSpeed(float Speed)
 {
 	// 속도는 몸의 보행 상태(걷기·달리기·전력질주)로 정해진다. 요청 속도에 가까운 쪽을 고른다.
 	if (UShooterAIDriver* Driver = GetDriver())
-		Driver->SetGait(Speed <= WalkSpeedMax ? EGait::Walk : Speed < SprintSpeedMin ? EGait::Run : EGait::Sprint);
+		Driver->SetGait(CVarAIWalkOnly.GetValueOnGameThread() != 0 || Speed <= WalkSpeedMax ? EGait::Walk : Speed < SprintSpeedMin ? EGait::Run : EGait::Sprint);
 }
 
 bool UEnemyNavigatorComponent::FindCorridorDetour(const FVector& From, const FVector& To, FVector& OutDetour) const

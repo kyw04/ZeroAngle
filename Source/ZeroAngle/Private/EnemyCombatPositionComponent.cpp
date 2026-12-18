@@ -63,7 +63,7 @@ bool UEnemyCombatPositionComponent::FindPosition(AActor* Target, bool bHasToken,
 			continue;
 
 		const float Travel = FVector::Dist2D(MyLoc, Candidate);
-		if (Travel > MaxTravelDistance)
+		if (Travel > MaxTravelDistance || Travel < MinTravelDistance)
 			continue;
 		if (Corridor && Corridor->IsPointInCorridor(Candidate, CorridorExtraMargin))
 			continue;
