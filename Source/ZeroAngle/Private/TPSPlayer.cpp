@@ -2,6 +2,7 @@
 
 
 #include "TPSPlayer.h"
+#include "ZeroAngleDebug.h"
 
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -9,6 +10,7 @@
 #include "PlayerWeaponComponent.h"
 #include "AimCameraComponent.h"
 #include "PlayerCoverComponent.h"
+#include "PlayerObjectiveComponent.h"
 #include "ShooterHUDWidget.h"
 #include "Blueprint/UserWidget.h"
 #include "Camera/CameraComponent.h"
@@ -65,6 +67,7 @@ ATPSPlayer::ATPSPlayer(const FObjectInitializer& ObjectInitializer)
 	WeaponComp = CreateDefaultSubobject<UPlayerWeaponComponent>(TEXT("WeaponComp"));
 	AimCameraComp = CreateOptionalDefaultSubobject<UAimCameraComponent>(TEXT("AimCameraComp"));
 	CoverComp = CreateDefaultSubobject<UPlayerCoverComponent>(TEXT("CoverComp"));
+	ObjectiveComp = CreateOptionalDefaultSubobject<UPlayerObjectiveComponent>(TEXT("ObjectiveComp"));
 	HealthComp = CreateOptionalDefaultSubobject<UPlayerHealthComponent>(TEXT("PlayerHealth"));
 	
 	bUseControllerRotationYaw = false;
@@ -201,7 +204,7 @@ void ATPSPlayer::Tick(float DeltaTime)
 		HUD->UpdateHUD(DeltaTime);
 	}
 	
-	if (!IsPlayerControlled())
+	if (!IsPlayerControlled() || !ZeroAngleDebug::IsShown())
 		return;
 	GEngine->AddOnScreenDebugMessage(
 		5,
@@ -229,6 +232,8 @@ void ATPSPlayer::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent
 		MoveComp->SetupPlayerInputBinding(EnhancedInput);
 		WeaponComp->SetupPlayerInputBinding(EnhancedInput);
 		CoverComp->SetupPlayerInputBinding(EnhancedInput);
+		if (ObjectiveComp)
+			ObjectiveComp->SetupPlayerInputBinding(EnhancedInput);
 	}
 }
 

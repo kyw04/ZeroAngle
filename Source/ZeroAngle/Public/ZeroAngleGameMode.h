@@ -29,8 +29,13 @@ public:
 	// 지금 맵을 처음부터 다시 불러온다
 	void RestartLevel();
 
+	virtual void BeginPlay() override;
+
 private:
 	void ShowGameOver();
+	// 마지막 미션 완료: 게임을 멈추고 [다시 시작]/[게임 종료] 화면
+	void HandleMissionComplete();
+	void ShowEndScreen(APlayerController* PC, const FText& Title);
 
 	TWeakObjectPtr<APlayerController> DeadPlayerController;
 	FTimerHandle GameOverTimer;

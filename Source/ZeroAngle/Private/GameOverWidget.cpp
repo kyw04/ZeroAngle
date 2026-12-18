@@ -1,6 +1,8 @@
 #include "GameOverWidget.h"
 
 #include "Components/Button.h"
+#include "Components/TextBlock.h"
+#include "Kismet/KismetSystemLibrary.h"
 
 void UGameOverWidget::NativeConstruct()
 {
@@ -10,6 +12,20 @@ void UGameOverWidget::NativeConstruct()
 		RestartButton->OnClicked.AddUniqueDynamic(this, &UGameOverWidget::HandleRestartClicked);
 		RestartButton->SetKeyboardFocus();
 	}
+	if (QuitButton)
+		QuitButton->OnClicked.AddUniqueDynamic(this, &UGameOverWidget::HandleQuitClicked);
+}
+
+void UGameOverWidget::SetTitle(const FText& InTitle)
+{
+	if (Title)
+		Title->SetText(InTitle);
+}
+
+void UGameOverWidget::HandleQuitClicked()
+{
+	UE_LOG(LogTemp, Display, TEXT("[GameOver] 게임 종료 버튼"));
+	UKismetSystemLibrary::QuitGame(this, GetOwningPlayer(), EQuitPreference::Quit, false);
 }
 
 UWidget* UGameOverWidget::GetFocusTarget() const

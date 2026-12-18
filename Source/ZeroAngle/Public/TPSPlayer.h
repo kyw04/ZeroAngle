@@ -50,6 +50,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	class UPlayerCoverComponent* CoverComp;
 
+	// 미션 목표 상호작용/찾기 (F). 입력은 플레이어만 바인딩한다
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+	TObjectPtr<class UPlayerObjectiveComponent> ObjectiveComp;
+
 	// 플레이어 체력 (회복 포함). 파생(적)은 DoNotCreateDefaultSubobject("PlayerHealth")로 만들지 않는다: null일 수 있다
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	TObjectPtr<UPlayerHealthComponent> HealthComp;
@@ -77,6 +81,8 @@ public:
 	class UPlayerMoveComponent* GetMoveComp() const { return MoveComp; }
 	class UPlayerWeaponComponent* GetWeaponComp() const { return WeaponComp; }
 	class UPlayerCoverComponent* GetCoverComp() const { return CoverComp; }
+	class UPlayerObjectiveComponent* GetObjectiveComp() const { return ObjectiveComp; }
+	const class UInputMappingContext* GetInputMappingContext() const { return InputMappingContext; }
 	UPlayerHealthComponent* GetHealthComp() const { return HealthComp; }
 
 	FOnBodyHit OnBodyHit;
