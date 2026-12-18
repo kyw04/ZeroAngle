@@ -26,6 +26,14 @@ static TAutoConsoleVariable<float> CVarCoverMoveSpeedScale(
 	TEXT("za.CoverMoveSpeedScale"), 1.5f,
 	TEXT("엄폐 중 벽 따라 이동 속도 배율. 1이면 클립에 녹화된 걸음 속도(낮은 97, 높은 106cm/s). 이동 클립 재생 속도도 같이 바뀐다."));
 
+static TAutoConsoleVariable<int32> CVarCoverCornerTurn(TEXT("za.CoverCornerTurn"), 0,
+	TEXT("1이면 엄폐 끝에서 계속 밀 때 바깥 모서리를 돈다. 0이면 돌지 않고 옆 벽으로 건너간다(옆 벽이 있으면)"));
+static TAutoConsoleVariable<float> CVarCoverTurnPlayRate(TEXT("za.CoverTurnPlayRate"), 2.0f,
+	TEXT("엄폐 중 좌우 전환 클립 재생 속도. 0이면 클립 없이 바로 돌아본다"));
+
+static TAutoConsoleVariable<float> CVarCoverOpenAimAngle(TEXT("za.CoverOpenAimAngle"), 110.f,
+	TEXT("엄폐 중 카메라가 벽 반대쪽에서 이 각도 안을 보면 뚫린 쪽으로 보고 조준·사격 때 엄폐에서 떨어진다"));
+
 static TAutoConsoleVariable<int32> CVarCoverDebug(
 	TEXT("za.CoverDebug"),
 	0,
@@ -588,10 +596,14 @@ bool UPlayerCoverComponent::HandleMoveInput(const FVector& WorldInput, const FVe
 			EdgePushTime += GetWorld()->GetDeltaSeconds();
 		}
 		const bool bHasCorner = Side == ECoverSide::Right ? Info.bRightCorner : Info.bLeftCorner;
-		const bool bTurnedCorner = !bPeeking && FCoverMath::ShouldTurnCorner(EdgePushTime, bHasCorner) && TryTurnCorner(Side);
+		// 끝에서 밀어 모서리 돌기·옆 벽 건너가기는 플레이어만. AI는 내밀 자리로 끝 쪽을 미는데(SlideInCover), 그게 모서리 돌기가 되면
+		// 쓸지 않고 옮기는 모서리 호가 벽 끝을 돌아 반대편(플랫폼 아래 등)으로 떨어진다. AI는 엄폐 찾기로 자리를 옮긴다.
+		const bool bEdgeActions = Me->IsPlayerControlled();
+		const bool bTurnedCorner = bEdgeActions && !bPeeking && CVarCoverCornerTurn.GetValueOnGameThread() != 0
+			&& FCoverMath::ShouldTurnCorner(EdgePushTime, bHasCorner) && TryTurnCorner(Side);
 		// 모서리를 돌지 않는 끝(모서리 없음, 또는 벽이 얇아 못 도는 모서리)에서 계속 밀면 옆에 떨어진 벽으로 건너간다.
 		// 높은 엄폐도 건너가기 클립이 있어 같은 규칙이다.
-		if (bAutoAttach && !bTurnedCorner && !bPeeking && FCoverMath::ShouldCrossToCover(EdgePushTime, false, true) && TryCrossToCover(Side))
+		if (bEdgeActions && bAutoAttach && !bTurnedCorner && !bPeeking && FCoverMath::ShouldCrossToCover(EdgePushTime, false, true) && TryCrossToCover(Side))
 			EdgePushTime = 0.f;
 		return true;
 	}
@@ -662,6 +674,15 @@ bool UPlayerCoverComponent::CanAimNow() const
 	if (IsTransitioning())
 		return TransKind == ECoverTransition::AimReturn || (IsTurnLateEnough() && FCoverMath::CanAim(Info));
 	return !bInCover || bPeeking || FCoverMath::CanAim(Info);
+}
+
+bool UPlayerCoverComponent::IsLookingAwayFromWall() const
+{
+	if (!bInCover || !Me || !Me->IsPlayerControlled())
+		return false;
+	const FVector Look = FRotator(0.f, Me->GetControlRotation().Yaw, 0.f).Vector();
+	const FVector Out = FVector(Info.WallNormal.X, Info.WallNormal.Y, 0.f).GetSafeNormal();
+	return FVector::DotProduct(Look, Out) >= FMath::Cos(FMath::DegreesToRadians(CVarCoverOpenAimAngle.GetValueOnGameThread()));
 }
 
 void UPlayerCoverComponent::UpdatePeekClearance(float DeltaTime)
@@ -776,12 +797,13 @@ bool UPlayerCoverComponent::StartTransition(ECoverTransition Kind, UAnimSequence
 		PrevYaw = Yaw;
 		YawAcc.Add(FMath::Abs(YawSum));
 	}
-	// 장전 몽타주가 같은 슬롯이라 전환 클립과 같이 못 튼다. 장전은 멈췄다가 전환이 끝나면 처음부터 다시 한다.
+	// 장전 몽타주가 같은 슬롯이라 전환 클립과 같이 못 튼다. 장전은 멈췄다가 전환이 끝나면 멈춘 곳부터 이어서 한다.
 	bReloadAfterTransition = false;
 	if (UPlayerWeaponComponent* Weapon = Me->GetWeaponComp())
 	{
 		if (Weapon->IsReloading())
 		{
+			ReloadResumeProgress = Weapon->GetReloadProgress();
 			Weapon->CancelReload(0.f);
 			bReloadAfterTransition = true;
 		}
@@ -915,7 +937,8 @@ void UPlayerCoverComponent::ResumeReloadAfterTransition()
 		return;
 	bReloadAfterTransition = false;
 	if (UPlayerWeaponComponent* Weapon = Me->GetWeaponComp())
-		Weapon->Reload();
+		Weapon->ResumeReload(ReloadResumeProgress);
+	ReloadResumeProgress = 0.f;
 }
 
 void UPlayerCoverComponent::UpdateApproach()
@@ -1059,8 +1082,22 @@ void UPlayerCoverComponent::HandleCoverKey()
 
 bool UPlayerCoverComponent::TryCrossToCover(ECoverSide Side)
 {
-	if (!CanPlayTransition())
+	// 진단: 플레이어 건너가기가 왜 안 되는지 (같은 이유는 1초에 한 번만)
+	auto Fail = [this](const FString& Why)
+	{
+		static double LastLog = 0.0;
+		static FString LastWhy;
+		const double Now = FPlatformTime::Seconds();
+		if (Me && Me->IsPlayerControlled() && (Why != LastWhy || Now - LastLog > 1.0))
+		{
+			UE_LOG(LogTemp, Verbose, TEXT("[CoverCross] 건너가기 안 됨: %s"), *Why);
+			LastLog = Now;
+			LastWhy = Why;
+		}
 		return false;
+	};
+	if (!CanPlayTransition())
+		return Fail(TEXT("전환 중이라 못 함"));
 	const float Sign = Side == ECoverSide::Right ? 1.f : -1.f;
 	const FVector N = Info.WallNormal;
 	const FVector Dir = FCoverMath::WallRight(N) * Sign;
@@ -1076,12 +1113,14 @@ bool UPlayerCoverComponent::TryCrossToCover(ECoverSide Side)
 			Gap = D - EdgeProbeOffset;
 			// 새 벽의 가까운 끝에서 GapArriveMargin만큼 안쪽에 선다
 			if (!ProbeWall(From + Dir * (D + GapArriveMargin), N, NewInfo) || NewInfo.Height == ECoverHeight::None)
-				return false;
+				return Fail(FString::Printf(TEXT("옆 벽을 찾았지만(틈 %.0fcm) 설 자리(끝에서 %.0fcm 안쪽)에 벽이 없음 - 옆 벽이 너무 짧음"), D - EdgeProbeOffset, GapArriveMargin));
 			break;
 		}
 	}
-	if (Gap < 0.f || !FCoverMath::IsGapCoverCandidate(N, NewInfo.WallNormal, Gap, MaxCoverGap, GapNormalMaxAngle))
-		return false;
+	if (Gap < 0.f)
+		return Fail(FString::Printf(TEXT("끝에서 %.0fcm 안에 같은 방향을 보는 옆 벽이 없음"), MaxCoverGap));
+	if (!FCoverMath::IsGapCoverCandidate(N, NewInfo.WallNormal, Gap, MaxCoverGap, GapNormalMaxAngle))
+		return Fail(FString::Printf(TEXT("옆 벽 방향이 %.0f도 넘게 틀어짐 (틈 %.0fcm)"), GapNormalMaxAngle, Gap));
 	const FVector Target = WallStandPoint(NewInfo, From + Dir * (Gap + EdgeProbeOffset + GapArriveMargin));
 	// 가는 길이 막혀 있으면 건너가지 않는다 (전환 중엔 쓸지 않고 옮기므로 여기서 미리 본다)
 	const UCapsuleComponent* Capsule = Me->GetCapsuleComponent();
@@ -1089,11 +1128,12 @@ bool UPlayerCoverComponent::TryCrossToCover(ECoverSide Side)
 	FHitResult Hit;
 	if (GetWorld()->SweepSingleByChannel(Hit, From, FVector(Target.X, Target.Y, From.Z), Me->GetActorQuat(), Capsule->GetCollisionObjectType(),
 		FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius() - 1.f, Capsule->GetScaledCapsuleHalfHeight() - 1.f), Params))
-		return false;
+		return Fail(FString::Printf(TEXT("가는 길이 막힘: %s/%s (틈 %.0fcm)"), *GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()), Gap));
 	// 원본 클립은 몸 기준 왼쪽(벽 오른쪽)으로 달려가 뒤돌아보며(반대쪽을 보며) 끝난다
 	UAnimSequence* Clip = FindTransitionClip(ECoverTransition::ToCover, Info.Height, Side == ECoverSide::Left);
 	if (!Clip)
-		return false;
+		return Fail(TEXT("건너가기 클립 없음"));
+	UE_LOG(LogTemp, Verbose, TEXT("[CoverCross] 건너감: 틈 %.0fcm"), Gap);
 	PendingInfo = NewInfo;
 	const ECoverSide EndFacing = Side == ECoverSide::Right ? ECoverSide::Left : ECoverSide::Right;
 	return StartTransition(ECoverTransition::ToCover, Clip, Target, N.Rotation().Yaw, false, 0.f, EndFacing);
@@ -1107,7 +1147,8 @@ bool UPlayerCoverComponent::TryStartTurn(ECoverSide Pressed)
 	const FVector R = FCoverMath::WallRight(Info.WallNormal);
 	const float AlongSpeed = FMath::Abs(FVector::DotProduct(Me->GetVelocity(), R));
 	// 높은 엄폐도 좌우 전환 클립(A_Cover_Stand_Turn)이 있어 같은 규칙을 쓴다
-	if (!FCoverMath::ShouldStartTurn(true, bPeeking, AlongSpeed, StartSpeed, Facing, Pressed, true) || !CanPlayTransition())
+	const float TurnRate = CVarCoverTurnPlayRate.GetValueOnGameThread();
+	if (TurnRate <= 0.f || !FCoverMath::ShouldStartTurn(true, bPeeking, AlongSpeed, StartSpeed, Facing, Pressed, true) || !CanPlayTransition())
 		return false;
 	// 원본은 몸 기준 왼쪽(Facing Right)을 보다가 반대쪽으로 돈다
 	UAnimSequence* Clip = FindTransitionClip(ECoverTransition::Turn, Info.Height, Facing == ECoverSide::Left);
@@ -1121,7 +1162,7 @@ bool UPlayerCoverComponent::TryStartTurn(ECoverSide Pressed)
 	if (Dist < 1.f || !ProbeWall(Target, Info.WallNormal, There) || There.Height == ECoverHeight::None)
 		Target = From;
 	const float CoverYaw = Info.WallNormal.Rotation().Yaw;
-	return StartTransition(ECoverTransition::Turn, Clip, Target, CoverYaw, false, CoverYaw, Pressed);
+	return StartTransition(ECoverTransition::Turn, Clip, Target, CoverYaw, false, CoverYaw, Pressed, -1.f, TurnRate);
 }
 
 bool UPlayerCoverComponent::StartAimReturn(const FVector& Target)

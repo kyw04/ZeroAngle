@@ -68,6 +68,8 @@ public:
 
 	// 지금 조준을 시작해도 되는지. 엄폐 밖이면 항상 true.
 	bool CanAimNow() const;
+	// 엄폐 중 카메라가 벽 반대쪽(뚫린 쪽)을 보고 있는지. 그쪽으로 조준·사격하면 엄폐에서 떨어져 쏜다 (플레이어만)
+	bool IsLookingAwayFromWall() const;
 	// 총이 벽에 걸려 몸을 더 내미는 중 (쏘기를 잠깐 미룬다)
 	bool IsPeekClearing() const { return bPeekClearing; }
 
@@ -326,6 +328,7 @@ private:
 	ECoverSide TransEndFacing = ECoverSide::Right;
 	// 전환을 틀며 장전을 멈췄으면 전환이 끝난 뒤 장전을 다시 시작한다
 	bool bReloadAfterTransition = false;
+	float ReloadResumeProgress = 0.f;	// 전환 클립 때문에 멈춘 장전이 얼마나 진행됐었는지
 	UPROPERTY(Transient)
 	TObjectPtr<class UAnimMontage> TransMontage;
 	UPROPERTY(Transient)

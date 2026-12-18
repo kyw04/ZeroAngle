@@ -66,6 +66,9 @@ struct FPlayerAnimProxy : public FAnimInstanceProxy
 	bool bADSSwayValid = false;
 	// 낮은 엄폐: 골반이 이 높이(컴포넌트 공간 cm)보다 높으면 내리고, 다리 IK로 발은 제자리에 둔다
 	float CoverPelvisAlpha = 0.0f;
+	// 발 IK (계단·턱): 발을 바닥 높이에 맞춘다. 컴포넌트 공간 Z 이동량
+	float FootIKOffset[2] = { 0.0f, 0.0f };	// 0 = 왼발, 1 = 오른발
+	float FootIKPelvis = 0.0f;
 	float CoverPelvisTarget = 55.0f;
 	float CoverPelvisStrength = 1.0f;
 	// 전환 클립이 끝나며 캡슐 방향이 바뀌는 순간, 마지막 자세를 붙잡아 두었다가 새 자세로 서서히 넘긴다 (UPlayerAnim::StartPoseFreeze)
@@ -90,6 +93,7 @@ private:
 	void ApplyReadyPose(FPoseContext& Output);
 	void ApplyADSLock(FPoseContext& Output);
 	void ApplyCoverPelvisDrop(FPoseContext& Output);
+	void ApplyFootIK(FPoseContext& Output);
 	void ApplyPoseFreeze(FPoseContext& Output);
 	TArray<FTransform> CapturedPose;
 	TArray<FTransform> FrozenPose;
@@ -199,6 +203,10 @@ public:
 	TObjectPtr<class UChooserTable> LocomotionChooser;
 	UPROPERTY(BlueprintReadOnly, Category = MotionMatching)
 	TObjectPtr<class UPoseSearchDatabase> CurrentDatabase;
+	// za.LogLoco: 이동 DB·클립이 바뀔 때 로그 (달리다 말다 진단)
+	TWeakObjectPtr<const UObject> LastLoggedDb;
+	TWeakObjectPtr<const UObject> LastLoggedClip;
+	void LogLocomotionChange(const struct FPoseSearchBlueprintResult& MMResult);
 
 	// 조준(견착·정조준) 중 이동할 때 쓰는 스트레이프 데이터베이스. 정지 중엔 Chooser 결과(Idle)를 그대로 쓴다.
 	// 라이플용은 라이플 장착을 넣을 때 추가한다.
@@ -271,6 +279,10 @@ public:
 	bool bUsingCoverDatabase = false;
 	// 낮은 엄폐 골반 내리기 정도(0~1, 0.2초에 걸쳐 켜고 끈다)
 	float LowCoverPelvisAlpha = 0.0f;
+	// 발 IK: 발 아래 바닥 높이 - 캡슐이 선 바닥 높이 (월드 cm), 골반을 내릴 양
+	float FootIKOffset[2] = { 0.0f, 0.0f };
+	float FootIKPelvis = 0.0f;
+	void UpdateFootIK(float DeltaSeconds);
 
 	UFUNCTION(BlueprintCallable, Category = MotionMatching, meta = (BlueprintThreadSafe))
 	void UpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);

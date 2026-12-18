@@ -12,6 +12,14 @@
 #include "Components/PoseableMeshComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Engine/World.h"
+
+static TAutoConsoleVariable<int32> CVarCameraOwnCollision(TEXT("za.CameraOwnCollision"), 1,
+	TEXT("1이면 카메라 막힘을 직접 재서 부드럽게 당기고 편다(튐 방지). 0이면 스프링암 기본 충돌 검사"));
+static TAutoConsoleVariable<float> CVarCameraPullSpeed(TEXT("za.CameraPullSpeed"), 14.f,
+	TEXT("카메라가 막혀 당겨질 때 속도(보간). 0이면 한 프레임에 바로 당긴다(문틀·얇은 물체를 지날 때 화면이 튄다)"));
+static TAutoConsoleVariable<int32> CVarCameraPivotGuard(TEXT("za.CameraPivotGuard"), 1,
+	TEXT("1이면 어깨 오프셋이 벽 너머로 가지 않게 몸 중심에서 먼저 잰다 (벽 뚫림 방지). 0이면 끈다 (떨림 비교용)"));
 
 UAimCameraComponent::UAimCameraComponent()
 {
@@ -26,6 +34,8 @@ void UAimCameraComponent::BeginPlay()
 	if (Me && Me->GetSpringArm() && Me->GetCamera())
 	{
 		HipArmLength = Me->GetSpringArm()->TargetArmLength;
+		DesiredArmLength = HipArmLength;
+		bArmCollision = Me->GetSpringArm()->bDoCollisionTest;
 		HipOffset = Me->GetSpringArm()->GetRelativeLocation();
 		HipFOV = Me->GetCamera()->FieldOfView;
 		CurrentOffset = HipOffset;
@@ -122,7 +132,8 @@ void UAimCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	if (State != EAimState::ADS)
 		TargetOffset.Y *= ShoulderSign;
 	USpringArmComponent* Arm = Me->GetSpringArm();
-	Arm->TargetArmLength = FMath::Lerp(Arm->TargetArmLength, TargetArm, Alpha);
+	DesiredArmLength = FMath::Lerp(DesiredArmLength, TargetArm, Alpha);
+	Arm->TargetArmLength = DesiredArmLength;
 	// 축 오프셋은 카메라 Yaw 기준으로 둔다. 캡슐 기준이면 몸이 돌 때(지향 사격·이동 방향 전환) 축이 캡슐 둘레를 돌며
 	// 카메라가 옆으로 밀려 화면이 흔들리고 조준점이 바뀐다. 조준 중엔 캡슐이 카메라 Yaw를 따르므로 결과가 같다.
 	if (State == EAimState::ADS)
@@ -155,9 +166,88 @@ void UAimCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 			BodyOffset *= ADSWeight * ADSFollowBody;
 		}
 	}
-	Arm->SetRelativeLocation(Me->GetActorQuat().UnrotateVector(ViewYaw.RotateVector(CurrentOffset)) + BodyOffset + FVector(0.f, 0.f, CrouchZOffset));
+	FVector ArmRel = Me->GetActorQuat().UnrotateVector(ViewYaw.RotateVector(CurrentOffset)) + BodyOffset + FVector(0.f, 0.f, CrouchZOffset);
+	// 스프링암은 자기 시작점에서 카메라까지만 막힘을 잰다. 어깨 오프셋이 시작점을 벽 너머로 밀면(벽에 붙어 옆을 볼 때)
+	// 그 검사가 벽 안에서 시작해 카메라가 벽 뒤로 간다. 캡슐 중심에서 시작점까지 먼저 재서 벽 앞에 둔다.
+	// 막히면 바로 당기고, 풀리면 천천히 편다 (막힘 경계에서 매 프레임 붙었다 떨어지며 떨리지 않게).
+	if (bArmCollision && CVarCameraPivotGuard.GetValueOnGameThread() != 0)
+	{
+		const FTransform& ActorXf = Me->GetActorTransform();
+		const FVector PivotRel(0.f, 0.f, ArmRel.Z);
+		const FVector Pivot = ActorXf.TransformPosition(PivotRel);
+		const FVector Desired = ActorXf.TransformPosition(ArmRel);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(AimCameraPivot), false, Me);
+		TArray<AActor*> Attached;
+		Me->GetAttachedActors(Attached, true, true);
+		Params.AddIgnoredActors(Attached);
+		FHitResult Hit;
+		float Frac = 1.f;
+		if (GetWorld()->SweepSingleByChannel(Hit, Pivot, Desired, FQuat::Identity, Arm->ProbeChannel, FCollisionShape::MakeSphere(Arm->ProbeSize), Params)
+			&& !Hit.bStartPenetrating)
+			Frac = Hit.Time;
+		if (Frac < PivotFrac - 0.2f)
+			UE_LOG(LogTemp, Verbose, TEXT("[CamJump] 어깨 쪽 막힘으로 카메라를 당김: %.2f -> %.2f 물체=%s/%s"), PivotFrac, Frac,
+				*GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()));
+		PivotFrac = Frac < PivotFrac ? Frac : FMath::FInterpTo(PivotFrac, Frac, DeltaTime, PivotReturnSpeed);
+		ArmRel = FMath::Lerp(PivotRel, ArmRel, PivotFrac);
+	}
+	else
+	{
+		PivotFrac = 1.f;
+	}
+	Arm->SetRelativeLocation(ArmRel);
+
+	// 팔 길이 막힘 (직접 잼)
+	const bool bOwnCollision = bArmCollision && CVarCameraOwnCollision.GetValueOnGameThread() != 0;
+	Arm->bDoCollisionTest = bArmCollision && !bOwnCollision;
+	if (bOwnCollision)
+	{
+		const FVector Origin = Me->GetActorTransform().TransformPosition(ArmRel);
+		const FRotator ViewRot = Arm->bUsePawnControlRotation ? Me->GetControlRotation() : Arm->GetComponentRotation();
+		const FVector End = Origin + ViewRot.RotateVector(FVector(-DesiredArmLength, 0.f, 0.f) + Arm->SocketOffset) + Arm->TargetOffset;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(AimCameraArm), false, Me);
+		TArray<AActor*> Attached;
+		Me->GetAttachedActors(Attached, true, true);
+		Params.AddIgnoredActors(Attached);
+		FHitResult Hit;
+		float Frac = ArmCollisionFrac;	// 벽 안에서 시작하면 판정 불가: 지금 길이 유지
+		if (!GetWorld()->SweepSingleByChannel(Hit, Origin, End, FQuat::Identity, Arm->ProbeChannel, FCollisionShape::MakeSphere(Arm->ProbeSize), Params))
+			Frac = 1.f;
+		else if (!Hit.bStartPenetrating)
+			Frac = Hit.Time;
+		const float PullSpeed = CVarCameraPullSpeed.GetValueOnGameThread();
+		ArmCollisionFrac = Frac < ArmCollisionFrac
+			? (PullSpeed > 0.f ? FMath::FInterpTo(ArmCollisionFrac, Frac, DeltaTime, PullSpeed) : Frac)
+			: FMath::FInterpTo(ArmCollisionFrac, Frac, DeltaTime, ArmReturnSpeed);
+		Arm->TargetArmLength = DesiredArmLength * ArmCollisionFrac;
+	}
+	else
+	{
+		ArmCollisionFrac = 1.f;
+	}
 	UCameraComponent* Camera = Me->GetCamera();
 	Camera->SetFieldOfView(FMath::Lerp(Camera->FieldOfView, TargetFOV, Alpha));
+
+	// 진단: 카메라가 한 프레임에 크게 튀면 무엇 때문인지 남긴다 (스프링암 충돌이면 막은 물체를 쓸어서 찾는다)
+	{
+		// 몸이 돌거나 마우스로 시점을 돌리는 것은 튐이 아니다: 보는 방향(컨트롤 Yaw) 기준으로 본다
+		const FVector CamRel = FRotator(0.f, Me->GetControlRotation().Yaw, 0.f).UnrotateVector(Camera->GetComponentLocation() - Me->GetActorLocation());
+		if (bHasLastCamRel && FVector::Dist(CamRel, LastCamRel) > 40.f)
+		{
+			FString What = TEXT("-");
+			const FVector ArmOrigin = Arm->GetComponentLocation();
+			const FVector Want = ArmOrigin - Arm->GetComponentRotation().Vector() * DesiredArmLength;
+			FCollisionQueryParams P(SCENE_QUERY_STAT(CamJumpDiag), false, Me);
+			FHitResult H;
+			if (GetWorld()->SweepSingleByChannel(H, ArmOrigin, Want, FQuat::Identity, Arm->ProbeChannel, FCollisionShape::MakeSphere(Arm->ProbeSize), P))
+				What = FString::Printf(TEXT("%s/%s"), *GetNameSafe(H.GetActor()), *GetNameSafe(H.GetComponent()));
+			UE_LOG(LogTemp, Verbose, TEXT("[CamJump] 카메라 튐 %.0fcm (보는방향 기준 %s -> %s) 팔길이=%.0f 어깨막힘=%.2f 팔막는물체=%s 조준=%d"),
+				FVector::Dist(CamRel, LastCamRel), *LastCamRel.ToCompactString(), *CamRel.ToCompactString(), Arm->TargetArmLength, PivotFrac, *What,
+				Me->GetWeaponComp() ? (int32)Me->GetWeaponComp()->GetAimState() : -1);
+		}
+		LastCamRel = CamRel;
+		bHasLastCamRel = true;
+	}
 
 	ApplyHeadVisibility(State == EAimState::ADS);
 }

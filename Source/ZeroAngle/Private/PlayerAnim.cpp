@@ -19,6 +19,7 @@
 #include "TwoBoneIK.h"
 #include "PoseSearch/AnimNode_MotionMatching.h"
 #include "PoseSearch/MotionMatchingAnimNodeLibrary.h"
+#include "GameFramework/PlayerController.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Camera/CameraComponent.h"
 #include "AnimationRuntime.h"
@@ -27,6 +28,8 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimationPoseData.h"
 #include "Engine/World.h"
+#include "DrawDebugHelpers.h"
+#include "Components/CapsuleComponent.h"
 
 static TAutoConsoleVariable<float> CVarLocomotionLogInterval(
 	TEXT("za.LocoLogInterval"),
@@ -287,6 +290,33 @@ void UPlayerAnim::NativeInitializeAnimation()
 	}
 }
 
+static TAutoConsoleVariable<int32> CVarLogLoco(TEXT("za.LogLoco"), 0,
+	TEXT("1이면 플레이어와 플레이어 20m 안 적의 이동 DB·클립이 바뀔 때 [Loco] 로그를 남긴다. 진단용"));
+
+void UPlayerAnim::LogLocomotionChange(const FPoseSearchBlueprintResult& MMResult)
+{
+	if (CVarLogLoco.GetValueOnAnyThread() == 0 || !Character || !CharMove)
+		return;
+	const APlayerController* PC = Character->GetWorld()->GetFirstPlayerController();
+	const APawn* Player = PC ? PC->GetPawn() : nullptr;
+	if (Character != Player && (!Player || FVector::Dist2D(Player->GetActorLocation(), Character->GetActorLocation()) > 2000.f))
+		return;
+	const UObject* Clip = MMResult.SelectedAnim;
+	const bool bDbChanged = LastLoggedDb.Get() != CurrentDatabase.Get();
+	const bool bClipChanged = LastLoggedClip.Get() != Clip;
+	if (!bDbChanged && !bClipChanged)
+		return;
+	LastLoggedDb = CurrentDatabase.Get();
+	LastLoggedClip = Clip;
+	const FVector Accel = CharMove->GetCurrentAcceleration();
+	const FVector Vel = CharMove->Velocity;
+	const float AccelVsVel = (Accel.IsNearlyZero() || Vel.IsNearlyZero()) ? -1.f
+		: FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Accel.GetSafeNormal2D(), Vel.GetSafeNormal2D()), -1.f, 1.f)));
+	UE_LOG(LogTemp, Log, TEXT("[Loco] %s %s DB=%s 클립=%s t=%.2f 걸음=%d 가속=%d 속도=%.0f 가속-속도각=%.0f 조준=%d 멈춤=%d"),
+		*Character->GetName(), bDbChanged ? TEXT("DB바뀜") : TEXT("클립바뀜"), *GetNameSafe(CurrentDatabase), *GetNameSafe(Clip), MMResult.SelectedTime,
+		(int32)Gait, bHasAcceleration ? 1 : 0, Speed, AccelVsVel, bIsAiming ? 1 : 0, bIsStopped ? 1 : 0);
+}
+
 void UPlayerAnim::UpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node)
 {
 	EAnimNodeReferenceConversionResult Result;
@@ -298,6 +328,13 @@ void UPlayerAnim::UpdateMotionMatching(const FAnimUpdateContext& Context, const 
 	// 기본값(DoNotInterrupt)이면 DB가 바뀌어도 이전 DB의 클립(예: 끝난 Stop 클립)을 계속 이어 간다.
 	UMotionMatchingAnimNodeLibrary::SetDatabaseToSearch(
 		MotionMatchingNode, CurrentDatabase, EPoseSearchInterruptMode::InterruptOnDatabaseChange);
+	{
+		FPoseSearchBlueprintResult LogResult;
+		bool bLogValid = false;
+		UMotionMatchingAnimNodeLibrary::GetMotionMatchingSearchResult(MotionMatchingNode, LogResult, bLogValid);
+		if (bLogValid)
+			LogLocomotionChange(LogResult);
+	}
 
 	// 제자리 회전 중 카메라를 같은 방향으로 계속 돌리면, 돌기 클립(45~180°)의 첫 걸음끼리만 계속 갈아타 움찔거린다.
 	// 회전 중엔 재검색 간격을 둬서 한 걸음이 끝까지 재생되게 한다. 이동을 시작하면 DB가 바뀌어 바로 다시 검색한다.
@@ -747,6 +784,13 @@ void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
 	ADSSwaySmoothTime = FMath::Max(0.01f, CVarADSSwaySmooth.GetValueOnGameThread());
 	ADSSwayMax = FMath::Max(0.0f, CVarADSSwayMax.GetValueOnGameThread());
 	CoverPelvisAlpha = FMath::SmoothStep(0.0f, 1.0f, Anim->LowCoverPelvisAlpha);
+	{
+		const USkeletalMeshComponent* Mesh = Anim->GetSkelMeshComponent();
+		const float ScaleZ = Mesh ? FMath::Max(Mesh->GetComponentScale().Z, 0.01f) : 1.0f;
+		FootIKOffset[0] = Anim->FootIKOffset[0] / ScaleZ;
+		FootIKOffset[1] = Anim->FootIKOffset[1] / ScaleZ;
+		FootIKPelvis = Anim->FootIKPelvis / ScaleZ;
+	}
 	CoverPelvisTarget = CVarCoverLowPelvisHeight.GetValueOnGameThread();
 	CoverPelvisStrength = CVarCoverLowPelvisDrop.GetValueOnGameThread();
 	bCaptureTransitionPose = Anim->bCoverTransitioning;
@@ -936,6 +980,8 @@ bool FPlayerAnimProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* I
 		EvaluateAnimationNode_WithRoot(Output, InRootNode);
 	if (InRootNode == GetRootNode() && CoverPelvisAlpha > 0.0f && CoverPelvisStrength > 0.0f)
 		ApplyCoverPelvisDrop(Output);
+	if (InRootNode == GetRootNode() && (FMath::Abs(FootIKOffset[0]) > 0.1f || FMath::Abs(FootIKOffset[1]) > 0.1f || FootIKPelvis < -0.1f))
+		ApplyFootIK(Output);
 	// 먼 몸은 아래 무거운 후처리를 건너뛴다 (자세 붙잡기는 전환 끝 몸 돌기를 가리므로 그대로 둔다)
 	const bool bFull = !bCheapPost;
 	if (bFull && InRootNode == GetRootNode() && CoverReloadAlpha > 0.0f && UpperPoseAnim)
@@ -1353,6 +1399,7 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 		const bool bSplit = bUsingCoverDatabase && bCoverReloading && !bCoverTransitioning;
 		CoverReloadUpperAlpha = FMath::FInterpConstantTo(CoverReloadUpperAlpha, bSplit ? 1.0f : 0.0f, DeltaSeconds, 1.0f / 0.2f);
 	}
+	UpdateFootIK(DeltaSeconds);
 	// 낮은 엄폐에서 걸을 때 몸이 올라오지 않게 골반을 내린다 (FPlayerAnimProxy::ApplyCoverPelvisDrop). 내다보기·조준 중에는 끈다.
 	{
 		const bool bWantPelvisDrop = bInCover && CoverHeight == ECoverHeight::Low && !bCoverPeeking && !bIsAiming && !bIsFalling && !bCoverTransitioning;
@@ -1984,6 +2031,119 @@ void FPlayerAnimProxy::ApplyCoverPelvisDrop(FPoseContext& Output)
 		FTransform H = CS.GetComponentSpaceTransform(Legs[S][2]);
 		// 무릎은 원래 무릎이 있던 쪽(앞)으로 더 굽힌다
 		AnimationCore::SolveTwoBoneIK(U, L, H, KneeBefore[S].GetLocation(), FootBefore[S].GetLocation(), false, 1.0, 1.0);
+		H.SetRotation(FootBefore[S].GetRotation());
+		TArray<FBoneTransform> LegOut;
+		LegOut.Emplace(Legs[S][0], U);
+		LegOut.Emplace(Legs[S][1], L);
+		LegOut.Emplace(Legs[S][2], H);
+		CS.SafeSetCSBoneTransforms(LegOut);
+	}
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(CS), Output.Pose);
+}
+
+// ---------- 발 IK (계단·턱) ----------
+// 캡슐은 계단을 한 번에 올라서지만 애니메이션 발은 평평한 바닥 기준이라 발이 계단을 뚫는다.
+// 발마다 바로 아래 바닥을 재서 캡슐이 선 바닥과의 높이 차만큼 발을 올리거나 내리고, 낮은 발이 닿게 골반을 내린다.
+static TAutoConsoleVariable<int32> CVarFootIK(TEXT("za.FootIK"), 1, TEXT("1이면 계단·턱에서 발을 바닥 높이에 맞춘다"));
+static TAutoConsoleVariable<float> CVarFootIKMax(TEXT("za.FootIKMax"), 45.0f, TEXT("발 IK로 옮기는 최대 높이(cm)"));
+static TAutoConsoleVariable<float> CVarFootIKSpeed(TEXT("za.FootIKSpeed"), 15.0f, TEXT("발 IK 높이를 따라가는 속도(보간)"));
+static TAutoConsoleVariable<int32> CVarFootIKDebug(TEXT("za.FootIKDebug"), 0, TEXT("1이면 발 IK 바닥 검사를 그린다"));
+
+void UPlayerAnim::UpdateFootIK(float DeltaSeconds)
+{
+	const ACharacter* Char = Cast<ACharacter>(TryGetPawnOwner());
+	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
+	const UCharacterMovementComponent* Move = Char ? Char->GetCharacterMovement() : nullptr;
+	float Target[2] = { 0.0f, 0.0f };
+	if (CVarFootIK.GetValueOnGameThread() != 0 && Char && Mesh && Move && Move->IsMovingOnGround() && Move->CurrentFloor.bBlockingHit && GetWorld())
+	{
+		const float MaxOff = FMath::Max(CVarFootIKMax.GetValueOnGameThread(), 0.0f);
+		const UCapsuleComponent* Capsule = Char->GetCapsuleComponent();
+		// 캡슐이 실제로 딛고 있는 바닥 높이 (캡슐은 바닥에서 조금 떠 있다)
+		const float GroundZ = Char->GetActorLocation().Z - Capsule->GetScaledCapsuleHalfHeight() - Move->CurrentFloor.GetDistanceToFloor();
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(FootIK), false, Char);
+		TArray<AActor*> Attached;
+		Char->GetAttachedActors(Attached, true, true);
+		Params.AddIgnoredActors(Attached);
+		static const FName Feet[2] = { TEXT("foot_l"), TEXT("foot_r") };
+		for (int32 S = 0; S < 2; ++S)
+		{
+			const FVector Foot = Mesh->GetSocketLocation(Feet[S]);
+			const FVector Start(Foot.X, Foot.Y, GroundZ + MaxOff);
+			const FVector End(Foot.X, Foot.Y, GroundZ - MaxOff);
+			FHitResult Hit;
+			if (GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params) && !Hit.bStartPenetrating && Hit.ImpactNormal.Z > 0.6f)
+				Target[S] = FMath::Clamp(Hit.ImpactPoint.Z - GroundZ, -MaxOff, MaxOff);
+			if (CVarFootIKDebug.GetValueOnGameThread() != 0)
+				DrawDebugLine(GetWorld(), Start, Hit.bBlockingHit ? Hit.ImpactPoint : End, Hit.bBlockingHit ? FColor::Green : FColor::Red, false, 0.0f, 0, 1.0f);
+		}
+	}
+	const float IKSpeed = CVarFootIKSpeed.GetValueOnGameThread();
+	for (int32 S = 0; S < 2; ++S)
+		FootIKOffset[S] = FMath::FInterpTo(FootIKOffset[S], Target[S], DeltaSeconds, IKSpeed);
+	FootIKPelvis = FMath::FInterpTo(FootIKPelvis, FMath::Min(0.0f, FMath::Min(Target[0], Target[1])), DeltaSeconds, IKSpeed);
+}
+
+void FPlayerAnimProxy::ApplyFootIK(FPoseContext& Output)
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	const FReferenceSkeleton& RefSkel = Bones.GetReferenceSkeleton();
+	const auto ToCompact = [&](const TCHAR* Name)
+	{
+		const int32 MeshIndex = RefSkel.FindBoneIndex(Name);
+		return MeshIndex == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshIndex));
+	};
+	const FCompactPoseBoneIndex Pelvis = ToCompact(TEXT("pelvis"));
+	const FCompactPoseBoneIndex Legs[2][3] = {
+		{ ToCompact(TEXT("thigh_l")), ToCompact(TEXT("calf_l")), ToCompact(TEXT("foot_l")) },
+		{ ToCompact(TEXT("thigh_r")), ToCompact(TEXT("calf_r")), ToCompact(TEXT("foot_r")) } };
+	if (Pelvis == INDEX_NONE)
+		return;
+	for (const auto& Leg : Legs)
+		for (const FCompactPoseBoneIndex I : Leg)
+			if (I == INDEX_NONE)
+				return;
+
+	FCSPose<FCompactPose> CS;
+	CS.InitPose(Output.Pose);
+	FTransform ThighBefore[2], KneeBefore[2], FootBefore[2];
+	float Offset[2];
+	for (int32 S = 0; S < 2; ++S)
+	{
+		ThighBefore[S] = CS.GetComponentSpaceTransform(Legs[S][0]);
+		KneeBefore[S] = CS.GetComponentSpaceTransform(Legs[S][1]);
+		FootBefore[S] = CS.GetComponentSpaceTransform(Legs[S][2]);
+		// 애니메이션이 이미 발을 든 만큼은 빼고 모자란 만큼만 올린다. 걸음 중 든 발에 계단 높이를 통째로 더하면
+		// 발이 과하게 솟고 무릎이 이상하게 꺾였다. 내리는 쪽은 디딘 발(들리지 않은 발)에만 준다.
+		const FTransform RestFoot = FAnimationRuntime::GetComponentSpaceTransformRefPose(RefSkel, RefSkel.FindBoneIndex(S == 0 ? TEXT("foot_l") : TEXT("foot_r")));
+		const float Lift = FMath::Max(0.0f, static_cast<float>(FootBefore[S].GetLocation().Z - RestFoot.GetLocation().Z));
+		Offset[S] = FootIKOffset[S] > 0.0f ? FMath::Max(0.0f, FootIKOffset[S] - Lift)
+			: FootIKOffset[S] * (1.0f - FMath::Clamp(Lift / 15.0f, 0.0f, 1.0f));
+	}
+	if (FootIKPelvis < -0.01f)
+	{
+		FTransform PelvisCS = CS.GetComponentSpaceTransform(Pelvis);
+		PelvisCS.AddToTranslation(FVector(0.0, 0.0, FootIKPelvis));
+		TArray<FBoneTransform> PelvisOut;
+		PelvisOut.Emplace(Pelvis, PelvisCS);
+		CS.SafeSetCSBoneTransforms(PelvisOut);
+	}
+	for (int32 S = 0; S < 2; ++S)
+	{
+		FTransform U = CS.GetComponentSpaceTransform(Legs[S][0]);
+		FTransform L = CS.GetComponentSpaceTransform(Legs[S][1]);
+		FTransform H = CS.GetComponentSpaceTransform(Legs[S][2]);
+		// 골반을 내린 만큼 발도 같이 내려갔으므로, 원래 발 위치 + 발 높이 차가 목표다
+		const FVector FootTarget = FootBefore[S].GetLocation() + FVector(0.0, 0.0, Offset[S]);
+		// 무릎 굽는 방향: 원래 무릎이 엉덩이-발 선에서 벗어난 쪽(앞)으로 멀리 둔 점. 무릎 자리 자체를 힌트로 쓰면
+		// 다리가 거의 펴졌을 때 방향이 흔들려 옆으로 꺾였다
+		const FVector Hip = ThighBefore[S].GetLocation(), Knee = KneeBefore[S].GetLocation(), Ankle = FootBefore[S].GetLocation();
+		const FVector Line = (Ankle - Hip).GetSafeNormal();
+		FVector Bend = (Knee - Hip) - Line * FVector::DotProduct(Knee - Hip, Line);
+		if (Bend.SizeSquared() < 1.0)
+			Bend = FVector(0.0, 1.0, 0.0);	// 다리가 다 펴져 있으면 몸 앞쪽(마네킹 컴포넌트 공간 +Y)으로
+		const FVector KneeHint = Knee + Bend.GetSafeNormal() * 50.0 + FVector(0.0, 0.0, FootIKPelvis);
+		AnimationCore::SolveTwoBoneIK(U, L, H, KneeHint, FootTarget, false, 1.0, 1.0);
 		H.SetRotation(FootBefore[S].GetRotation());
 		TArray<FBoneTransform> LegOut;
 		LegOut.Emplace(Legs[S][0], U);

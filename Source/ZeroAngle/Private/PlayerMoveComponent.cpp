@@ -2,6 +2,7 @@
 
 
 #include "PlayerMoveComponent.h"
+#include "ZeroAngleDebug.h"
 #include "PlayerWeaponComponent.h"
 #include "PlayerCoverComponent.h"
 #include "TPSPlayer.h"
@@ -117,7 +118,8 @@ void UPlayerMoveComponent::SetupPlayerInputBinding(class UEnhancedInputComponent
 	
 	// EnhancedInputComponent->BindAction(TEXT("Jump"), IE_Pressed, this, &UPlayerMoveComponent::PlayerJump);
 	
-	GEngine->AddOnScreenDebugMessage(
+	if (ZeroAngleDebug::IsShown())
+		GEngine->AddOnScreenDebugMessage(
 		3,
 		5.0f,
 		FColor::Green,
@@ -138,7 +140,7 @@ void UPlayerMoveComponent::Move(const FInputActionValue& Value)
 	MoveByInput(Value.Get<FVector2D>());
 }
 
-void UPlayerMoveComponent::MoveByInput(const FVector2D& Input)
+void UPlayerMoveComponent::MoveByInput(const FVector2D& Input, bool bSkipWallStop)
 {
 	const FRotator YawRot(0.f, Me->GetControlRotation().Yaw, 0.f);
 
@@ -154,9 +156,11 @@ void UPlayerMoveComponent::MoveByInput(const FVector2D& Input)
 	
 	FVector WallNormal;
 	FHitResult WallHit;
-	if (IsPushingIntoWall(MoveDir, &WallNormal, &WallHit))
+	if (!bSkipWallStop && IsPushingIntoWall(MoveDir, &WallNormal, &WallHit))
 	{
 		LogMoveBlock(TEXT("벽 밀기 검사가 이동 입력을 막음"), WallHit);
+		LastWallBlockTime = GetWorld()->GetTimeSeconds();
+		LastWallBlockWhat = FString::Printf(TEXT("%s/%s"), *GetNameSafe(WallHit.GetActor()), *GetNameSafe(WallHit.GetComponent()));
 		if (Cover)
 			Cover->NotifyPushingIntoWall(MoveDir, WallNormal);
 		return;

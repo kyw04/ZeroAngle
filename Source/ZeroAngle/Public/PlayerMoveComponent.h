@@ -28,6 +28,11 @@ protected:
 	UFUNCTION()
 	void OnCapsuleHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit);
 	void LogMoveBlock(const TCHAR* Who, const FHitResult& Hit) const;
+public:
+	// 마지막으로 벽 밀기 검사가 이동 입력을 막은 시각과 그 물체 (AI 제자리 멈춤 진단용)
+	double LastWallBlockTime = -1000.0;
+	FString LastWallBlockWhat;
+private:
 	mutable double LastMoveBlockLog = 0.0;
 
 public:
@@ -75,7 +80,8 @@ public:
 
 	void Look(const FInputActionValue& InputValue);
 	void Move(const FInputActionValue& Value);
-	void MoveByInput(const FVector2D& Input);
+	// bSkipWallStop: 벽 밀기 검사로 입력을 막지 않는다 (AI가 길을 따라갈 때: 문틀·모서리에 걸려 제자리에 서지 않게)
+	void MoveByInput(const FVector2D& Input, bool bSkipWallStop = false);
 	void TickDebugDrive(float DeltaTime);
 	// 이동 방향으로 걸을 수 없는 벽을 밀고 있는지. 참이면 OutWallNormal에 벽의 수평 법선을 넣는다.
 	bool IsPushingIntoWall(const FVector& MoveDir, FVector* OutWallNormal = nullptr, FHitResult* OutHit = nullptr) const;

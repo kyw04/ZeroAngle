@@ -80,5 +80,17 @@ private:
 	float CrouchZOffset = 0.f;
 	// 정조준 비율(0~1, 카메라 보간과 같은 속도). 몸 따라가기를 이만큼 건다.
 	float ADSWeight = 0.f;
+	// 어깨 오프셋이 벽에 막혀 줄어든 비율 (1 = 안 막힘)과, 풀릴 때 다시 펴는 속도
+	float PivotFrac = 1.f;
+	// 카메라 튐 진단용: 지난 프레임 카메라의 몸 기준 위치
+	FVector LastCamRel = FVector::ZeroVector;
+	bool bHasLastCamRel = false;
+	static constexpr float PivotReturnSpeed = 6.f;
+	// 카메라 충돌을 스프링암 대신 직접 잰다: 막히면 바로 당기고 풀리면 천천히 편다, 검사가 벽 안에서 시작하면(판정 불가) 지금 길이를 유지
+	// (스프링암 기본 검사는 매 프레임 막힘/안 막힘을 오가며 카메라가 팔 끝과 어깨 사이를 튀었다)
+	bool bArmCollision = false;	// 원래 스프링암에 충돌 검사가 켜져 있었나
+	float DesiredArmLength = 0.f;	// 조준 상태에 따라 보간되는 원하는 팔 길이 (충돌 전)
+	float ArmCollisionFrac = 1.f;
+	static constexpr float ArmReturnSpeed = 4.f;
 	float LastHalfHeight = 0.f;
 };
