@@ -72,6 +72,9 @@ ATPSPlayer::ATPSPlayer(const FObjectInitializer& ObjectInitializer)
 	Move->bOrientRotationToMovement = true;
 	// 속도, 가속, 감속, 마찰, 회전 속도는 PlayerMoveComponent가 ULocomotionSettings에서 상태별로 적용한다.
 	Move->NavAgentProps.bCanCrouch = true;
+	// 엔진 기본(44.77도)은 45도 경사를 근소하게 못 걷는다. 맵 턱의 단순 충돌이 45도로 깎여 있으면(Metro 철도 앞 턱)
+	// 경사로도 계단으로도 못 올라가 막힌다.
+	Move->SetWalkableFloorAngle(50.0f);
 }
 
 // Called when the game starts or when spawned
