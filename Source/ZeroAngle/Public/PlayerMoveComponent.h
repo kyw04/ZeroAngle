@@ -24,6 +24,12 @@ protected:
 	// Called when the game starts
 	virtual void BeginPlay() override;
 
+	// za.DebugMoveBlock: 이동이 막힐 때 무엇에 막혔는지 로그로 남긴다 (낮은 턱 못 오르는 문제 진단)
+	UFUNCTION()
+	void OnCapsuleHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit);
+	void LogMoveBlock(const TCHAR* Who, const FHitResult& Hit) const;
+	mutable double LastMoveBlockLog = 0.0;
+
 public:
 	// Called every frame
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
@@ -72,7 +78,7 @@ public:
 	void MoveByInput(const FVector2D& Input);
 	void TickDebugDrive(float DeltaTime);
 	// 이동 방향으로 걸을 수 없는 벽을 밀고 있는지. 참이면 OutWallNormal에 벽의 수평 법선을 넣는다.
-	bool IsPushingIntoWall(const FVector& MoveDir, FVector* OutWallNormal = nullptr) const;
+	bool IsPushingIntoWall(const FVector& MoveDir, FVector* OutWallNormal = nullptr, FHitResult* OutHit = nullptr) const;
 	void ToggleWalk();
 	void StartSprint();
 	void StopSprint();

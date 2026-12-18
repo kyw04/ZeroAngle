@@ -10,6 +10,9 @@
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
+static TAutoConsoleVariable<int32> CVarDebugMoveBlock(TEXT("za.DebugMoveBlock"), 0,
+	TEXT("1이면 이동이 막힐 때 막은 물체·높이(발 기준)·법선·걸을 수 있는지를 [MoveBlock] 로그로 남긴다 (0.2초에 한 번)"));
+
 static TAutoConsoleVariable<float> CVarCoverAcceleration(TEXT("za.CoverAcceleration"), 2000.0f,
 	TEXT("엄폐 중 벽을 따라 움직일 때 가속도(cm/s^2). 평소는 800"));
 
@@ -31,6 +34,31 @@ void UPlayerMoveComponent::BeginPlay()
 	Super::BeginPlay();
 
 	ApplyGaitSettings();
+	if (Me)
+		Me->GetCapsuleComponent()->OnComponentHit.AddDynamic(this, &UPlayerMoveComponent::OnCapsuleHit);
+}
+
+void UPlayerMoveComponent::OnCapsuleHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit)
+{
+	LogMoveBlock(TEXT("캡슐 충돌"), Hit);
+}
+
+void UPlayerMoveComponent::LogMoveBlock(const TCHAR* Who, const FHitResult& Hit) const
+{
+	if (CVarDebugMoveBlock.GetValueOnGameThread() == 0 || !Me || !Me->IsPlayerControlled())
+		return;
+	const double Now = FPlatformTime::Seconds();
+	if (Now - LastMoveBlockLog < 0.2)
+		return;
+	LastMoveBlockLog = Now;
+	const UCapsuleComponent* Capsule = Me->GetCapsuleComponent();
+	const UCharacterMovementComponent* CharMove = Me->GetCharacterMovement();
+	const float FootZ = Me->GetActorLocation().Z - Capsule->GetScaledCapsuleHalfHeight();
+	UE_LOG(LogTemp, Display, TEXT("[MoveBlock] %s: 물체=%s/%s 충돌높이(발 기준)=%.1fcm 법선Z=%.2f 걸을수있음=%d 땅=%d 웅크림=%d 반지름=%.1f 반높이=%.1f 계단한도=%.1f 속도=%.0f 위치=%s"),
+		Who, *GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()), Hit.ImpactPoint.Z - FootZ, Hit.ImpactNormal.Z,
+		CharMove->IsWalkable(Hit) ? 1 : 0, CharMove->IsMovingOnGround() ? 1 : 0, Me->bIsCrouched ? 1 : 0,
+		Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight(), CharMove->MaxStepHeight, Me->GetVelocity().Size2D(),
+		*Me->GetActorLocation().ToCompactString());
 }
 
 
@@ -125,8 +153,10 @@ void UPlayerMoveComponent::MoveByInput(const FVector2D& Input)
 		return;
 	
 	FVector WallNormal;
-	if (IsPushingIntoWall(MoveDir, &WallNormal))
+	FHitResult WallHit;
+	if (IsPushingIntoWall(MoveDir, &WallNormal, &WallHit))
 	{
+		LogMoveBlock(TEXT("벽 밀기 검사가 이동 입력을 막음"), WallHit);
 		if (Cover)
 			Cover->NotifyPushingIntoWall(MoveDir, WallNormal);
 		return;
@@ -136,7 +166,7 @@ void UPlayerMoveComponent::MoveByInput(const FVector2D& Input)
 	Me->AddMovementInput(Right,   Input.Y);
 }
 
-bool UPlayerMoveComponent::IsPushingIntoWall(const FVector& MoveDir, FVector* OutWallNormal) const
+bool UPlayerMoveComponent::IsPushingIntoWall(const FVector& MoveDir, FVector* OutWallNormal, FHitResult* OutHit) const
 {
 	const UCapsuleComponent* Capsule = Me->GetCapsuleComponent();
 	const UCharacterMovementComponent* CharMove = Me->GetCharacterMovement();
@@ -159,6 +189,8 @@ bool UPlayerMoveComponent::IsPushingIntoWall(const FVector& MoveDir, FVector* Ou
 	);
 	if (!bHit)
 		return false;
+	if (OutHit)
+		*OutHit = Hit;
 
 	if (CharMove->IsWalkable(Hit))
 		return false;
