@@ -794,6 +794,7 @@ namespace EnemyTest
 		Player->GetMoveComp()->bDebugDrive = true;
 		Player->GetMoveComp()->DebugGait = EGait::Run;
 		Player->GetMoveComp()->DebugMoveInput = FVector2D(1.f, 0.f);	// 벽 쪽으로 밀어 엄폐에 붙인다
+		Player->GetCoverComp()->bAutoAttach = true;
 		UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 시작 case 10 벽 X=%.0f~%.0f Y=%.0f~%.0f"), O.X - X.X, O.X + X.X, O.Y - X.Y, O.Y + X.Y);
 
 		struct FState { TWeakObjectPtr<AEnemy> Enemy; float SpawnAt = -1.f; FString Phases; };
@@ -835,6 +836,7 @@ namespace EnemyTest
 					UE_LOG(LogTemp, Warning, TEXT("[EnemyCover] 끝 case 10: 플레이어가 엄폐에 못 붙음 위치=%s"), *P->GetActorLocation().ToCompactString());
 					P->GetMoveComp()->DebugMoveInput = FVector2D::ZeroVector;
 					P->GetMoveComp()->bDebugDrive = false;
+					P->GetCoverComp()->bAutoAttach = false;
 					return false;
 				}
 				return true;
@@ -853,6 +855,7 @@ namespace EnemyTest
 				PC->IsInCover() ? 1 : 0, *UEnum::GetValueAsString(E->FSM->GetStateId()).RightChop(15), PhaseName(E->FSM->GetCoverPhase()),
 				E->GetCoverComp()->IsInCover() ? 1 : 0, *L.ToCompactString(), bSameWall ? 1 : 0, *S->Phases);
 			P->GetMoveComp()->bDebugDrive = false;
+			P->GetCoverComp()->bAutoAttach = false;
 			return false;
 		});
 	}

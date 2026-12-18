@@ -96,13 +96,15 @@ namespace
 		return true;
 	}
 
-	void RunCoverPhases(ATPSPlayer* Player, TSharedRef<FCoverRun> Run, const TCHAR* LogTag)
+	void RunCoverPhases(ATPSPlayer* Player, TSharedRef<FCoverRun> Run, const TCHAR* LogTag, bool bAutoCover = true)
 	{
 		UPlayerMoveComponent* Move = Player->GetMoveComp();
 		Move->bDebugDrive = true;
 		Move->DebugGait = EGait::Run;
 		Move->bDebugCrouch = false;
 		Move->DebugMoveInput = FVector2D::ZeroVector;
+		// 이 테스트들은 벽을 밀어 붙이는 방식이라 테스트 동안만 자동 엄폐를 켠다 (엄폐 키는 za.TestCoverKey)
+		Player->GetCoverComp()->bAutoAttach = bAutoCover;
 		Run->LastPos = Player->GetActorLocation();
 		const FString Tag = LogTag;
 
@@ -125,6 +127,7 @@ namespace
 				{
 					M->DebugMoveInput = FVector2D::ZeroVector;
 					M->bDebugDrive = false;
+					C->bAutoAttach = false;
 					UE_LOG(LogTemp, Display, TEXT("[%s] 끝 %s: 붙은 시각=%.2f 엄폐 끊김=%d 엄폐 중 최대 프레임 이동=%.1fcm 마지막 InCover=%d"),
 						*Tag, *Run->Tag, Run->AttachAt, Run->CoverDrops, Run->MaxStepInCover, C->IsInCover() ? 1 : 0);
 					return false;
@@ -408,6 +411,7 @@ namespace
 			Run->Case = Case;
 			UPlayerMoveComponent* Move = Player->GetMoveComp();
 			Move->bDebugDrive = true;
+			Player->GetCoverComp()->bAutoAttach = true;	// 벽을 밀어 붙이는 테스트
 			Move->DebugGait = Case == 1 ? EGait::Walk : EGait::Run;
 			Move->bDebugCrouch = Case == 2;
 			Move->DebugMoveInput = FVector2D::ZeroVector;
@@ -511,6 +515,7 @@ namespace
 						M->DebugMoveInput = FVector2D::ZeroVector;
 						M->bDebugDrive = false;
 						M->bDebugCrouch = false;
+						P->GetCoverComp()->bAutoAttach = false;
 						UE_LOG(LogTemp, Display, TEXT("[Ready] 끝 case %d: 손 프레임당 최대 이동=%.1fcm (t=%.2f)"), Run->Case, Run->MaxHandStep, Run->MaxStepAt);
 						UE_LOG(LogTemp, Display, TEXT("[Ready] 끝 case %d: 손-머리 최소=%.1fcm 하이레디 총구Pitch=%.0f~%.0f 다 뻗기까지=%.2f초 총구-벽 최소=%.1fcm"),
 							Run->Case, Run->MinHandHead, Run->MinPitch, Run->MaxPitch,
@@ -938,6 +943,75 @@ namespace
 					UE_LOG(LogTemp, Display, TEXT("[Trans]   %s"), *R);
 				return false;
 			}));
+		}));
+
+	// za.TestCoverKey: 엄폐 키(E) 동작. 자동 엄폐는 끈 채로 돌린다. 끝 로그 [CoverKey] case N 결과 ...
+	void PressCoverKey(ATPSPlayer* P)
+	{
+		P->GetCoverComp()->HandleCoverKey();
+		UE_LOG(LogTemp, Display, TEXT("[CoverKey] E 누름 InCover=%d Approach=%d Trans=%s"), P->GetCoverComp()->IsInCover() ? 1 : 0,
+			P->GetCoverComp()->IsKeyApproaching() ? 1 : 0, *UEnum::GetValueAsString(P->GetCoverComp()->GetTransition()));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs TestCoverKeyCmd(
+		TEXT("za.TestCoverKey"),
+		TEXT("엄폐 키 확인. za.TestCoverKey <0 150cm 앞에서 E(붙어야)|1 E 없이 벽으로 걷기(안 붙어야)|2 220cm에서 E 후 뒤로 걷기(취소)|3 붙은 뒤 조준 중 E(유지)|4 붙은 뒤 E(떼기)|5 오른쪽 끝에서 E(건너가기 또는 떼기)|6 300cm에서 E(범위 밖, 아무 일 없음)>"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
+		{
+			UWorld* World = CoverResolveWorld(InWorld);
+			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			PlayerTestIsolation::Isolate(Player);
+			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
+			AActor* Wall = World ? FindTagged(World, TEXT("CoverTest_Low")) : nullptr;
+			if (!Player || !Wall || Case < 0 || Case > 6)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[CoverKey] PIE 플레이어·CoverTest_Low가 없거나 케이스가 잘못됨"));
+				return;
+			}
+			TSharedRef<FCoverRun> Run = MakeShared<FCoverRun>();
+			Run->Tag = FString::Printf(TEXT("case %d"), Case);
+			const float Gap = Case == 2 ? 220.f : Case == 6 ? 300.f : 150.f;
+			PlaceInFront(Player, Wall, 0.f, Gap);
+			auto Press = [](ATPSPlayer* P) { PressCoverKey(P); };
+			// 순간이동 직후엔 바닥에서 2cm 떠 있어 공중으로 판정되므로 E를 누르기 전에 잠깐 선다
+			Run->Phases.Add({ 0.3f, FVector2D::ZeroVector });
+			auto Result = [Case](ATPSPlayer* P)
+			{
+				UPlayerCoverComponent* C = P->GetCoverComp();
+				UE_LOG(LogTemp, Display, TEXT("[CoverKey] case %d 결과 InCover=%d Approach=%d Trans=%s Pos=%s"), Case, C->IsInCover() ? 1 : 0,
+					C->IsKeyApproaching() ? 1 : 0, *UEnum::GetValueAsString(C->GetTransition()), *P->GetActorLocation().ToCompactString());
+			};
+			switch (Case)
+			{
+			case 0:
+			case 6:
+				Run->Phases.Append({ { 0.1f, FVector2D::ZeroVector, Press }, { 3.0f, FVector2D::ZeroVector }, { 0.05f, FVector2D::ZeroVector, Result } });
+				break;
+			case 1:
+				Run->Phases.Append({ { 1.5f, FVector2D(1, 0) }, { 0.3f, FVector2D::ZeroVector }, { 0.05f, FVector2D::ZeroVector, Result } });
+				break;
+			case 2:
+				Run->Phases.Append({ { 0.2f, FVector2D::ZeroVector, Press }, { 1.5f, FVector2D(-1, 0) }, { 0.05f, FVector2D::ZeroVector, Result } });
+				break;
+			case 3:
+				Run->Phases.Append({ { 0.1f, FVector2D::ZeroVector, Press }, { 3.0f, FVector2D::ZeroVector },
+					{ 1.0f, FVector2D::ZeroVector, [](ATPSPlayer* P) { P->GetWeaponComp()->PressAim(); } },
+					{ 0.5f, FVector2D::ZeroVector, Press },
+					{ 0.05f, FVector2D::ZeroVector, Result },
+					{ 1.5f, FVector2D::ZeroVector, [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); } } });
+				break;
+			case 4:
+				Run->Phases.Append({ { 0.1f, FVector2D::ZeroVector, Press }, { 3.0f, FVector2D::ZeroVector },
+					{ 2.5f, FVector2D::ZeroVector, Press }, { 0.05f, FVector2D::ZeroVector, Result } });
+				break;
+			case 5:
+				Run->Phases.Append({ { 0.1f, FVector2D::ZeroVector, Press }, { 3.0f, FVector2D::ZeroVector },
+					{ 4.0f, FVector2D(0, 1) }, { 0.3f, FVector2D::ZeroVector },
+					{ 3.0f, FVector2D::ZeroVector, Press }, { 0.05f, FVector2D::ZeroVector, Result } });
+				break;
+			}
+			RunCoverPhases(Player, Run, TEXT("CoverKey"), false);
 		}));
 
 	// za.LogGrip: 지금 PIE 플레이어의 왼손이 오른손 기준으로 어디 있는지 (양손 파지 확인용)

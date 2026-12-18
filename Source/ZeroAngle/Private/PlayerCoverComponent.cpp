@@ -6,6 +6,9 @@
 #include "PlayerWeaponComponent.h"
 #include "PlayerAnim.h"
 #include "Components/CapsuleComponent.h"
+#include "EnhancedInputComponent.h"
+#include "InputAction.h"
+#include "UObject/ConstructorHelpers.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/World.h"
 #include "Engine/OverlapResult.h"
@@ -31,6 +34,10 @@ static TAutoConsoleVariable<int32> CVarCoverDebug(
 UPlayerCoverComponent::UPlayerCoverComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
+	// 엄폐 키 기본값. BP나 맵에 놓인 플레이어가 값을 비워 둬도 E가 동작하게 한다.
+	static ConstructorHelpers::FObjectFinder<UInputAction> CoverActionFinder(TEXT("/Game/Input/IA_Cover.IA_Cover"));
+	if (CoverActionFinder.Succeeded())
+		CoverAction = CoverActionFinder.Object;
 }
 
 void UPlayerCoverComponent::BeginPlay()
@@ -180,8 +187,16 @@ void UPlayerCoverComponent::DrawDebug(const FCoverInfo& Shown, bool bValid) cons
 
 void UPlayerCoverComponent::NotifyPushingIntoWall(const FVector& MoveDir, const FVector& WallNormal)
 {
-	if (bInCover || !Me || !bAutoAttach)
+	if (bInCover || !Me || (!bAutoAttach && !bKeyApproach))
 		return;
+	if (bKeyApproach)
+	{
+		// 키로 다가가다 벽에 닿았으면 기다리지 않고 붙는다
+		FCoverInfo KeyInfo;
+		if (ProbeWall(Me->GetActorLocation(), WallNormal.GetSafeNormal2D(), KeyInfo) && KeyInfo.Height != ECoverHeight::None)
+			EnterCover(KeyInfo, MoveDir);
+		return;
+	}
 	const uint64 Frame = GFrameCounter;
 	if (LastPushFrame == Frame)
 		return;
@@ -216,6 +231,7 @@ FVector UPlayerCoverComponent::WallStandPoint(const FCoverInfo& InInfo, const FV
 void UPlayerCoverComponent::EnterCover(const FCoverInfo& NewInfo, const FVector& MoveDir)
 {
 	bInCover = true;
+	bKeyApproach = false;
 	Info = NewInfo;
 	PushTime = 0.f;
 	EdgePushTime = 0.f;
@@ -257,6 +273,7 @@ void UPlayerCoverComponent::LeaveCover()
 		return;
 	CancelTransition();
 	bInCover = false;
+	bKeyApproach = false;
 	// 내미는 중이었으면 자리를 되돌리지 않고 조준을 그대로 이어 간다
 	bPeeking = false;
 	PeekOffset = FVector::ZeroVector;
@@ -574,7 +591,7 @@ bool UPlayerCoverComponent::HandleMoveInput(const FVector& WorldInput, const FVe
 		const bool bTurnedCorner = !bPeeking && FCoverMath::ShouldTurnCorner(EdgePushTime, bHasCorner) && TryTurnCorner(Side);
 		// 모서리를 돌지 않는 끝(모서리 없음, 또는 벽이 얇아 못 도는 모서리)에서 계속 밀면 옆에 떨어진 벽으로 건너간다.
 		// 높은 엄폐도 건너가기 클립이 있어 같은 규칙이다.
-		if (!bTurnedCorner && !bPeeking && FCoverMath::ShouldCrossToCover(EdgePushTime, false, true) && TryCrossToCover(Side))
+		if (bAutoAttach && !bTurnedCorner && !bPeeking && FCoverMath::ShouldCrossToCover(EdgePushTime, false, true) && TryCrossToCover(Side))
 			EdgePushTime = 0.f;
 		return true;
 	}
@@ -906,43 +923,137 @@ void UPlayerCoverComponent::UpdateApproach()
 	ApproachAlphaNow = 1.f;
 	const bool bHasInput = LastInputFrame + 1 >= GFrameCounter && !LastInputDir.IsNearlyZero();
 	const UCharacterMovementComponent* CharMove = Me->GetCharacterMovement();
-	if (!bHasInput || CharMove->IsFalling() || !bAutoAttach)
-		return;
 	const UPlayerMoveComponent* Move = Me->GetMoveComp();
 	const bool bAiming = Move && Move->IsAiming();
 	const bool bSprinting = Move && Move->bSprintHeld;
-	if (bAiming || bSprinting)
-		return;
 
-	// 이동 방향으로 허리 높이에서 벽을 찾는다
-	const FVector Dir = LastInputDir.GetSafeNormal2D();
+	FVector Dir;
+	float Range = ApproachSlowDistance + 150.f;
+	if (bKeyApproach)
+	{
+		// 엄폐 키로 고른 벽으로 간다. 다른 쪽으로 움직이거나 조준·추락·시간 초과면 그만둔다.
+		KeyApproachTime += GetWorld()->GetDeltaSeconds();
+		Dir = -KeyApproachNormal;
+		const float InputDot = bHasInput ? FVector::DotProduct(LastInputDir.GetSafeNormal2D(), Dir) : 0.f;
+		if (!FCoverMath::ShouldKeepKeyApproach(KeyApproachTime, bHasInput, InputDot, bAiming, CharMove->IsFalling()))
+		{
+			bKeyApproach = false;
+			return;
+		}
+		Range = FCoverMath::KeyCoverRange;
+	}
+	else
+	{
+		if (!bHasInput || CharMove->IsFalling() || !bAutoAttach || bAiming || bSprinting)
+			return;
+		Dir = LastInputDir.GetSafeNormal2D();
+	}
+
+	FCoverInfo NewInfo;
+	FVector Stand;
+	float MoveDot = 0.f;
+	if (!FindApproachWall(Dir, Range, NewInfo, Stand, MoveDot))
+	{
+		bKeyApproach = false;
+		return;
+	}
+	const FVector N = NewInfo.WallNormal;
+	const float EnterDistance = GetEnterDistance(NewInfo.Height);
+	const float Travel = FVector::DotProduct(Me->GetActorLocation() - Stand, N);
+	ApproachAlphaNow = FCoverMath::ApproachAlpha(Travel, EnterDistance, ApproachSlowDistance);
+	// 키로 다가갈 땐 달리는 중이어도 붙는다 (달려가 감속하며 붙기)
+	if (CanPlayTransition(true) && FCoverMath::ShouldApproachAttach(Travel, EnterDistance, MoveDot, bAiming, bSprinting && !bKeyApproach))
+	{
+		ApproachAlphaNow = 1.f;
+		EnterCover(NewInfo, Dir);
+		return;
+	}
+	// 키로 다가가는 중 이동 입력이 없으면 벽 쪽으로 걷는다
+	if (bKeyApproach && !bHasInput)
+	{
+		KeyApproachNormal = N;
+		Me->AddMovementInput(-N, 1.f);
+	}
+}
+
+bool UPlayerCoverComponent::FindApproachWall(const FVector& Dir, float Range, FCoverInfo& OutInfo, FVector& OutStand, float& OutMoveDot) const
+{
 	const UCapsuleComponent* Capsule = Me->GetCapsuleComponent();
 	const float Radius = Capsule->GetScaledCapsuleRadius();
 	const FVector Loc = Me->GetActorLocation();
 	const FVector Waist(Loc.X, Loc.Y, Loc.Z - Capsule->GetScaledCapsuleHalfHeight() + WaistTraceHeight);
-	const float Look = Radius + ApproachSlowDistance + 150.f;
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(CoverApproach), false, Me);
-	if (!GetWorld()->LineTraceSingleByChannel(Hit, Waist, Waist + Dir * Look, ECC_Visibility, Params) || FMath::Abs(Hit.ImpactNormal.Z) > 0.3f)
-		return;
+	if (!GetWorld()->LineTraceSingleByChannel(Hit, Waist, Waist + Dir * (Radius + Range), ECC_Visibility, Params) || FMath::Abs(Hit.ImpactNormal.Z) > 0.3f)
+		return false;
 	const FVector N = Hit.ImpactNormal.GetSafeNormal2D();
-	const float MoveDot = FVector::DotProduct(-N, Dir);
-	if (MoveDot < 0.7f)
-		return;
+	OutMoveDot = FVector::DotProduct(-N, Dir);
+	if (OutMoveDot < 0.7f)
+		return false;
 	// 엄폐로 쓸 수 있는 벽인지: 붙을 자리에서 벽을 판정해 본다
-	FVector Stand = Hit.ImpactPoint + N * (Radius + WallGap);
-	Stand.Z = Loc.Z;
-	FCoverInfo NewInfo;
-	if (!ProbeWall(Stand, N, NewInfo) || NewInfo.Height == ECoverHeight::None)
+	OutStand = Hit.ImpactPoint + N * (Radius + WallGap);
+	OutStand.Z = Loc.Z;
+	return ProbeWall(OutStand, N, OutInfo) && OutInfo.Height != ECoverHeight::None;
+}
+
+float UPlayerCoverComponent::GetEnterDistance(ECoverHeight Height)
+{
+	UAnimSequence* Clip = FindTransitionClip(ECoverTransition::Enter, Height, false);
+	return Clip ? Clip->ExtractRootMotionFromRange(0.0, Clip->GetPlayLength(), FAnimExtractContext(0.0, true)).GetTranslation().Size2D() : 0.f;
+}
+
+void UPlayerCoverComponent::SetupPlayerInputBinding(UEnhancedInputComponent* PlayerInputComponent)
+{
+	Super::SetupPlayerInputBinding(PlayerInputComponent);
+	if (CoverAction)
+		PlayerInputComponent->BindAction(CoverAction, ETriggerEvent::Started, this, &UPlayerCoverComponent::HandleCoverKey);
+	else
+		UE_LOG(LogTemp, Warning, TEXT("[Cover] CoverAction이 비어 있어 엄폐 키가 동작하지 않음 (BP에서 IA_Cover 지정 필요)"));
+}
+
+void UPlayerCoverComponent::HandleCoverKey()
+{
+	if (!Me)
 		return;
-	UAnimSequence* Clip = FindTransitionClip(ECoverTransition::Enter, NewInfo.Height, false);
-	const float EnterDistance = Clip ? Clip->ExtractRootMotionFromRange(0.0, Clip->GetPlayLength(), FAnimExtractContext(0.0, true)).GetTranslation().Size2D() : 0.f;
-	const float Travel = FVector::DotProduct(Loc - Stand, N);
-	ApproachAlphaNow = FCoverMath::ApproachAlpha(Travel, EnterDistance, ApproachSlowDistance);
-	if (Clip && CanPlayTransition(true) && FCoverMath::ShouldApproachAttach(Travel, EnterDistance, MoveDot, bAiming, bSprinting))
+	const UPlayerMoveComponent* Move = Me->GetMoveComp();
+	const bool bAiming = Move && Move->IsAiming();
+	const bool bAtFacingEdge = bInCover && (Facing == ECoverSide::Right ? Info.bAtRightEdge : Info.bAtLeftEdge);
+	switch (FCoverMath::DecideCoverKey(bInCover, IsTransitioning(), bAiming, bAtFacingEdge))
 	{
-		ApproachAlphaNow = 1.f;
-		EnterCover(NewInfo, Dir);
+	case ECoverKeyAction::Approach:
+	{
+		if (Me->GetCharacterMovement()->IsFalling())
+			return;
+		const bool bHasInput = LastInputFrame + 1 >= GFrameCounter && !LastInputDir.IsNearlyZero();
+		const FVector Dir = bHasInput ? LastInputDir.GetSafeNormal2D()
+			: FRotationMatrix(FRotator(0.f, Me->GetControlRotation().Yaw, 0.f)).GetUnitAxis(EAxis::X);
+		FCoverInfo NewInfo;
+		FVector Stand;
+		float MoveDot = 0.f;
+		if (!FindApproachWall(Dir, FCoverMath::KeyCoverRange, NewInfo, Stand, MoveDot))
+		{
+			UE_LOG(LogTemp, Verbose, TEXT("[CoverKey] 붙을 벽 없음"));
+			return;
+		}
+		bKeyApproach = true;
+		KeyApproachNormal = NewInfo.WallNormal;
+		KeyApproachTime = 0.f;
+		// 이미 붙기 클립 거리 안이면 바로 붙는다
+		const float Travel = FVector::DotProduct(Me->GetActorLocation() - Stand, NewInfo.WallNormal);
+		if (Travel <= GetEnterDistance(NewInfo.Height) && CanPlayTransition(true))
+			EnterCover(NewInfo, Dir);
+		return;
+	}
+	case ECoverKeyAction::CrossOrExit:
+		if (CanPlayTransition() && TryCrossToCover(Facing))
+			return;
+		[[fallthrough]];
+	case ECoverKeyAction::Exit:
+		if (!StartExit())
+			LeaveCover();
+		return;
+	default:
+		return;
 	}
 }
 

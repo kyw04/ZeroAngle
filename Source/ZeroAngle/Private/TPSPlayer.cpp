@@ -225,6 +225,7 @@ void ATPSPlayer::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent
 	{
 		MoveComp->SetupPlayerInputBinding(EnhancedInput);
 		WeaponComp->SetupPlayerInputBinding(EnhancedInput);
+		CoverComp->SetupPlayerInputBinding(EnhancedInput);
 	}
 }
 

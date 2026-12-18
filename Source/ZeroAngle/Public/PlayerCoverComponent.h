@@ -19,6 +19,11 @@ public:
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
 	                           FActorComponentTickFunction* ThisTickFunction) override;
+	virtual void SetupPlayerInputBinding(class UEnhancedInputComponent* PlayerInputComponent) override;
+
+	// 엄폐 키 (IA_Cover, 기본 E)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Input)
+	TObjectPtr<class UInputAction> CoverAction;
 
 	UFUNCTION(BlueprintPure)
 	bool IsInCover() const { return bInCover; }
@@ -45,7 +50,13 @@ public:
 	// W/S가 카메라 기준으로 벽에서 멀어지는 방향이면 엄폐를 푼다.
 	bool HandleMoveInput(const FVector& WorldInput, const FVector2D& Keys, const FVector& CamForward, const FVector& CamRight);
 
-	// MoveComp의 벽 밀기 검사가 참일 때 호출한다. 같은 벽을 AttachDelay 동안 밀면 붙는다.
+	// 엄폐 키(E). 엄폐 밖이면 이동 방향(입력이 없으면 카메라 앞)으로 KeyCoverRange 안의 벽에 다가가 붙고,
+	// 엄폐 중이면 떼거나, 보는 쪽 끝이면 옆 벽으로 건너간다(없으면 뗀다). 조준·전환 중엔 무시한다.
+	void HandleCoverKey();
+	// 엄폐 키로 벽에 다가가는 중인지 (테스트용)
+	bool IsKeyApproaching() const { return bKeyApproach; }
+
+	// MoveComp의 벽 밀기 검사가 참일 때 호출한다. 자동 붙기면 같은 벽을 AttachDelay 동안 밀면 붙고, 키로 다가가는 중이면 바로 붙는다.
 	void NotifyPushingIntoWall(const FVector& MoveDir, const FVector& WallNormal);
 
 	// 엄폐 중(내밀기 제외)엔 몸 회전을 엄폐가 정한다. MoveComp는 SetStrafe를 건너뛴다.
@@ -68,9 +79,10 @@ public:
 
 	void LeaveCover();
 
-	// 벽 쪽으로 밀거나 달려가면 저절로 붙는지. AI 조종(UShooterAIDriver)은 길을 가다 벽에 스쳐 붙지 않게 끄고,
-	// 엄폐하라는 명령(EnterCoverAt)을 받았을 때만 켠다.
-	bool bAutoAttach = true;
+	// 자동 엄폐: 벽 쪽으로 밀거나 걸어가면 저절로 붙고, 벽 끝에서 계속 밀면 옆 벽으로 건너간다.
+	// 플레이어는 끄고 엄폐 키(E)로만 한다. AI 조종(UShooterAIDriver)은 엄폐하라는 명령(EnterCoverAt)을 받았을 때만 매 틱 켠다.
+	// 엄폐 테스트 명령은 벽을 밀어 붙이는 방식이라 테스트 동안 켠다.
+	bool bAutoAttach = false;
 
 	// 트레이스 높이는 발 기준(cm)
 	UPROPERTY(EditAnywhere, Category = Cover)
@@ -226,6 +238,10 @@ private:
 	void CancelTransition();
 	// 엄폐 밖에서 이동 방향 앞의 벽을 보고 속도를 줄이고, 붙기 클립 거리에 들어오면 붙는다
 	void UpdateApproach();
+	// Dir 쪽 허리 높이에서 캡슐 표면부터 Range 안의 엄폐 가능한 벽을 찾는다. OutStand는 붙을 자리, OutMoveDot은 Dir와 벽 안쪽의 내적.
+	bool FindApproachWall(const FVector& Dir, float Range, FCoverInfo& OutInfo, FVector& OutStand, float& OutMoveDot) const;
+	// 붙기 클립이 가는 거리 (클립 없으면 0)
+	float GetEnterDistance(ECoverHeight Height);
 	// 끝에서 계속 밀 때 옆에 떨어진 벽이 있으면 건너가기 클립을 튼다. 틀었으면 true.
 	bool TryCrossToCover(ECoverSide Side);
 	// 멈춰 있을 때 보던 쪽 반대 키를 새로 누르면 좌우 전환 클립을 튼다. 틀었으면 true.
@@ -287,6 +303,11 @@ private:
 	uint64 LastInputFrame = 0;
 
 	float ApproachAlphaNow = 1.f;
+
+	// 엄폐 키로 벽에 다가가는 중
+	bool bKeyApproach = false;
+	FVector KeyApproachNormal = FVector::ZeroVector;
+	float KeyApproachTime = 0.f;
 
 	// 전환
 	ECoverTransition TransKind = ECoverTransition::None;
