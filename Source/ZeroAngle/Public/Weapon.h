@@ -28,7 +28,8 @@ public:
 	// 재장전 연출: 탄창이 아래로 빠졌다가 새(총알이 든) 탄창이 올라와 꽂히고, 락 걸린 슬라이드는 앞으로 돌아온다.
 	// Duration은 재장전 시간(초). 연출은 이 시간에 맞춰 끝난다. Magazine 메시가 없으면 아무 일도 없다.
 	UFUNCTION(BlueprintCallable)
-	void PlayReloadAnimation(float Duration);
+	// StartFraction: 이어서 할 때 이미 진행한 비율 (0~1)
+	void PlayReloadAnimation(float Duration, float StartFraction = 0.f);
 
 	UFUNCTION(BlueprintCallable)
 	void StopReloadAnimation();

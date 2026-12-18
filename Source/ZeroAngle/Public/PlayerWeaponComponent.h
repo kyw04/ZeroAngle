@@ -85,6 +85,10 @@ public:
 	// 재장전 시작. 이미 재장전·교체 중이면 무시한다. 탄창 교체 연출은 AWeapon이 재생한다.
 	UFUNCTION(BlueprintCallable)
 	void Reload();
+	// 멈췄던 장전을 이어서 한다 (Progress = 장전 시간 중 이미 지난 비율). 엄폐 전환 클립 동안 멈췄다가 이어 할 때 쓴다
+	void ResumeReload(float Progress);
+	// 지금 장전이 장전 시간 중 얼마나 지났는지 (0~1). 장전 중이 아니면 0
+	float GetReloadProgress() const;
 
 	UFUNCTION(BlueprintPure)
 	bool IsReloading() const { return bReloading; }
@@ -168,8 +172,16 @@ private:
 	int32 CurrentSlot = INDEX_NONE;
 	bool bSwitching = false;
 	bool bReloading = false;
+	float ReloadStartProgress = 0.f;	// 이번 장전을 이어서 시작한 비율
 	FTimerHandle SwitchTimer;
 	FTimerHandle ReloadTimer;
+	// 재장전 소리 예약 (재장전이 끊기면 지운다)
+	TArray<FTimerHandle> ReloadSoundTimers;
+	void ClearReloadSounds();
+	// 엄폐에서 내밀어 쏘는 중이면 Scale, 아니면 1 (엄폐 보너스)
+	float CoverPeekScale(float Scale) const;
+	// 배출구에서 탄피를 튕겨 낸다 (WeaponData의 CasingMeshes가 비어 있으면 아무것도 안 함)
+	void EjectCasing(const FTransform& Muzzle, const class UWeaponData* Data);
 
 	FFireGate FireGate;
 	bool bFireHeld = false;

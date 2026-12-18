@@ -11,6 +11,9 @@
 #include "PlayerAnim.h"
 #include "Camera/CameraComponent.h"
 #include "DrawDebugHelpers.h"
+#include "ZeroAngleDebug.h"
+#include "ShellCasing.h"
+#include "Engine/StaticMesh.h"
 #include "RecoilModel.h"
 #include "DamageMath.h"
 #include "HealthComponent.h"
@@ -89,7 +92,12 @@ void UPlayerWeaponComponent::SetupPlayerInputBinding(UEnhancedInputComponent* Pl
 
 // 견착·정조준 중 카메라 위아래 한도. 이 범위를 넘으면 상체 보정이 한도에 걸려 총열이 조준선에서 벗어나고,
 // 아래로 -83° 아래에서는 보정이 매 프레임 크게 바뀌어 애니메이션이 떨린다 (za.TestPitchSweep으로 측정: 정렬 유지 -75°~71°).
-// AI가 조종하는 몸(적)의 탄선 그리기. 플레이어 탄선은 늘 그린다.
+// AI가 조종하는 몸(적)의 탄선 그리기. 플레이어 탄선은 za.ShowDebug로 켠다.
+static TAutoConsoleVariable<float> CVarCoverPeekSpreadScale(TEXT("za.CoverPeekSpreadScale"), 0.6f,
+	TEXT("엄폐에서 내밀어 쏠 때 퍼짐 배율 (엄폐 보너스)"));
+static TAutoConsoleVariable<float> CVarCoverPeekRecoilScale(TEXT("za.CoverPeekRecoilScale"), 0.7f,
+	TEXT("엄폐에서 내밀어 쏠 때 반동 배율 (엄폐 보너스)"));
+
 static TAutoConsoleVariable<int32> CVarDebugAIShotLines(
 	TEXT("za.DebugAIShotLines"), 0, TEXT("적(AI 몸)이 쏜 탄선 그리기 (0 = 끔, 1 = 켬)"));
 
@@ -148,7 +156,7 @@ void UPlayerWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 		SetAimState(EAimState::None);
 	}
 
-	if (GEngine)
+	if (GEngine && ZeroAngleDebug::IsShown())
 	{
 		GEngine->AddOnScreenDebugMessage(6, 0.1f, FColor::Cyan,
 			FString::Printf(TEXT("Aim: %s"), *UEnum::GetValueAsString(AimState)));
@@ -189,9 +197,11 @@ void UPlayerWeaponComponent::SetAimState(EAimState NewState)
 
 void UPlayerWeaponComponent::AimPressed()
 {
-	// 높은 엄폐 가운데에선 내밀 곳이 없어 조준하지 않는다
-	if (const UPlayerCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr)
+	// 높은 엄폐 가운데에선 내밀 곳이 없어 조준하지 않는다. 단 벽 반대쪽(뚫린 쪽)을 보고 있으면 엄폐에서 떨어져 조준한다.
+	if (UPlayerCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr)
 	{
+		if (!Cover->CanAimNow() && !Cover->IsTransitioning() && Cover->IsLookingAwayFromWall())
+			Cover->LeaveCover();
 		if (!Cover->CanAimNow())
 		{
 			// 전환 클립 중이면 눌린 걸 기억해 둔다. 조준할 수 있게 되면(좌우 전환 75%) 엄폐 컴포넌트가 다시 누른다.
@@ -337,6 +347,23 @@ static TAutoConsoleVariable<float> CVarReloadBlendOutScale(
 
 void UPlayerWeaponComponent::Reload()
 {
+	ResumeReload(0.f);
+}
+
+float UPlayerWeaponComponent::GetReloadProgress() const
+{
+	const AWeapon* Weapon = GetCurrentWeapon();
+	const UWeaponData* Data = Weapon ? Weapon->GetData() : nullptr;
+	if (!bReloading || !Data || Data->ReloadTime <= KINDA_SMALL_NUMBER)
+		return 0.f;
+	const FTimerManager& TM = GetWorld()->GetTimerManager();
+	const float Total = Data->ReloadTime * FMath::Clamp(Data->ReloadReadyRatio, 0.1f, 1.f);
+	const float Elapsed = TM.IsTimerActive(ReloadTimer) ? Total - TM.GetTimerRemaining(ReloadTimer) : 0.f;
+	return FMath::Clamp((ReloadStartProgress * Data->ReloadTime + Elapsed) / Data->ReloadTime, 0.f, 1.f);
+}
+
+void UPlayerWeaponComponent::ResumeReload(float Progress)
+{
 	AWeapon* Weapon = GetCurrentWeapon();
 	if (!Weapon || bReloading || bSwitching || !Weapon->GetData())
 	{
@@ -355,22 +382,70 @@ void UPlayerWeaponComponent::Reload()
 	}
 	StopFire();
 	bReloading = true;
-	Weapon->PlayReloadAnimation(Data->ReloadTime);
+	const float ReadyRatio = FMath::Clamp(Data->ReloadReadyRatio, 0.1f, 1.f);
+	// 탄이 차는 시점 직전까지만 이어 간다 (타이머가 0이 되지 않게)
+	Progress = FMath::Clamp(Progress, 0.f, ReadyRatio - 0.02f);
+	ReloadStartProgress = Progress;
+	Weapon->PlayReloadAnimation(Data->ReloadTime, Progress);
 	PlayCharacterMontage(Me, Data->ReloadMontage, Data->ReloadTime);
+	if (Progress > 0.f && Data->ReloadMontage)
+		if (UAnimInstance* A = Me->GetMesh() ? Me->GetMesh()->GetAnimInstance() : nullptr)
+			A->Montage_SetPosition(Data->ReloadMontage, Progress * Data->ReloadMontage->GetPlayLength());
 	// 장전이 끝나고 다음 동작으로 넘어가는 블렌드 아웃을 늘린다 (za.ReloadBlendOutScale, 2 = 2배 길게 = 50% 느리게)
 	if (UAnimInstance* Anim = Me->GetMesh() ? Me->GetMesh()->GetAnimInstance() : nullptr)
 		if (FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Data->ReloadMontage))
 			Instance->DefaultBlendTimeMultiplier = FMath::Max(CVarReloadBlendOutScale.GetValueOnGameThread(), 0.1f);
-	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &UPlayerWeaponComponent::FinishReload, Data->ReloadTime, false);
+	// 탄은 ReloadReadyRatio 시점에 찬다 (남은 애니메이션은 FinishReload에서 부드럽게 끊는다)
+	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &UPlayerWeaponComponent::FinishReload,
+		Data->ReloadTime * (ReadyRatio - Progress), false);
+
+	// 재장전 소리: 정해진 순간마다 총 위치에서 낸다
+	ClearReloadSounds();
+	const bool bStartedEmpty = Weapon->AmmoInMag <= 0;
+	for (const FReloadSoundCue& Cue : Data->ReloadSounds)
+	{
+		if (!Cue.Sound || (Cue.bOnlyWhenEmpty && !bStartedEmpty))
+			continue;
+		// 이어서 할 때 이미 지난 소리는 다시 내지 않는다
+		if (Progress > 0.f && Cue.Time < Progress)
+			continue;
+		USoundBase* Sound = Cue.Sound;
+		TWeakObjectPtr<AWeapon> WeakWeapon(Weapon);
+		auto Play = [this, Sound, WeakWeapon]()
+		{
+			if (AWeapon* W = WeakWeapon.Get())
+				UGameplayStatics::PlaySoundAtLocation(this, Sound, W->GetActorLocation());
+		};
+		const float Delay = (FMath::Clamp(Cue.Time, 0.f, 1.f) - Progress) * Data->ReloadTime;
+		if (Delay <= KINDA_SMALL_NUMBER)
+		{
+			Play();
+			continue;
+		}
+		FTimerHandle& Handle = ReloadSoundTimers.AddDefaulted_GetRef();
+		GetWorld()->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, Play), Delay, false);
+	}
+}
+
+void UPlayerWeaponComponent::ClearReloadSounds()
+{
+	if (UWorld* World = GetWorld())
+		for (FTimerHandle& Handle : ReloadSoundTimers)
+			World->GetTimerManager().ClearTimer(Handle);
+	ReloadSoundTimers.Reset();
 }
 
 void UPlayerWeaponComponent::FinishReload()
 {
 	bReloading = false;
+	ClearReloadSounds();
 	if (AWeapon* Weapon = GetCurrentWeapon())
 	{
-		if (Weapon->GetData())
+		if (const UWeaponData* Data = Weapon->GetData())
 		{
+			// 애니메이션이 아직 남았으면(ReloadReadyRatio < 1) 부드럽게 끊고 다음 동작으로 넘긴다
+			if (Data->ReloadReadyRatio < 1.f && Data->ReloadMontage)
+				StopCharacterMontage(Me, Data->ReloadMontage, Data->ReloadMontage->BlendOut.GetBlendTime() * FMath::Max(CVarReloadBlendOutScale.GetValueOnGameThread(), 0.1f));
 			Weapon->AmmoInMag = Weapon->GetData()->MagazineSize;
 			// 연출이 아직 남아 있어도 정리하고, 새 탄창 상태(총알 있음, 슬라이드 앞)로 맞춘다.
 			Weapon->StopReloadAnimation();
@@ -386,6 +461,7 @@ void UPlayerWeaponComponent::CancelReload(float BlendOut)
 	}
 	bReloading = false;
 	GetWorld()->GetTimerManager().ClearTimer(ReloadTimer);
+	ClearReloadSounds();
 	if (AWeapon* Weapon = GetCurrentWeapon())
 	{
 		Weapon->StopReloadAnimation();
@@ -564,8 +640,11 @@ void UPlayerWeaponComponent::TryFire()
 	const UWeaponData* Data = Weapon->GetData();
 
 	// 엄폐 중엔 조준(내밀기)해야만 쏜다. 숨은 채 쏘는 블라인드 파이어는 없다.
-	if (const UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	// 단 벽 반대쪽(뚫린 쪽)을 보고 쏘면 엄폐에서 떨어져 그대로 쏜다.
+	if (UPlayerCoverComponent* Cover = Me->GetCoverComp())
 	{
+		if (Cover->IsInCover() && AimState == EAimState::None && !Cover->IsTransitioning() && Cover->IsLookingAwayFromWall())
+			Cover->LeaveCover();
 		if (Cover->IsInCover() && AimState == EAimState::None)
 		{
 			bHipFireQueued = false;
@@ -587,7 +666,7 @@ void UPlayerWeaponComponent::TryFire()
 		bFireHeld = false;
 		if (!bReloading && !bSwitching)
 		{
-			if (GEngine)
+			if (GEngine && ZeroAngleDebug::IsShown())
 			{
 				GEngine->AddOnScreenDebugMessage(7, 0.5f, FColor::Yellow, TEXT("*딸깍* 탄 없음"));
 			}
@@ -646,15 +725,16 @@ void UPlayerWeaponComponent::TryFire()
 	// 조준하고 쏜 연속 첫 몇 발(AimedPerfectShots)은 퍼짐 없이 화면 가운데 점으로 간다
 	AimedStreak = FRecoilModel::NextAimedStreak(Data->Spread, AimState, AimedStreak, Now - LastShotTime);
 	LastShotTime = Now;
-	const float SpreadDeg = FRecoilModel::IsPerfectAimedShot(Data->Spread, AimState, AimedStreak)
+	// 퍼짐 없는 첫 몇 발은 거의 멈춰 서서 쐈을 때만 (뛰면서 쏴도 정확하면 엄폐할 이유가 없다)
+	const float SpreadDeg = FRecoilModel::IsPerfectAimedShot(Data->Spread, AimState, AimedStreak) && Speed01 < 0.2f
 		? 0.f
-		: FRecoilModel::Spread(Data->Spread, AimState, Bloom, Speed01, Me->bIsCrouched);
+		: FRecoilModel::Spread(Data->Spread, AimState, Bloom, Speed01, Me->bIsCrouched) * CoverPeekScale(CVarCoverPeekSpreadScale.GetValueOnGameThread());
 	const FVector AimDir = RecoilRandom.VRandCone(CameraDir, FMath::DegreesToRadians(SpreadDeg));
 	Bloom = FMath::Min(Bloom + Data->Spread.PerShot, Data->Spread.Max);
 	const FVector MuzzleLoc = Weapon->GetMuzzleTransform().GetLocation();
 	const FHitscanResult Result = UHitscanLibrary::Trace(GetWorld(), CameraLoc, AimDir, MuzzleLoc, Data->Range, Ignore);
 
-	if (!Me->IsBodyLogVerbose() || CVarDebugAIShotLines.GetValueOnGameThread() != 0)
+	if (Me->IsBodyLogVerbose() ? CVarDebugAIShotLines.GetValueOnGameThread() != 0 : ZeroAngleDebug::IsShown())
 		DrawDebugLine(GetWorld(), MuzzleLoc, Result.TraceEnd, Result.bHit ? FColor::Red : FColor::Yellow, false, 1.0f, 0, 0.5f);
 	// 탄이 엉뚱한 방향(예: 하늘)으로 나가는지 추적용: 카메라 정면과 실제 탄 방향(총구→끝점)의 차이
 	{
@@ -722,7 +802,7 @@ void UPlayerWeaponComponent::TryFire()
 	OnShotFired.Broadcast(Result);
 
 	// 반동은 트레이스 뒤에 적용한다 (이번 발은 조준점 그대로 나가고, 다음 발부터 튄다)
-	const FVector2D Kick = FRecoilModel::Kick(Data->Recoil, ShotIndex - 1, AimState, RecoilRandom);
+	const FVector2D Kick = FRecoilModel::Kick(Data->Recoil, ShotIndex - 1, AimState, RecoilRandom) * CoverPeekScale(CVarCoverPeekRecoilScale.GetValueOnGameThread());
 	if (APlayerController* PC = Cast<APlayerController>(Me->GetController()))
 	{
 		FRotator Rot = PC->GetControlRotation();
@@ -733,6 +813,26 @@ void UPlayerWeaponComponent::TryFire()
 		bHasLastRot = true;
 	}
 	RecoilAccum += Kick;
+}
+
+void UPlayerWeaponComponent::EjectCasing(const FTransform& Muzzle, const UWeaponData* Data)
+{
+	if (Data->CasingMeshes.Num() == 0)
+		return;
+	UStaticMesh* CaseMesh = Data->CasingMeshes[FMath::RandHelper(Data->CasingMeshes.Num())];
+	if (!CaseMesh)
+		return;
+	const FVector Loc = Muzzle.TransformPosition(Data->CasingEjectOffset);
+	const FRotator Rot(FMath::FRandRange(0.f, 360.f), FMath::FRandRange(0.f, 360.f), FMath::FRandRange(0.f, 360.f));
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AShellCasing* Casing = GetWorld()->SpawnActor<AShellCasing>(AShellCasing::StaticClass(), Loc, Rot, Params);
+	if (!Casing)
+		return;
+	const FVector LocalVel = Data->CasingEjectVelocity * FVector(FMath::FRandRange(0.8f, 1.2f), FMath::FRandRange(0.8f, 1.2f), FMath::FRandRange(0.8f, 1.2f));
+	const FVector Velocity = Muzzle.TransformVectorNoScale(LocalVel) + (Me ? Me->GetVelocity() : FVector::ZeroVector);
+	const FVector Spin(FMath::FRandRange(-1500.f, 1500.f), FMath::FRandRange(-1500.f, 1500.f), FMath::FRandRange(-1500.f, 1500.f));
+	Casing->Launch(CaseMesh, Data->CasingDropSounds, Velocity, Spin);
 }
 
 void UPlayerWeaponComponent::PlayFireFeedback(AWeapon* Weapon, const UWeaponData* Data)
@@ -746,6 +846,7 @@ void UPlayerWeaponComponent::PlayFireFeedback(AWeapon* Weapon, const UWeaponData
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, Data->FireSound, Muzzle.GetLocation());
 	}
+	EjectCasing(Muzzle, Data);
 	PlayCharacterMontage(Me, (Me->bIsCrouched && Data->CrouchFireMontage) ? Data->CrouchFireMontage.Get() : Data->FireMontage.Get());
 
 	// 조준 단계별 셰이크 배율: 지향 1, 견착 0.7, 정조준 0.5 (반동 배율과 같은 값)
@@ -829,5 +930,11 @@ float UPlayerWeaponComponent::GetCurrentSpread() const
 	}
 	const UCharacterMovementComponent* Move = Me->GetCharacterMovement();
 	const float Speed01 = Move && Move->MaxWalkSpeed > 0.f ? Me->GetVelocity().Size2D() / Move->MaxWalkSpeed : 0.f;
-	return FRecoilModel::Spread(Weapon->GetData()->Spread, AimState, Bloom, Speed01, Me->bIsCrouched);
+	return FRecoilModel::Spread(Weapon->GetData()->Spread, AimState, Bloom, Speed01, Me->bIsCrouched) * CoverPeekScale(CVarCoverPeekSpreadScale.GetValueOnGameThread());
+}
+
+float UPlayerWeaponComponent::CoverPeekScale(float Scale) const
+{
+	const UPlayerCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr;
+	return Cover && Cover->IsPeeking() ? FMath::Max(Scale, 0.f) : 1.f;
 }

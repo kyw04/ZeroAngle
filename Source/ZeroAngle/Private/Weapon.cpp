@@ -175,8 +175,9 @@ void AWeapon::EndSkelOneShot()
 		ResetSkelPose();
 }
 
-void AWeapon::PlayReloadAnimation(float Duration)
+void AWeapon::PlayReloadAnimation(float Duration, float StartFraction)
 {
+	StartFraction = FMath::Clamp(StartFraction, 0.f, 1.f);
 	if (UsesSkelReload(Duration))
 	{
 		bSkelReloading = true;
@@ -185,13 +186,15 @@ void AWeapon::PlayReloadAnimation(float Duration)
 		bReloadStartedEmpty = AmmoInMag <= 0;
 		SkelMesh->PlayAnimation(Data->WeaponReloadAnim, false);
 		SkelMesh->SetPlayRate(Data->WeaponReloadAnim->GetPlayLength() / Duration);
+		if (StartFraction > 0.f)
+			SkelMesh->SetPosition(StartFraction * Data->WeaponReloadAnim->GetPlayLength(), false);
 		return;
 	}
 	if (!Magazine->GetStaticMesh() || Duration <= KINDA_SMALL_NUMBER)
 	{
 		return;
 	}
-	ReloadAnimElapsed = 0.f;
+	ReloadAnimElapsed = StartFraction * Duration;
 	ReloadAnimDuration = Duration;
 	bReloadAnimating = true;
 	bReleasedThisReload = false;

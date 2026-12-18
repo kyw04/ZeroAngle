@@ -255,6 +255,55 @@ namespace
 		UE_LOG(LogTemp, Display, TEXT("[MaskUpper] %s: 트랙 %d개 중 %d개 지움, 저장=%d"), *Seq->GetName(), Tracks.Num(), Removed, bSaved);
 	}
 
+	// za.DumpAnimTracks <시퀀스 경로> : 움직이는 본 트랙마다 시간별 위치(본 로컬, cm)를 로그로 남긴다.
+	// 재장전 소리 타이밍(탄창이 빠지고 들어가는 순간, 슬라이드)을 찾을 때 쓴다.
+	void DumpAnimTracks(const TArray<FString>& Args)
+	{
+		if (Args.Num() < 1)
+			return;
+		UAnimSequence* Seq = LoadObject<UAnimSequence>(nullptr, *(Args[0] + TEXT(".") + FPackageName::GetShortName(Args[0])));
+		if (!Seq)
+		{
+			UE_LOG(LogTemp, Error, TEXT("[AnimTracks] 시퀀스 없음: %s"), *Args[0]);
+			return;
+		}
+		const IAnimationDataModel* Model = Seq->GetDataModel();
+		const int32 NumKeys = Model->GetNumberOfKeys();
+		const float Length = Seq->GetPlayLength();
+		TArray<FName> Tracks;
+		Model->GetBoneTrackNames(Tracks);
+		UE_LOG(LogTemp, Display, TEXT("[AnimTracks] %s 길이=%.3f초 키=%d 트랙=%d"), *Seq->GetName(), Length, NumKeys, Tracks.Num());
+		for (const FName& Name : Tracks)
+		{
+			FBox Box(ForceInit);
+			float MaxAngle = 0.f;
+			const FTransform First = Model->GetBoneTrackTransform(Name, FFrameNumber(0));
+			for (int32 K = 0; K < NumKeys; ++K)
+			{
+				const FTransform T = Model->GetBoneTrackTransform(Name, FFrameNumber(K));
+				Box += T.GetLocation();
+				MaxAngle = FMath::Max(MaxAngle, FMath::RadiansToDegrees(First.GetRotation().AngularDistance(T.GetRotation())));
+			}
+			const float Move = Box.GetSize().GetMax();
+			if (Move < 0.3f && MaxAngle < 2.f)
+				continue;
+			UE_LOG(LogTemp, Display, TEXT("[AnimTracks] 본 %s 이동폭=%.1fcm 최대회전=%.0f도"), *Name.ToString(), Move, MaxAngle);
+			const int32 Step = FMath::Max(1, NumKeys / 40);
+			for (int32 K = 0; K < NumKeys; K += Step)
+			{
+				const FTransform T = Model->GetBoneTrackTransform(Name, FFrameNumber(K));
+				const float Time = NumKeys > 1 ? Length * K / (NumKeys - 1) : 0.f;
+				UE_LOG(LogTemp, Display, TEXT("[AnimTracks]   %s t=%.3f (%.0f%%) 위치=%s 회전차=%.0f도"), *Name.ToString(), Time, Length > 0.f ? 100.f * Time / Length : 0.f,
+					*T.GetLocation().ToCompactString(), FMath::RadiansToDegrees(First.GetRotation().AngularDistance(T.GetRotation())));
+			}
+		}
+	}
+
+	FAutoConsoleCommand DumpAnimTracksCmd(
+		TEXT("za.DumpAnimTracks"),
+		TEXT("시퀀스에서 움직이는 본 트랙의 시간별 위치를 로그로 남긴다. <시퀀스 경로>"),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&DumpAnimTracks));
+
 	FAutoConsoleCommand MaskAdditiveUpperBodyCmd(
 		TEXT("za.MaskAdditiveUpperBody"),
 		TEXT("가산 시퀀스에서 기준 본(기본 spine_01) 아래가 아닌 본 트랙을 지워 상체에만 가산되게 한다. <가산 시퀀스 경로> [기준 본]"),
