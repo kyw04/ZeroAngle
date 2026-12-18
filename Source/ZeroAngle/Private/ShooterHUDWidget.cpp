@@ -12,6 +12,17 @@
 #include "Layout/Geometry.h"
 #include "HealthComponent.h"
 #include "Rendering/DrawElements.h"
+#include "ObjectiveActor.h"
+#include "ObjectiveMath.h"
+#include "ObjectiveSubsystem.h"
+#include "PlayerCoverComponent.h"
+#include "PlayerObjectiveComponent.h"
+#include "InputMappingContext.h"
+#include "InputAction.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "Styling/CoreStyle.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
 
 void UShooterHUDWidget::NativeOnInitialized()
 {
@@ -137,13 +148,26 @@ void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	const float Elapsed = static_cast<float>(Now - HitStartTime);
 	const bool bShowHit = Elapsed >= 0.f && Elapsed < HitMarkerTime && LastHitKind != EHitKind::None;
+	// 직선 히트마커: 앞 20%는 바깥에서 톡 모이고, 나머지 동안 바깥쪽으로 퍼지며 투명해진다 (NativePaint에서 그린다)
+	bPaintHitMarker = bHitMarkerLines && bShowHit;
+	if (bPaintHitMarker)
+	{
+		const float T = Elapsed / FMath::Max(HitMarkerTime, KINDA_SMALL_NUMBER);
+		const bool bKill = LastHitKind == EHitKind::Kill;
+		HitPaintColor = LastHitKind == EHitKind::Body ? FLinearColor::White : FLinearColor(1.f, 0.15f, 0.15f);
+		HitPaintScale = bKill ? HitMarkerKillScale : 1.f;
+		const float Pop = FMath::Clamp(1.f - T / 0.2f, 0.f, 1.f) * 5.f;
+		const float Out = FMath::SmoothStep(0.2f, 1.f, T);
+		HitPaintOffset = (HitMarkerGap + Pop + HitMarkerSpread * Out) * HitPaintScale;
+		HitPaintColor.A = 1.f - Out;
+	}
 	for (int32 i = 0; i < 4; ++i)
 	{
 		if (!Ticks[i])
 		{
 			continue;
 		}
-		if (!bShowHit)
+		if (!bShowHit || bHitMarkerLines)
 		{
 			Ticks[i]->SetVisibility(ESlateVisibility::Collapsed);
 			continue;
@@ -225,6 +249,253 @@ void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 			AmmoText->SetVisibility(ESlateVisibility::Collapsed);
 		}
 	}
+
+	UpdateObjectives(BoundBody.Get());
+}
+
+void UShooterHUDWidget::BuildKeyHints(const ATPSPlayer* Body)
+{
+	const UInputMappingContext* IMC = Body ? Body->GetInputMappingContext() : nullptr;
+	if (!IMC)
+		return;
+	bKeyHintsBuilt = true;
+	// 보여줄 순서와 이름 (IA_Look 등 목록에 없는 건 안 보여준다)
+	static const TPair<const TCHAR*, const TCHAR*> Order[] = {
+		{ TEXT("IA_Move"), TEXT("이동") }, { TEXT("IA_Sprint"), TEXT("달리기") }, { TEXT("IA_Walk"), TEXT("걷기") },
+		{ TEXT("IA_Crouch"), TEXT("앉기") }, { TEXT("IA_Cover"), TEXT("엄폐") }, { TEXT("IA_Aim"), TEXT("조준") },
+		{ TEXT("IA_Fire"), TEXT("사격") }, { TEXT("IA_Reload"), TEXT("장전") }, { TEXT("IA_EquipSlot1"), TEXT("무기 1") },
+		{ TEXT("IA_EquipSlot2"), TEXT("무기 2") }, { TEXT("IA_Interact"), TEXT("상호작용 / 목표 찾기") },
+	};
+	TMap<FString, TArray<FString>> KeysByAction;
+	for (const FEnhancedActionKeyMapping& M : IMC->GetMappings())
+	{
+		if (!M.Action || !M.Key.IsValid())
+			continue;
+		TArray<FString>& Keys = KeysByAction.FindOrAdd(M.Action->GetName());
+		const FString Name = M.Key.GetDisplayName(false).ToString();
+		if (!Keys.Contains(Name))
+			Keys.Add(Name);
+	}
+	KeyHintLines.Reset();
+	for (const TPair<const TCHAR*, const TCHAR*>& Entry : Order)
+	{
+		const TArray<FString>* Keys = KeysByAction.Find(Entry.Key);
+		if (!Keys || Keys->Num() == 0)
+			continue;
+		FKeyHintLine Line;
+		Line.ActionName = Entry.Key;
+		Line.Label = Entry.Value;
+		// 이동 네 키는 한 덩어리로 (W/A/S/D -> WASD)
+		const bool bWasd = Line.ActionName == TEXT("IA_Move") && Keys->Contains(TEXT("W")) && Keys->Contains(TEXT("A"))
+			&& Keys->Contains(TEXT("S")) && Keys->Contains(TEXT("D"));
+		Line.Keys = bWasd ? FString(TEXT("WASD")) : FString::Join(*Keys, TEXT(" / "));
+		if (Line.ActionName == TEXT("IA_Interact"))
+			InteractKeyName = (*Keys)[0];
+		KeyHintLines.Add(Line);
+	}
+}
+
+void UShooterHUDWidget::HandleObjectiveCompleted()
+{
+	// 상호작용 소리 = 처치 소리. 마지막 미션이면 바로 게임이 멈추므로 UI 소리로 낸다 (멈춤에도 끝까지 나게)
+	if (HitSoundKill)
+		UGameplayStatics::PlaySound2D(this, HitSoundKill, 1.f, 1.f, 0.f, nullptr, nullptr, true);
+}
+
+void UShooterHUDWidget::UpdateObjectives(const ATPSPlayer* Body)
+{
+	if (!bKeyHintsBuilt)
+		BuildKeyHints(Body);
+	if (!bObjectiveSoundBound)
+	{
+		if (UObjectiveSubsystem* Sub = GetWorld() ? GetWorld()->GetSubsystem<UObjectiveSubsystem>() : nullptr)
+		{
+			Sub->OnObjectiveCompleted.AddUObject(this, &UShooterHUDWidget::HandleObjectiveCompleted);
+			bObjectiveSoundBound = true;
+		}
+	}
+
+	PaintObjectiveLines.Reset();
+	bPaintAllDone = false;
+	PaintPingAlpha = 0.f;
+	bPaintMarker = bPaintEdgeArrow = bPaintInteract = false;
+
+	const UObjectiveSubsystem* Objectives = GetWorld() ? GetWorld()->GetSubsystem<UObjectiveSubsystem>() : nullptr;
+	const AObjectiveActor* Current = Objectives ? Objectives->GetCurrent() : nullptr;
+	const bool bCanInteract = Body && Body->GetObjectiveComp() && Body->GetObjectiveComp()->CanInteractNow();
+	const bool bInCover = Body && Body->GetCoverComp() && Body->GetCoverComp()->IsInCover();
+	for (FKeyHintLine& Line : KeyHintLines)
+		Line.bHighlight = (Line.ActionName == TEXT("IA_Interact") && bCanInteract) || (Line.ActionName == TEXT("IA_Cover") && bInCover);
+
+	if (!Objectives)
+		return;
+	for (const TWeakObjectPtr<AObjectiveActor>& O : Objectives->GetObjectives())
+	{
+		if (!O.IsValid())
+			continue;
+		FObjectiveLine Line;
+		Line.Text = O->Title.ToString();
+		Line.State = O->IsDone() ? 2 : (O.Get() == Current ? 1 : 0);
+		PaintObjectiveLines.Add(Line);
+	}
+	bPaintAllDone = Objectives->IsAllDone();
+	if (!Current)
+		return;
+
+	// 화면 위치: 카메라 앞이면 투영, 뒤면 카메라 기준 좌우·위아래 방향으로 테두리에
+	APlayerController* PC = GetOwningPlayer();
+	if (!PC || !PC->PlayerCameraManager)
+		return;
+	const FVector CamLoc = PC->PlayerCameraManager->GetCameraLocation();
+	const FRotator CamRot = PC->PlayerCameraManager->GetCameraRotation();
+	const FVector Target = Current->GetMarkerLocation();
+	const FVector ToTarget = Target - CamLoc;
+	const FVector2D Size = GetCachedGeometry().GetLocalSize();
+	if (Size.X <= 0.f || Size.Y <= 0.f)
+		return;
+	const FRotationMatrix CamM(CamRot);
+	const bool bInFront = FVector::DotProduct(ToTarget, CamM.GetUnitAxis(EAxis::X)) > 1.f;
+	FVector2D ScreenPos;
+	bool bProjected = false;
+	if (bInFront)
+		bProjected = UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(PC, Target, ScreenPos, false);
+	if (!bProjected)
+	{
+		const FVector2D Side(FVector::DotProduct(ToTarget, CamM.GetUnitAxis(EAxis::Y)), -FVector::DotProduct(ToTarget, CamM.GetUnitAxis(EAxis::Z)));
+		ScreenPos = Size * 0.5f + (Side.IsNearlyZero() ? FVector2D(0.f, -1.f) : Side.GetSafeNormal()) * (Size.X + Size.Y);
+	}
+	PaintDistanceM = Body ? FVector::Dist(Body->GetActorLocation(), Current->GetActorLocation()) / 100.f : 0.f;
+
+	// 가까우면 "F 상호작용" (찾기와 상관없이)
+	if (bCanInteract && bProjected)
+	{
+		bPaintInteract = true;
+		PaintInteractPos = ScreenPos;
+	}
+
+	// 마커(거리·화살표)는 늘 띄운다. F(찾기)는 물체를 반짝이게 하고 마커도 그동안 더 밝게
+	PaintPingAlpha = FMath::Max(0.8f, Objectives->GetPingAlpha());
+	FVector2D EdgePos;
+	float Angle = 0.f;
+	if (FObjectiveMath::EdgeArrow(ScreenPos, false, Size, ObjectiveEdgeMargin, EdgePos, Angle))
+	{
+		bPaintEdgeArrow = true;
+		PaintMarkerPos = EdgePos;
+		PaintArrowAngle = Angle;
+	}
+	else
+	{
+		bPaintMarker = true;
+		PaintMarkerPos = ScreenPos;
+	}
+}
+
+int32 UShooterHUDWidget::PaintObjectives(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer, const FLinearColor& Tint) const
+{
+	const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+	const FVector2D Size = Geo.GetLocalSize();
+	const FPaintGeometry PaintGeo = Geo.ToPaintGeometry();
+	// 글자 + 그림자. Pos는 왼쪽 위. 그린 크기를 돌려준다
+	auto Text = [&](const FString& Str, const FVector2D& Pos, const FSlateFontInfo& Font, const FLinearColor& Color) -> FVector2D
+	{
+		const FVector2D TextSize = Measure->Measure(Str, Font);
+		FLinearColor Shadow(0.f, 0.f, 0.f, 0.7f * Color.A);
+		FSlateDrawElement::MakeText(Out, Layer, Geo.ToPaintGeometry(TextSize, FSlateLayoutTransform(Pos + FVector2D(1.5f, 1.5f))), Str, Font,
+			ESlateDrawEffect::None, Shadow * Tint);
+		FSlateDrawElement::MakeText(Out, Layer + 1, Geo.ToPaintGeometry(TextSize, FSlateLayoutTransform(Pos)), Str, Font,
+			ESlateDrawEffect::None, Color * Tint);
+		return TextSize;
+	};
+	auto Line = [&](const TArray<FVector2D>& Pts, const FLinearColor& Color, float Thick)
+	{
+		FSlateDrawElement::MakeLines(Out, Layer + 1, PaintGeo, Pts, ESlateDrawEffect::None, Color * Tint, true, Thick * Geo.Scale);
+	};
+
+	// 미션 목록
+	if (bDrawObjectives && PaintObjectiveLines.Num() > 0)
+	{
+		const FSlateFontInfo TitleFont = FCoreStyle::GetDefaultFontStyle("Bold", ObjectiveFontSize + 2);
+		const FSlateFontInfo ItemFont = FCoreStyle::GetDefaultFontStyle("Regular", ObjectiveFontSize);
+		const FSlateFontInfo CurFont = FCoreStyle::GetDefaultFontStyle("Bold", ObjectiveFontSize);
+		FVector2D Pos = ObjectiveListPos;
+		Pos.Y += Text(TEXT("미션"), Pos, TitleFont, ObjectiveColor).Y + 6.f;
+		for (const FObjectiveLine& L : PaintObjectiveLines)
+		{
+			const bool bCur = L.State == 1, bDone = L.State == 2;
+			const FString Str = (bCur ? FString(TEXT("> ")) : FString(TEXT("   "))) + L.Text;
+			const FLinearColor Color = bDone ? FLinearColor(1.f, 1.f, 1.f, 0.4f) : (bCur ? FLinearColor::White : FLinearColor(1.f, 1.f, 1.f, 0.7f));
+			const FVector2D S = Text(Str, Pos, bCur ? CurFont : ItemFont, Color);
+			if (bDone)
+				Line({ Pos + FVector2D(0.f, S.Y * 0.55f), Pos + FVector2D(S.X, S.Y * 0.55f) }, Color, 1.5f);
+			Pos.Y += S.Y + 4.f;
+		}
+	}
+
+	// 키 안내: 오른쪽 아래부터 위로 쌓는다
+	if (bDrawKeyHints && KeyHintLines.Num() > 0)
+	{
+		const FSlateFontInfo KeyFont = FCoreStyle::GetDefaultFontStyle("Bold", KeyHintFontSize);
+		const FSlateFontInfo LabelFont = FCoreStyle::GetDefaultFontStyle("Regular", KeyHintFontSize);
+		float KeyColW = 0.f;
+		for (const FKeyHintLine& L : KeyHintLines)
+			KeyColW = FMath::Max(KeyColW, (float)Measure->Measure(L.Keys, KeyFont).X);
+		float LabelColW = 0.f;
+		for (const FKeyHintLine& L : KeyHintLines)
+			LabelColW = FMath::Max(LabelColW, (float)Measure->Measure(L.Label, LabelFont).X);
+		const float RowH = Measure->Measure(TEXT("가A"), LabelFont).Y + 4.f;
+		const float Left = Size.X - KeyHintMargin.X - LabelColW - 12.f - KeyColW;
+		float Y = Size.Y - KeyHintMargin.Y - RowH * KeyHintLines.Num();
+		for (const FKeyHintLine& L : KeyHintLines)
+		{
+			const float A = L.bHighlight ? 1.f : 0.6f;
+			const FLinearColor KeyColor = L.bHighlight ? ObjectiveColor : FLinearColor(1.f, 1.f, 1.f, A);
+			const float KeyW = Measure->Measure(L.Keys, KeyFont).X;
+			Text(L.Keys, FVector2D(Left + KeyColW - KeyW, Y), KeyFont, KeyColor);
+			Text(L.Label, FVector2D(Left + KeyColW + 12.f, Y), LabelFont, FLinearColor(1.f, 1.f, 1.f, A));
+			Y += RowH;
+		}
+	}
+
+	// 목표 위 "F 상호작용"
+	if (bPaintInteract)
+	{
+		const FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle("Bold", ObjectiveFontSize);
+		const FString Str = FString::Printf(TEXT("[%s] 상호작용"), *InteractKeyName);
+		const FVector2D S = Measure->Measure(Str, Font);
+		Text(Str, PaintInteractPos - FVector2D(S.X * 0.5f, S.Y + 24.f), Font, ObjectiveColor);
+	}
+
+	// 목표 찾기: 화면 안이면 마름모 + 거리, 밖이면 테두리 화살표 + 거리
+	if (bPaintMarker || bPaintEdgeArrow)
+	{
+		FLinearColor Color = ObjectiveColor;
+		Color.A = FMath::Clamp(PaintPingAlpha * 1.2f, 0.f, 1.f);
+		const FVector2D P = PaintMarkerPos;
+		const FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle("Bold", ObjectiveFontSize - 2);
+		const FString Dist = FString::Printf(TEXT("%.0f m"), PaintDistanceM);
+		const FVector2D DS = Measure->Measure(Dist, Font);
+		if (bPaintMarker)
+		{
+			const float R = 12.f;
+			Line({ P + FVector2D(0, -R), P + FVector2D(R, 0), P + FVector2D(0, R), P + FVector2D(-R, 0), P + FVector2D(0, -R) }, Color, 2.5f);
+			Text(Dist, P + FVector2D(-DS.X * 0.5f, R + 4.f), Font, Color);
+		}
+		else
+		{
+			const FVector2D Dir(FMath::Cos(PaintArrowAngle), FMath::Sin(PaintArrowAngle));
+			const FVector2D Perp(-Dir.Y, Dir.X);
+			const float L = 22.f, W = 14.f;
+			const FVector2D Tip = P + Dir * L * 0.5f;
+			const FVector2D Back = P - Dir * L * 0.5f;
+			Line({ Back + Perp * W, Tip, Back - Perp * W, Back + Perp * W }, Color, 3.f);
+			// 거리 글자는 화살표에서 화면 안쪽으로
+			const FVector2D TextCenter = P - Dir * (L + 14.f);
+			Text(Dist, TextCenter - DS * 0.5f, Font, Color);
+		}
+	}
+
+	// 다 끝나면 게임 규칙(GameMode)이 멈추고 완료 화면을 띄운다
+	return Layer + 2;
 }
 
 // 조준점 양옆 활 모양 게이지 (화면 가운데를 중심으로 한 원의 왼쪽·오른쪽 호).
@@ -256,6 +527,20 @@ int32 UShooterHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 			const TArray<FVector2D> Rect = { FVector2D(Inset, Inset), FVector2D(Size.X - Inset, Inset), FVector2D(Size.X - Inset, Size.Y - Inset),
 				FVector2D(Inset, Size.Y - Inset), FVector2D(Inset, Inset) };
 			FSlateDrawElement::MakeLines(OutDrawElements, Layer, PaintGeo, Rect, ESlateDrawEffect::None, Col * Tint, true, Band / Layers * AllottedGeometry.Scale);
+		}
+	}
+
+	// 히트마커: 가운데 둘레 대각선 직선 4개
+	if (bPaintHitMarker)
+	{
+		const FVector2D Diag[4] = { FVector2D(-1.f, -1.f), FVector2D(1.f, -1.f), FVector2D(-1.f, 1.f), FVector2D(1.f, 1.f) };
+		const float Len = HitMarkerLength * HitPaintScale;
+		for (const FVector2D& D : Diag)
+		{
+			const FVector2D Dir = D.GetSafeNormal();
+			const TArray<FVector2D> Pts = { Center + Dir * HitPaintOffset, Center + Dir * (HitPaintOffset + Len) };
+			FSlateDrawElement::MakeLines(OutDrawElements, Layer, PaintGeo, Pts, ESlateDrawEffect::None, HitPaintColor * Tint, true,
+				FMath::Max(HitMarkerThickness * HitPaintScale, 0.5f) * AllottedGeometry.Scale);
 		}
 	}
 
@@ -358,5 +643,6 @@ int32 UShooterHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Al
 	}
 	Caps(1.f);
 
+	Layer = PaintObjectives(AllottedGeometry, OutDrawElements, Layer + 1, Tint);
 	return Layer;
 }

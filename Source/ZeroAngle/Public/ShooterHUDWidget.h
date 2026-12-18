@@ -47,6 +47,46 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = HUD)
 	float HitMarkerTime = 0.25f;
 
+	// 미션 목록 (왼쪽 위)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Objective")
+	bool bDrawObjectives = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Objective")
+	FVector2D ObjectiveListPos = FVector2D(40.f, 40.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Objective")
+	int32 ObjectiveFontSize = 16;
+	// 목표 찾기 화살표를 화면 가장자리에서 얼마나 안쪽에 둘지 (px)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Objective")
+	float ObjectiveEdgeMargin = 60.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Objective")
+	FLinearColor ObjectiveColor = FLinearColor(1.f, 0.82f, 0.2f, 1.f);
+
+	// 키 안내 (오른쪽 아래)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|KeyHints")
+	bool bDrawKeyHints = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|KeyHints")
+	FVector2D KeyHintMargin = FVector2D(40.f, 40.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|KeyHints")
+	int32 KeyHintFontSize = 13;
+
+	// 히트마커를 직선으로 그린다 (끄면 예전 화살촉 이미지 4개)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|HitMarker")
+	bool bHitMarkerLines = true;
+	// 선 두께 (px)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|HitMarker", meta = (ClampMin = "0.5"))
+	float HitMarkerThickness = 2.f;
+	// 선 길이 (px)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|HitMarker", meta = (ClampMin = "1"))
+	float HitMarkerLength = 9.f;
+	// 가운데에서 선 안쪽 끝까지 거리 (px, 대각선 방향)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|HitMarker")
+	float HitMarkerGap = 10.f;
+	// 사라지면서 바깥쪽으로 퍼지는 거리 (px)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|HitMarker")
+	float HitMarkerSpread = 10.f;
+	// 처치 때 크기 배율
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|HitMarker")
+	float HitMarkerKillScale = 1.4f;
+
 	// 크로스헤어 선 하나의 길이(px). 간격 계산에 쓴다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = HUD)
 	float CrosshairLineLength = 9.f;
@@ -161,5 +201,45 @@ private:
 	double LastBodyHitTime = -1000.0;
 	// 그리기용 (UpdateHUD에서 갱신)
 	float FlashAlpha = 0.f;
+	// 히트마커 선 그리기용 (UpdateHUD에서 갱신)
+	bool bPaintHitMarker = false;
+	float HitPaintOffset = 0.f;		// 가운데에서 선 안쪽 끝까지
+	float HitPaintScale = 1.f;
+	FLinearColor HitPaintColor = FLinearColor::White;
+
+	// 미션 그리기용 (UpdateHUD에서 갱신)
+	struct FObjectiveLine
+	{
+		FString Text;
+		int32 State = 0;	// 0 남음, 1 지금, 2 끝남
+	};
+	TArray<FObjectiveLine> PaintObjectiveLines;
+	bool bPaintAllDone = false;
+	float PaintPingAlpha = 0.f;
+	bool bPaintMarker = false;		// 화면 안 마커(마름모)
+	bool bPaintEdgeArrow = false;	// 화면 밖 화살표
+	FVector2D PaintMarkerPos = FVector2D::ZeroVector;
+	float PaintArrowAngle = 0.f;
+	float PaintDistanceM = 0.f;
+	bool bPaintInteract = false;	// 목표 위 "F 상호작용"
+	FVector2D PaintInteractPos = FVector2D::ZeroVector;
+	bool bInteractOnScreen = false;
+
+	// 키 안내 (입력 매핑에서 한 번 만든다)
+	struct FKeyHintLine
+	{
+		FString ActionName;
+		FString Label;
+		FString Keys;
+		bool bHighlight = false;
+	};
+	TArray<FKeyHintLine> KeyHintLines;
+	FString InteractKeyName = TEXT("F");
+	bool bKeyHintsBuilt = false;
+	void BuildKeyHints(const ATPSPlayer* Body);
+	void HandleObjectiveCompleted();
+	bool bObjectiveSoundBound = false;
+	void UpdateObjectives(const ATPSPlayer* Body);
+	int32 PaintObjectives(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer, const FLinearColor& Tint) const;
 	TArray<FVector2D> PaintIndicators;	// X = 화면 각도(라디안), Y = 알파 배율
 };
