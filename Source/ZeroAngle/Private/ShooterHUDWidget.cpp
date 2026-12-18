@@ -304,6 +304,16 @@ void UShooterHUDWidget::HandleObjectiveCompleted()
 
 void UShooterHUDWidget::UpdateObjectives(const ATPSPlayer* Body)
 {
+	// 시작 안내: 0.5초에 걸쳐 나타나 머물다 마지막 0.8초에 사라진다
+	if (StartBannerTime < 0.f)
+		StartBannerTime = 0.f;
+	else if (const UWorld* W = GetWorld())
+		StartBannerTime += W->GetDeltaSeconds();
+	{
+		const float T = StartBannerTime, D = FMath::Max(StartBannerDuration, 1.4f);
+		PaintBannerAlpha = StartBannerText.IsEmpty() || T >= D ? 0.f
+			: FMath::Min(FMath::Clamp(T / 0.5f, 0.f, 1.f), FMath::Clamp((D - T) / 0.8f, 0.f, 1.f));
+	}
 	if (!bKeyHintsBuilt)
 		BuildKeyHints(Body);
 	if (!bObjectiveSoundBound)
@@ -412,13 +422,13 @@ int32 UShooterHUDWidget::PaintObjectives(const FGeometry& Geo, FSlateWindowEleme
 	};
 	// 글자 뒤 어두운 판 (글자보다 한 층 아래)
 	const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
-	auto Panel = [&](const FVector2D& Pos, const FVector2D& PanelSize)
+	auto Panel = [&](const FVector2D& Pos, const FVector2D& PanelSize, float Alpha = 1.f)
 	{
 		if (PanelColor.A <= 0.f || !WhiteBrush)
 			return;
 		const FVector2D Pad(PanelPadding, PanelPadding);
 		FSlateDrawElement::MakeBox(Out, Layer - 1, Geo.ToPaintGeometry(PanelSize + Pad * 2.f, FSlateLayoutTransform(Pos - Pad)), WhiteBrush,
-			ESlateDrawEffect::None, PanelColor * Tint);
+			ESlateDrawEffect::None, FLinearColor(PanelColor.R, PanelColor.G, PanelColor.B, PanelColor.A * Alpha) * Tint);
 	};
 	// 글자 테두리: 밝은 바닥 위에서도 읽히게
 	auto Outlined = [](FSlateFontInfo Font)
@@ -522,6 +532,20 @@ int32 UShooterHUDWidget::PaintObjectives(const FGeometry& Geo, FSlateWindowEleme
 			const FVector2D TextCenter = P - Dir * (L + 14.f);
 			Text(Dist, TextCenter - DS * 0.5f, Font, Color);
 		}
+	}
+
+	// 시작 안내 문구 (위쪽 가운데)
+	if (PaintBannerAlpha > 0.f)
+	{
+		FSlateFontInfo Font = Outlined(FCoreStyle::GetDefaultFontStyle("Bold", StartBannerFontSize));
+		Font.OutlineSettings.OutlineColor.A *= PaintBannerAlpha;	// 테두리도 같이 흐려지게
+		const FString Str = StartBannerText.ToString();
+		const FVector2D S = Measure->Measure(Str, Font);
+		const FVector2D Pos(Size.X * 0.5f - S.X * 0.5f, Size.Y * StartBannerHeight - S.Y * 0.5f);
+		Panel(Pos - FVector2D(12.f, 0.f), S + FVector2D(24.f, 0.f), PaintBannerAlpha);
+		FLinearColor Color = ObjectiveColor;
+		Color.A = PaintBannerAlpha;
+		Text(Str, Pos, Font, Color);
 	}
 
 	// 다 끝나면 게임 규칙(GameMode)이 멈추고 완료 화면을 띄운다

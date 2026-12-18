@@ -73,6 +73,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|KeyHints")
 	int32 KeyHintFontSize = 16;
 
+	// 게임 시작 때 화면 위쪽 가운데에 잠깐 띄우는 안내 문구. 비우면 안 띄운다
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|StartBanner")
+	FText StartBannerText = FText::FromString(TEXT("모든 목표를 달성하세요!"));
+	// 보이는 시간(초, 나타나고 사라지는 시간 포함)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|StartBanner")
+	float StartBannerDuration = 4.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|StartBanner")
+	int32 StartBannerFontSize = 34;
+	// 화면 높이 대비 세로 위치 (0 = 맨 위)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|StartBanner")
+	float StartBannerHeight = 0.18f;
+
 	// 히트마커를 직선으로 그린다 (끄면 예전 화살촉 이미지 4개)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|HitMarker")
 	bool bHitMarkerLines = true;
@@ -226,6 +238,8 @@ private:
 	FVector2D PaintMarkerPos = FVector2D::ZeroVector;
 	float PaintArrowAngle = 0.f;
 	float PaintDistanceM = 0.f;
+	float StartBannerTime = -1.f;	// 안내 문구를 띄운 뒤 지난 시간 (-1 = 아직 시작 전)
+	float PaintBannerAlpha = 0.f;
 	bool bPaintInteract = false;	// 목표 위 "F 상호작용"
 	FVector2D PaintInteractPos = FVector2D::ZeroVector;
 	bool bInteractOnScreen = false;
