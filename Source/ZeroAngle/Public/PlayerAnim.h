@@ -340,6 +340,8 @@ public:
 	float ExtendTarget = 0.0f;
 	// 벽 앞에서 허용되는 뻗기 (1=제한 없음)
 	float AllowedExtend = 1.0f;
+	// 벽 앞에서 당긴 하이 레디 총구 앞 거리(cm). 벽이 없으면 za.ReadyFwd. 프록시가 총구 위치·세움 각도에 쓴다.
+	float ReadyFwdNow = 30.0f;
 	// 하이 레디 덮기 강도 (몽타주 중엔 줄어든다)
 	float ReadyAlpha = 0.0f;
 	// 이번 프레임 총구의 손 기준 변환(MuzzleInHand)이 유효한지 (총을 들고 있음)

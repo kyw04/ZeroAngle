@@ -9,6 +9,10 @@ struct ZEROANGLE_API FReadyPoseMath
 	// ReadyMuzzleDist/AimMuzzleDist: 하이 레디/조준 자세일 때 조준 방향으로 잰 총구 거리. Margin: 총구와 벽 사이 여유.
 	static float AllowedExtend(float WallDist, float ReadyMuzzleDist, float AimMuzzleDist, float Margin);
 
+	// 벽 앞에서 하이 레디 총구를 둘 앞 거리(cm). WallDist는 가슴에서 정면 벽까지(음수면 벽 없음).
+	// Clamp(WallDist - Margin, MinFwd, ReadyFwd). MinFwd가 ReadyFwd보다 크면 ReadyFwd.
+	static float WallPullFwd(float WallDist, float ReadyFwd, float MinFwd, float Margin);
+
 	// 뻗기 정도를 목표로 일정 속도(0→1에 ExtendTime초)로 옮긴다
 	static float StepExtend(float Current, float Target, float DeltaTime, float ExtendTime);
 

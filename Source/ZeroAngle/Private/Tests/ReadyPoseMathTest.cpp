@@ -10,6 +10,12 @@ bool FReadyPoseMathTest::RunTest(const FString& Parameters)
 {
 	// 벽 앞 허용 뻗기
 	TestEqual(TEXT("벽 없음"), FReadyPoseMath::AllowedExtend(-1.f, 20.f, 60.f, 5.f), 1.f);
+	TestEqual(TEXT("당김: 벽 없음 -> 그대로"), FReadyPoseMath::WallPullFwd(-1.f, 30.f, 18.f, 10.f), 30.f);
+	TestEqual(TEXT("당김: 벽 멂 -> 그대로"), FReadyPoseMath::WallPullFwd(60.f, 30.f, 18.f, 10.f), 30.f);
+	TestEqual(TEXT("당김: 벽 35cm -> 25cm"), FReadyPoseMath::WallPullFwd(35.f, 30.f, 18.f, 10.f), 25.f);
+	TestEqual(TEXT("당김: 벽 20cm -> 최소 18cm"), FReadyPoseMath::WallPullFwd(20.f, 30.f, 18.f, 10.f), 18.f);
+	TestEqual(TEXT("당김: 벽 0cm -> 최소 18cm"), FReadyPoseMath::WallPullFwd(0.f, 30.f, 18.f, 10.f), 18.f);
+	TestEqual(TEXT("당김: 최소가 원래보다 크면 원래"), FReadyPoseMath::WallPullFwd(35.f, 30.f, 40.f, 10.f), 30.f);
 	TestEqual(TEXT("벽 45cm: 반만"), FReadyPoseMath::AllowedExtend(45.f, 20.f, 60.f, 5.f), 0.5f, 0.001f);
 	TestEqual(TEXT("벽이 하이 레디보다 가까움"), FReadyPoseMath::AllowedExtend(10.f, 20.f, 60.f, 5.f), 0.f);
 	TestEqual(TEXT("벽이 멀다"), FReadyPoseMath::AllowedExtend(200.f, 20.f, 60.f, 5.f), 1.f);

@@ -8,6 +8,13 @@ float FReadyPoseMath::AllowedExtend(float WallDist, float ReadyMuzzleDist, float
 	return FMath::Clamp((WallDist - Margin - ReadyMuzzleDist) / Range, 0.f, 1.f);
 }
 
+float FReadyPoseMath::WallPullFwd(float WallDist, float ReadyFwd, float MinFwd, float Margin)
+{
+	if (WallDist < 0.f || MinFwd >= ReadyFwd)
+		return ReadyFwd;
+	return FMath::Clamp(WallDist - Margin, MinFwd, ReadyFwd);
+}
+
 float FReadyPoseMath::StepExtend(float Current, float Target, float DeltaTime, float ExtendTime)
 {
 	const float Speed = 1.f / FMath::Max(ExtendTime, 0.01f);

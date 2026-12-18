@@ -687,6 +687,9 @@ static TAutoConsoleVariable<float> CVarReadyYaw(TEXT("za.ReadyYaw"), 0.0f, TEXT(
 static TAutoConsoleVariable<float> CVarReadyRoll(TEXT("za.ReadyRoll"), 0.0f, TEXT("하이 레디 총 롤(도)"));
 static TAutoConsoleVariable<float> CVarReadyPoleOut(TEXT("za.ReadyPoleOut"), 30.0f, TEXT("하이 레디 팔꿈치 방향: 어깨에서 바깥(cm)"));
 static TAutoConsoleVariable<float> CVarReadyFollowChest(TEXT("za.ReadyFollowChest"), 0.6f, TEXT("하이 레디 손 위치가 상체(가슴) 기울기를 따라가는 정도. 0=몸 정면 방향만, 1=가슴 본을 그대로"));
+static TAutoConsoleVariable<float> CVarReadyWallMargin(TEXT("za.ReadyWallMargin"), 10.0f, TEXT("벽 앞 하이 레디: 총구와 벽 사이 여유(cm, 손·총 두께)"));
+static TAutoConsoleVariable<float> CVarReadyWallMinFwd(TEXT("za.ReadyWallMinFwd"), 18.0f, TEXT("벽 앞 하이 레디: 총을 당길 수 있는 최소 앞 거리(cm). 더 당기면 왼팔이 가슴을 파고든다"));
+static TAutoConsoleVariable<float> CVarReadyWallReturnSpeed(TEXT("za.ReadyWallReturnSpeed"), 150.0f, TEXT("벽에서 멀어질 때 하이 레디 총이 원래 자리로 돌아가는 속도(cm/s)"));
 static TAutoConsoleVariable<float> CVarReadyPoleDown(TEXT("za.ReadyPoleDown"), 40.0f, TEXT("하이 레디 팔꿈치 방향: 어깨에서 아래(cm)"));
 
 static TAutoConsoleVariable<float> CVarCoverLowPelvisHeight(TEXT("za.CoverLowPelvisHeight"), 55.0f,
@@ -721,8 +724,13 @@ void FPlayerAnimProxy::PreEvaluateAnimation(UAnimInstance* InAnimInstance)
 	UpperAlpha = UpperPoseAnim ? FMath::SmoothStep(0.0f, 1.0f, Anim->UpperBodyAlpha) : 0.0f;
 	ReadyAlpha = Anim->ReadyAlpha;
 	ExtendAlpha = FMath::SmoothStep(0.0f, 1.0f, Anim->ExtendAlpha);
-	ReadyOffset = FVector(CVarReadyFwd.GetValueOnGameThread(), CVarReadyRight.GetValueOnGameThread(), CVarReadyUp.GetValueOnGameThread());
-	ReadyMuzzleRot = FRotator(CVarReadyPitch.GetValueOnGameThread(), CVarReadyYaw.GetValueOnGameThread(), CVarReadyRoll.GetValueOnGameThread());
+	ReadyOffset = FVector(Anim->ReadyFwdNow, CVarReadyRight.GetValueOnGameThread(), CVarReadyUp.GetValueOnGameThread());
+	{
+		// 벽 앞에서 총을 당긴 만큼 세운다 (세우면 총이 앞으로 덜 나온다)
+		const float Fwd = CVarReadyFwd.GetValueOnGameThread();
+		const float Pull = FMath::Clamp((Fwd - Anim->ReadyFwdNow) / FMath::Max(Fwd - CVarReadyWallMinFwd.GetValueOnGameThread(), 1.0f), 0.0f, 1.0f);
+		ReadyMuzzleRot = FRotator(FMath::Lerp(CVarReadyPitch.GetValueOnGameThread(), 90.0f, Pull), CVarReadyYaw.GetValueOnGameThread(), CVarReadyRoll.GetValueOnGameThread());
+	}
 	ReadyPoleOut = CVarReadyPoleOut.GetValueOnGameThread();
 	ReadyPoleDown = CVarReadyPoleDown.GetValueOnGameThread();
 	bReadyMuzzleValid = Anim->bReadyMuzzleValid;
@@ -1627,8 +1635,26 @@ void UPlayerAnim::UpdateReadyPose(float DeltaSeconds)
 	ExtendAlpha = FReadyPoseMath::StepExtend(ExtendAlpha, ExtendTarget, DeltaSeconds, CVarReadyExtendTime.GetValueOnGameThread());
 
 	bReadyMuzzleValid = false;
+	const float ReadyFwd = CVarReadyFwd.GetValueOnGameThread();
 	if (!bHasGun)
+	{
+		ReadyFwdNow = ReadyFwd;
 		return;
+	}
+	{
+		// 벽 앞에선 하이 레디 총을 몸 쪽으로 당긴다: 가슴에서 몸 정면(수평)으로 벽까지 잰다
+		const float Margin = CVarReadyWallMargin.GetValueOnGameThread();
+		const FVector ChestLoc = Mesh->GetSocketLocation(TEXT("spine_05"));
+		const FVector BodyFwd = Player->GetActorForwardVector().GetSafeNormal2D();
+		FCollisionQueryParams WallParams(SCENE_QUERY_STAT(ReadyPullWall), false, Player);
+		WallParams.AddIgnoredActor(Weapon);
+		FHitResult WallHit;
+		const bool bFrontWall = GetWorld()->SweepSingleByChannel(WallHit, ChestLoc, ChestLoc + BodyFwd * (ReadyFwd + Margin + 5.0f), FQuat::Identity,
+			ECC_Visibility, FCollisionShape::MakeSphere(5.0f), WallParams);
+		const float Target = FReadyPoseMath::WallPullFwd(bFrontWall ? WallHit.Distance : -1.0f, ReadyFwd, CVarReadyWallMinFwd.GetValueOnGameThread(), Margin);
+		// 당길 땐 바로(벽을 뚫지 않게), 돌아올 땐 천천히
+		ReadyFwdNow = Target <= ReadyFwdNow ? Target : FMath::FInterpConstantTo(ReadyFwdNow, Target, DeltaSeconds, CVarReadyWallReturnSpeed.GetValueOnGameThread());
+	}
 	const int32 HandIndex = Mesh->GetBoneIndex(TEXT("hand_r"));
 	if (HandIndex == INDEX_NONE)
 		return;
