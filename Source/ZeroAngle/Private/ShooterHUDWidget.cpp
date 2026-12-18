@@ -410,20 +410,49 @@ int32 UShooterHUDWidget::PaintObjectives(const FGeometry& Geo, FSlateWindowEleme
 	{
 		FSlateDrawElement::MakeLines(Out, Layer + 1, PaintGeo, Pts, ESlateDrawEffect::None, Color * Tint, true, Thick * Geo.Scale);
 	};
+	// 글자 뒤 어두운 판 (글자보다 한 층 아래)
+	const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+	auto Panel = [&](const FVector2D& Pos, const FVector2D& PanelSize)
+	{
+		if (PanelColor.A <= 0.f || !WhiteBrush)
+			return;
+		const FVector2D Pad(PanelPadding, PanelPadding);
+		FSlateDrawElement::MakeBox(Out, Layer - 1, Geo.ToPaintGeometry(PanelSize + Pad * 2.f, FSlateLayoutTransform(Pos - Pad)), WhiteBrush,
+			ESlateDrawEffect::None, PanelColor * Tint);
+	};
+	// 글자 테두리: 밝은 바닥 위에서도 읽히게
+	auto Outlined = [](FSlateFontInfo Font)
+	{
+		Font.OutlineSettings.OutlineSize = 1;
+		Font.OutlineSettings.OutlineColor = FLinearColor(0.f, 0.f, 0.f, 0.9f);
+		return Font;
+	};
 
 	// 미션 목록
 	if (bDrawObjectives && PaintObjectiveLines.Num() > 0)
 	{
-		const FSlateFontInfo TitleFont = FCoreStyle::GetDefaultFontStyle("Bold", ObjectiveFontSize + 2);
-		const FSlateFontInfo ItemFont = FCoreStyle::GetDefaultFontStyle("Regular", ObjectiveFontSize);
-		const FSlateFontInfo CurFont = FCoreStyle::GetDefaultFontStyle("Bold", ObjectiveFontSize);
+		const FSlateFontInfo TitleFont = Outlined(FCoreStyle::GetDefaultFontStyle("Bold", ObjectiveFontSize + 4));
+		const FSlateFontInfo ItemFont = Outlined(FCoreStyle::GetDefaultFontStyle("Regular", ObjectiveFontSize));
+		const FSlateFontInfo CurFont = Outlined(FCoreStyle::GetDefaultFontStyle("Bold", ObjectiveFontSize));
+		// 판 크기를 먼저 잰다
+		{
+			const FVector2D TitleS = Measure->Measure(TEXT("미션"), TitleFont);
+			FVector2D PanelSize(TitleS.X, TitleS.Y + 6.f);
+			for (const FObjectiveLine& L : PaintObjectiveLines)
+			{
+				const FVector2D S = Measure->Measure(TEXT("> ") + L.Text, L.State == 1 ? CurFont : ItemFont);
+				PanelSize.X = FMath::Max(PanelSize.X, (double)S.X);
+				PanelSize.Y += S.Y + 4.f;
+			}
+			Panel(ObjectiveListPos, PanelSize);
+		}
 		FVector2D Pos = ObjectiveListPos;
 		Pos.Y += Text(TEXT("미션"), Pos, TitleFont, ObjectiveColor).Y + 6.f;
 		for (const FObjectiveLine& L : PaintObjectiveLines)
 		{
 			const bool bCur = L.State == 1, bDone = L.State == 2;
 			const FString Str = (bCur ? FString(TEXT("> ")) : FString(TEXT("   "))) + L.Text;
-			const FLinearColor Color = bDone ? FLinearColor(1.f, 1.f, 1.f, 0.4f) : (bCur ? FLinearColor::White : FLinearColor(1.f, 1.f, 1.f, 0.7f));
+			const FLinearColor Color = bDone ? FLinearColor(1.f, 1.f, 1.f, 0.5f) : (bCur ? ObjectiveColor : FLinearColor(1.f, 1.f, 1.f, 0.9f));
 			const FVector2D S = Text(Str, Pos, bCur ? CurFont : ItemFont, Color);
 			if (bDone)
 				Line({ Pos + FVector2D(0.f, S.Y * 0.55f), Pos + FVector2D(S.X, S.Y * 0.55f) }, Color, 1.5f);
@@ -434,8 +463,8 @@ int32 UShooterHUDWidget::PaintObjectives(const FGeometry& Geo, FSlateWindowEleme
 	// 키 안내: 오른쪽 아래부터 위로 쌓는다
 	if (bDrawKeyHints && KeyHintLines.Num() > 0)
 	{
-		const FSlateFontInfo KeyFont = FCoreStyle::GetDefaultFontStyle("Bold", KeyHintFontSize);
-		const FSlateFontInfo LabelFont = FCoreStyle::GetDefaultFontStyle("Regular", KeyHintFontSize);
+		const FSlateFontInfo KeyFont = Outlined(FCoreStyle::GetDefaultFontStyle("Bold", KeyHintFontSize));
+		const FSlateFontInfo LabelFont = Outlined(FCoreStyle::GetDefaultFontStyle("Regular", KeyHintFontSize));
 		float KeyColW = 0.f;
 		for (const FKeyHintLine& L : KeyHintLines)
 			KeyColW = FMath::Max(KeyColW, (float)Measure->Measure(L.Keys, KeyFont).X);
@@ -445,9 +474,10 @@ int32 UShooterHUDWidget::PaintObjectives(const FGeometry& Geo, FSlateWindowEleme
 		const float RowH = Measure->Measure(TEXT("가A"), LabelFont).Y + 4.f;
 		const float Left = Size.X - KeyHintMargin.X - LabelColW - 12.f - KeyColW;
 		float Y = Size.Y - KeyHintMargin.Y - RowH * KeyHintLines.Num();
+		Panel(FVector2D(Left, Y), FVector2D(KeyColW + 12.f + LabelColW, RowH * KeyHintLines.Num() - 4.f));
 		for (const FKeyHintLine& L : KeyHintLines)
 		{
-			const float A = L.bHighlight ? 1.f : 0.6f;
+			const float A = L.bHighlight ? 1.f : 0.9f;
 			const FLinearColor KeyColor = L.bHighlight ? ObjectiveColor : FLinearColor(1.f, 1.f, 1.f, A);
 			const float KeyW = Measure->Measure(L.Keys, KeyFont).X;
 			Text(L.Keys, FVector2D(Left + KeyColW - KeyW, Y), KeyFont, KeyColor);
@@ -459,7 +489,7 @@ int32 UShooterHUDWidget::PaintObjectives(const FGeometry& Geo, FSlateWindowEleme
 	// 목표 위 "F 상호작용"
 	if (bPaintInteract)
 	{
-		const FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle("Bold", ObjectiveFontSize);
+		const FSlateFontInfo Font = Outlined(FCoreStyle::GetDefaultFontStyle("Bold", ObjectiveFontSize + 2));
 		const FString Str = FString::Printf(TEXT("[%s] 상호작용"), *InteractKeyName);
 		const FVector2D S = Measure->Measure(Str, Font);
 		Text(Str, PaintInteractPos - FVector2D(S.X * 0.5f, S.Y + 24.f), Font, ObjectiveColor);
@@ -471,7 +501,7 @@ int32 UShooterHUDWidget::PaintObjectives(const FGeometry& Geo, FSlateWindowEleme
 		FLinearColor Color = ObjectiveColor;
 		Color.A = FMath::Clamp(PaintPingAlpha * 1.2f, 0.f, 1.f);
 		const FVector2D P = PaintMarkerPos;
-		const FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle("Bold", ObjectiveFontSize - 2);
+		const FSlateFontInfo Font = Outlined(FCoreStyle::GetDefaultFontStyle("Bold", ObjectiveFontSize - 2));
 		const FString Dist = FString::Printf(TEXT("%.0f m"), PaintDistanceM);
 		const FVector2D DS = Measure->Measure(Dist, Font);
 		if (bPaintMarker)

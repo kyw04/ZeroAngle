@@ -53,7 +53,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Objective")
 	FVector2D ObjectiveListPos = FVector2D(40.f, 40.f);
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Objective")
-	int32 ObjectiveFontSize = 16;
+	int32 ObjectiveFontSize = 20;
+	// 미션 목록·키 안내 뒤에 까는 반투명 어두운 판 (밝은 배경에서도 글자가 보이게)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Objective")
+	FLinearColor PanelColor = FLinearColor(0.f, 0.f, 0.f, 0.55f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Objective")
+	float PanelPadding = 12.f;
 	// 목표 찾기 화살표를 화면 가장자리에서 얼마나 안쪽에 둘지 (px)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|Objective")
 	float ObjectiveEdgeMargin = 60.f;
@@ -66,7 +71,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|KeyHints")
 	FVector2D KeyHintMargin = FVector2D(40.f, 40.f);
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|KeyHints")
-	int32 KeyHintFontSize = 13;
+	int32 KeyHintFontSize = 16;
 
 	// 히트마커를 직선으로 그린다 (끄면 예전 화살촉 이미지 4개)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HUD|HitMarker")
