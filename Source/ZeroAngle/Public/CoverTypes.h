@@ -32,6 +32,16 @@ enum class ECoverTransition : uint8
 	AimReturn	// 조준을 풀고 벽 쪽에서 몸을 돌려 다시 벽을 등지기
 };
 
+// 엄폐 키(E)를 눌렀을 때 할 일.
+UENUM(BlueprintType)
+enum class ECoverKeyAction : uint8
+{
+	None,			// 무시 (조준·전환 중)
+	Approach,		// 앞의 벽으로 다가가 붙기
+	CrossOrExit,	// 벽 끝: 옆 벽으로 건너가고, 없으면 떼기
+	Exit			// 떼기
+};
+
 // 엄폐 중 이동 입력을 해석한 결과.
 UENUM(BlueprintType)
 enum class ECoverMove : uint8

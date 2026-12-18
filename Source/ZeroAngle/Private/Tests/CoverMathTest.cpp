@@ -137,6 +137,22 @@ bool FCoverMathTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("다가가 붙기: 조준 중"), FCoverMath::ShouldApproachAttach(100.f, 108.f, 0.95f, true, false));
 	TestFalse(TEXT("다가가 붙기: 전력질주 중"), FCoverMath::ShouldApproachAttach(100.f, 108.f, 0.95f, false, true));
 
+	// 엄폐 키(E)
+	TestEqual(TEXT("키: 엄폐 밖 -> 다가가기"), FCoverMath::DecideCoverKey(false, false, false, false), ECoverKeyAction::Approach);
+	TestEqual(TEXT("키: 엄폐 밖 조준 중 -> 무시"), FCoverMath::DecideCoverKey(false, false, true, false), ECoverKeyAction::None);
+	TestEqual(TEXT("키: 전환 중 -> 무시"), FCoverMath::DecideCoverKey(true, true, false, false), ECoverKeyAction::None);
+	TestEqual(TEXT("키: 엄폐 밖 전환 중 -> 무시"), FCoverMath::DecideCoverKey(false, true, false, false), ECoverKeyAction::None);
+	TestEqual(TEXT("키: 엄폐 가운데 -> 떼기"), FCoverMath::DecideCoverKey(true, false, false, false), ECoverKeyAction::Exit);
+	TestEqual(TEXT("키: 엄폐 끝 -> 건너가기 또는 떼기"), FCoverMath::DecideCoverKey(true, false, false, true), ECoverKeyAction::CrossOrExit);
+	TestEqual(TEXT("키: 엄폐 중 조준(내밀기) -> 무시"), FCoverMath::DecideCoverKey(true, false, true, true), ECoverKeyAction::None);
+	TestTrue(TEXT("키 다가가기: 입력 없음 -> 계속"), FCoverMath::ShouldKeepKeyApproach(0.5f, false, 0.f, false, false));
+	TestTrue(TEXT("키 다가가기: 벽 쪽 입력 0.8 -> 계속"), FCoverMath::ShouldKeepKeyApproach(0.5f, true, 0.8f, false, false));
+	TestFalse(TEXT("키 다가가기: 다른 쪽 입력 0.6 -> 취소"), FCoverMath::ShouldKeepKeyApproach(0.5f, true, 0.6f, false, false));
+	TestFalse(TEXT("키 다가가기: 2초 -> 취소"), FCoverMath::ShouldKeepKeyApproach(2.0f, false, 0.f, false, false));
+	TestTrue(TEXT("키 다가가기: 1.99초 -> 계속"), FCoverMath::ShouldKeepKeyApproach(1.99f, false, 0.f, false, false));
+	TestFalse(TEXT("키 다가가기: 조준 -> 취소"), FCoverMath::ShouldKeepKeyApproach(0.5f, false, 0.f, true, false));
+	TestFalse(TEXT("키 다가가기: 추락 -> 취소"), FCoverMath::ShouldKeepKeyApproach(0.5f, false, 0.f, false, true));
+
 	return true;
 }
 

@@ -21,6 +21,10 @@ struct ZEROANGLE_API FCoverMath
 	static constexpr float CornerDelay = 0.3f;
 	// 접선 성분이 이보다 작으면 좌우 이동으로 보지 않는다
 	static constexpr float SideDeadZone = 0.3f;
+	// 엄폐 키로 붙을 벽을 찾는 거리 (캡슐 표면부터, cm)
+	static constexpr float KeyCoverRange = 250.f;
+	// 엄폐 키로 벽에 다가가다 이 시간(초)이 지나도 못 붙으면 그만둔다
+	static constexpr float KeyApproachTimeout = 2.0f;
 
 	// 벽을 바라볼 때의 오른쪽 방향 (수평 단위 벡터)
 	static FVector WallRight(const FVector& WallNormal);
@@ -69,6 +73,12 @@ struct ZEROANGLE_API FCoverMath
 	// 벽으로 계속 가고 있으면, 붙을 자리까지 남은 거리가 붙기 클립 거리 안에 들어오는 순간 붙기 클립을 튼다 (클립 걸음과 실제 거리가 맞는다).
 	// MoveDot은 이동 방향과 벽 안쪽(-법선)의 내적.
 	static bool ShouldApproachAttach(float Travel, float EnterDistance, float MoveDot, bool bAiming, bool bSprinting);
+
+	// 엄폐 키를 눌렀을 때 할 일. bAtFacingEdge는 보는 쪽 끝에 서 있는지.
+	static ECoverKeyAction DecideCoverKey(bool bInCover, bool bTransitioning, bool bAiming, bool bAtFacingEdge);
+
+	// 엄폐 키로 벽에 다가가는 중 계속할지. InputDot은 이동 입력 방향과 벽 안쪽(-법선)의 내적 (bHasInput일 때만 본다).
+	static bool ShouldKeepKeyApproach(float Elapsed, bool bHasInput, float InputDot, bool bAiming, bool bFalling);
 
 	// 건너갈 후보 벽: 지금 벽과 수평 법선 각이 MaxAngleDeg 안이고 0 < Gap <= MaxGap
 	static bool IsGapCoverCandidate(const FVector& CurNormal, const FVector& CandNormal, float Gap, float MaxGap, float MaxAngleDeg);

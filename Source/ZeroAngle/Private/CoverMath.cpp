@@ -129,6 +129,24 @@ bool FCoverMath::ShouldCrossToCover(float PushAtEdgeSeconds, bool bHasCorner, bo
 	return !bHasCorner && bLowCover && PushAtEdgeSeconds >= CornerDelay;
 }
 
+ECoverKeyAction FCoverMath::DecideCoverKey(bool bInCover, bool bTransitioning, bool bAiming, bool bAtFacingEdge)
+{
+	// 전환 클립 중엔 조작을 막는다. 조준 중(엄폐 밖은 견착 이동, 엄폐 중은 내밀기)엔 붙거나 떼지 않는다.
+	if (bTransitioning || bAiming)
+		return ECoverKeyAction::None;
+	if (!bInCover)
+		return ECoverKeyAction::Approach;
+	return bAtFacingEdge ? ECoverKeyAction::CrossOrExit : ECoverKeyAction::Exit;
+}
+
+bool FCoverMath::ShouldKeepKeyApproach(float Elapsed, bool bHasInput, float InputDot, bool bAiming, bool bFalling)
+{
+	if (bAiming || bFalling || Elapsed >= KeyApproachTimeout - KINDA_SMALL_NUMBER)
+		return false;
+	// 벽 쪽이 아닌 방향으로 움직이면 마음을 바꾼 것으로 본다 (ShouldApproachAttach와 같은 기준)
+	return !bHasInput || InputDot >= 0.7f;
+}
+
 bool FCoverMath::IsGapCoverCandidate(const FVector& CurNormal, const FVector& CandNormal, float Gap, float MaxGap, float MaxAngleDeg)
 {
 	const FVector A = CurNormal.GetSafeNormal2D();
