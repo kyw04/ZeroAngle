@@ -25,6 +25,18 @@ struct FImpactEffect
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	TObjectPtr<UNiagaraSystem> Particles;
 
+	// 파티클 크기 배율
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float ParticleScale = 1.f;
+
+	// 맞은 면에서 바깥으로 띄워 낼 거리 (몸 속에 묻혀 안 보이는 것 방지)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float ParticleOffset = 0.f;
+
+	// 파티클의 위쪽(Z)을 맞은 면 바깥으로 향하게 (바닥용 효과를 벽·몸에 쓸 때)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bParticleUpAlongNormal = false;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	TObjectPtr<USoundBase> Sound;
 };

@@ -895,8 +895,10 @@ void UPlayerWeaponComponent::SpawnImpact(const FHitscanResult& Result)
 	{
 		return;
 	}
-	const EPhysicalSurface Surface = Result.Hit.PhysMaterial.IsValid()
-		? Result.Hit.PhysMaterial->SurfaceType.GetValue()
+	// 사람(플레이어·적)에 맞으면 물리 재질과 상관없이 Flesh(SurfaceType4, DefaultEngine.ini) 효과 = 피
+	const bool bHitPawn = Cast<APawn>(Result.Hit.GetActor()) != nullptr;
+	const EPhysicalSurface Surface = bHitPawn ? SurfaceType4
+		: Result.Hit.PhysMaterial.IsValid() ? Result.Hit.PhysMaterial->SurfaceType.GetValue()
 		: SurfaceType_Default;
 	const FImpactEffect& Effect = ImpactEffects->Find(Surface);
 	const FVector Location = Result.Hit.ImpactPoint;
@@ -913,7 +915,9 @@ void UPlayerWeaponComponent::SpawnImpact(const FHitscanResult& Result)
 	}
 	if (Effect.Particles)
 	{
-		UNiagaraFunctionLibrary::SpawnSystemAtLocation(GetWorld(), Effect.Particles, Location, Normal.Rotation());
+		const FRotator PRot = Effect.bParticleUpAlongNormal ? FRotationMatrix::MakeFromZ(Normal).Rotator() : Normal.Rotation();
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(GetWorld(), Effect.Particles, Location + Normal * Effect.ParticleOffset,
+			PRot, FVector(FMath::Max(Effect.ParticleScale, 0.01f)));
 	}
 	if (Effect.Sound)
 	{
