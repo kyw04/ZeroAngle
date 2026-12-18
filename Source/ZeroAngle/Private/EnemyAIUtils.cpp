@@ -8,7 +8,7 @@
 const FName EnemyAI::EnemyTag(TEXT("EnemyAI"));
 
 static TAutoConsoleVariable<int32> CVarEnemyAIDebug(
-	TEXT("ai.EnemyDebug"), 1, TEXT("Enemy AI debug draw (0 = off, 1 = on)"));
+	TEXT("ai.EnemyDebug"), 0, TEXT("Enemy AI debug draw (0 = off, 1 = on)"));
 
 static TAutoConsoleVariable<int32> CVarEnemyAIDebugSight(
 	TEXT("ai.EnemyDebugSight"), 0, TEXT("적 시야 원뿔 그리기 (0 = 끔, 1 = 켬). ai.EnemyDebug도 켜져 있어야 그린다"));

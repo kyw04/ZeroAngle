@@ -1,4 +1,5 @@
 #include "EnemyDummy.h"
+#include "ZeroAngleDebug.h"
 #include "HitscanLibrary.h"
 
 #include "HealthComponent.h"
@@ -91,7 +92,7 @@ float AEnemyDummy::TakeDamage(float DamageAmount, FDamageEvent const& DamageEven
 		Kind = EHitKind::Head;
 	}
 
-	if (GEngine)
+	if (GEngine && ZeroAngleDebug::IsShown())
 	{
 		GEngine->AddOnScreenDebugMessage(8, 1.5f, Kind == EHitKind::Kill ? FColor::Red : (Kind == EHitKind::Head ? FColor::Yellow : FColor::White),
 			FString::Printf(TEXT("%s  -%.0f  HP %.0f  (%s)"), *UEnum::GetValueAsString(Kind), DamageAmount, Health->GetHealth(), *Bone.ToString()));
