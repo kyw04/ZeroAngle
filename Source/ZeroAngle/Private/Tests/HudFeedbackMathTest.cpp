@@ -1,5 +1,5 @@
 #include "Misc/AutomationTest.h"
-#include "HudFeedbackMath.h"
+#include "UI/HudFeedbackMath.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

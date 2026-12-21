@@ -1,5 +1,5 @@
 #include "Misc/AutomationTest.h"
-#include "AimInputResolver.h"
+#include "Weapon/AimInputResolver.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

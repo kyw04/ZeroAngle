@@ -1,5 +1,5 @@
 #include "Misc/AutomationTest.h"
-#include "ObjectiveMath.h"
+#include "Objective/ObjectiveMath.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

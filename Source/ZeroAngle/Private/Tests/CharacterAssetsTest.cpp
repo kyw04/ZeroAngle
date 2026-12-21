@@ -1,8 +1,8 @@
 #include "Misc/AutomationTest.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "HealthComponent.h"
-#include "PlayerCharacter.h"
+#include "Character/HealthComponent.h"
+#include "Player/PlayerCharacter.h"
 #include "UObject/UObjectHash.h"
 
 #if WITH_DEV_AUTOMATION_TESTS

@@ -1,7 +1,7 @@
 #include "Misc/AutomationTest.h"
-#include "DamageMath.h"
-#include "HealthComponent.h"
-#include "HealthRegen.h"
+#include "Weapon/DamageMath.h"
+#include "Character/HealthComponent.h"
+#include "Character/HealthRegen.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

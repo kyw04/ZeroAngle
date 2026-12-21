@@ -1,5 +1,5 @@
 #include "Misc/AutomationTest.h"
-#include "ReadyPoseMath.h"
+#include "Animation/ReadyPoseMath.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

@@ -1,5 +1,5 @@
 #include "Misc/AutomationTest.h"
-#include "CoverMath.h"
+#include "Cover/CoverMath.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

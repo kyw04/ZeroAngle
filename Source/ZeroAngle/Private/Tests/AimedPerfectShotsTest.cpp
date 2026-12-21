@@ -1,5 +1,5 @@
 #include "Misc/AutomationTest.h"
-#include "RecoilModel.h"
+#include "Weapon/RecoilModel.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

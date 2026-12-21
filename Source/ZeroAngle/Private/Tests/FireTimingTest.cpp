@@ -1,5 +1,5 @@
 #include "Misc/AutomationTest.h"
-#include "FireGate.h"
+#include "Weapon/FireGate.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

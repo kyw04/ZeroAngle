@@ -1,5 +1,5 @@
 ﻿#include "Misc/AutomationTest.h"
-#include "ShooterAIMath.h"
+#include "AI/ShooterAIMath.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
