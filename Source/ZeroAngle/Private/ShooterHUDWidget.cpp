@@ -2,7 +2,7 @@
 
 #include "PlayerWeaponComponent.h"
 #include "PlayerMoveComponent.h"
-#include "TPSPlayer.h"
+#include "PlayerCharacter.h"
 #include "Weapon.h"
 #include "WeaponData.h"
 #include "Camera/CameraComponent.h"
@@ -44,9 +44,9 @@ void UShooterHUDWidget::Init(UPlayerWeaponComponent* InWeaponComp, UCameraCompon
 	}
 }
 
-void UShooterHUDWidget::BindBody(ATPSPlayer* Body)
+void UShooterHUDWidget::BindBody(APlayerCharacter* Body)
 {
-	if (ATPSPlayer* Old = BoundBody.Get())
+	if (APlayerCharacter* Old = BoundBody.Get())
 	{
 		Old->OnBodyHit.Remove(BodyHitHandle);
 	}
@@ -56,7 +56,7 @@ void UShooterHUDWidget::BindBody(ATPSPlayer* Body)
 
 void UShooterHUDWidget::NativeDestruct()
 {
-	if (ATPSPlayer* Body = BoundBody.Get())
+	if (APlayerCharacter* Body = BoundBody.Get())
 	{
 		Body->OnBodyHit.Remove(BodyHitHandle);
 	}
@@ -110,7 +110,7 @@ void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 	// 크로스헤어: 퍼짐 각(도)을 화면 픽셀로 (카메라 수평 FOV 기준). 정조준에선 숨김.
 	// 달리기·전력질주로 움직이는 중엔 쏠 수 없으니 크로스헤어를 숨긴다. 가운데 점은 달리기 땐 남기고 전력질주 땐 숨긴다.
 	const bool bCanFireNow = bHasWeapon && WC->CanFireWhileMoving();
-	const ATPSPlayer* Owner = Cast<ATPSPlayer>(WC ? WC->GetOwner() : nullptr);
+	const AShooterCharacter* Owner = Cast<AShooterCharacter>(WC ? WC->GetOwner() : nullptr);
 	const bool bSprinting = Owner && Owner->GetMoveComp() && Owner->GetMoveComp()->bSprintHeld
 		&& WC->GetAimState() == EAimState::None && Owner->GetVelocity().Size2D() > 50.f;
 	const bool bShowCrosshair = bCanFireNow && WC->GetAimState() != EAimState::ADS;
@@ -209,7 +209,7 @@ void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 	{
 		FlashAlpha = HitFlashTime > 0.f ? FMath::Clamp(1.f - static_cast<float>(Now - LastBodyHitTime) / HitFlashTime, 0.f, 1.f) : 0.f;
 		PaintIndicators.Reset();
-		const ATPSPlayer* Body = BoundBody.Get();
+		const APlayerCharacter* Body = BoundBody.Get();
 		// 위치는 맞은 몸 기준(어깨 너머 카메라 기준이면 오른쪽 적이 1시 방향으로 보인다), 방향은 카메라가 보는 쪽
 		FVector ViewLoc = Body ? Body->GetActorLocation() : (Camera.IsValid() ? Camera->GetComponentLocation() : FVector::ZeroVector);
 		float ViewYaw = 0.f;
@@ -253,7 +253,7 @@ void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 	UpdateObjectives(BoundBody.Get());
 }
 
-void UShooterHUDWidget::BuildKeyHints(const ATPSPlayer* Body)
+void UShooterHUDWidget::BuildKeyHints(const APlayerCharacter* Body)
 {
 	const UInputMappingContext* IMC = Body ? Body->GetInputMappingContext() : nullptr;
 	if (!IMC)
@@ -302,7 +302,7 @@ void UShooterHUDWidget::HandleObjectiveCompleted()
 		UGameplayStatics::PlaySound2D(this, HitSoundKill, 1.f, 1.f, 0.f, nullptr, nullptr, true);
 }
 
-void UShooterHUDWidget::UpdateObjectives(const ATPSPlayer* Body)
+void UShooterHUDWidget::UpdateObjectives(const APlayerCharacter* Body)
 {
 	// 시작 안내: 0.5초에 걸쳐 나타나 머물다 마지막 0.8초에 사라진다
 	if (StartBannerTime < 0.f)

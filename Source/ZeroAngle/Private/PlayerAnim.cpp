@@ -7,7 +7,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "PlayerMoveComponent.h"
 #include "PlayerWeaponComponent.h"
-#include "TPSPlayer.h"
+#include "PlayerCharacter.h"
 #include "Weapon.h"
 #include "WeaponData.h"
 #include "Chooser.h"
@@ -554,7 +554,7 @@ static TAutoConsoleVariable<float> CVarAimDepthSmooth(
 
 void UPlayerAnim::UpdateAimSpine(float DeltaSeconds)
 {
-	const ATPSPlayer* Player = Cast<ATPSPlayer>(Character);
+	const AShooterCharacter* Player = Cast<AShooterCharacter>(Character);
 	const UPlayerWeaponComponent* WeaponComp = Player ? Player->GetWeaponComp() : nullptr;
 	const AWeapon* Weapon = WeaponComp ? WeaponComp->GetCurrentWeapon() : nullptr;
 	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
@@ -1227,9 +1227,9 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	if (!bIsAiming)
 		AimStopElapsed = 100.0f;
 	// 지향 사격 자세: 몸은 견착과 같이 돌기 스텝으로 돌되 스텝을 더 빠르게 재생한다(za.HipAimTurnRate). 첫 발은 총열이 맞을 때 나간다.
-	const UPlayerWeaponComponent* AimWeaponComp = Cast<ATPSPlayer>(Character) ? Cast<ATPSPlayer>(Character)->GetWeaponComp() : nullptr;
+	const UPlayerWeaponComponent* AimWeaponComp = Cast<AShooterCharacter>(Character) ? Cast<AShooterCharacter>(Character)->GetWeaponComp() : nullptr;
 	bHipAimAligning = bIsAiming && AimWeaponComp && AimWeaponComp->IsHipAiming();
-	if (const ATPSPlayer* Player = Cast<ATPSPlayer>(Character))
+	if (const AShooterCharacter* Player = Cast<AShooterCharacter>(Character))
 	{
 		const UPlayerWeaponComponent* WeaponComp = Player->GetWeaponComp();
 		const AWeapon* Weapon = WeaponComp ? WeaponComp->GetCurrentWeapon() : nullptr;
@@ -1343,7 +1343,7 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	bCoverTransitioning = false;
 	ECoverSide CoverMoveSide = CoverFacing;	// 엄폐 이동 클립 방향: 실제 이동 방향(벽 기준). 거의 멈춰 있으면 CoverFacing
 	float CoverAlongSpeed = 0.0f;			// 벽을 따라 실제로 움직이는 속도(cm/s)
-	if (const ATPSPlayer* CoverPlayer = Cast<ATPSPlayer>(Character))
+	if (const AShooterCharacter* CoverPlayer = Cast<AShooterCharacter>(Character))
 	{
 		if (const UPlayerCoverComponent* Cover = CoverPlayer->GetCoverComp())
 		{
@@ -1372,7 +1372,7 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	ReloadAdditiveWeight = 0.0f;
 	if (bInCover)
 	{
-		const ATPSPlayer* ReloadPlayer = Cast<ATPSPlayer>(Character);
+		const AShooterCharacter* ReloadPlayer = Cast<AShooterCharacter>(Character);
 		const UPlayerWeaponComponent* ReloadWeapons = ReloadPlayer ? ReloadPlayer->GetWeaponComp() : nullptr;
 		const AWeapon* ReloadWeapon = ReloadWeapons ? ReloadWeapons->GetCurrentWeapon() : nullptr;
 		const UWeaponData* ReloadData = ReloadWeapon ? ReloadWeapon->GetData() : nullptr;
@@ -1646,7 +1646,7 @@ static bool IsCoverTransitionMontage(const UAnimMontage* Montage)
 
 void UPlayerAnim::UpdateReadyPose(float DeltaSeconds)
 {
-	const ATPSPlayer* Player = Cast<ATPSPlayer>(Character);
+	const AShooterCharacter* Player = Cast<AShooterCharacter>(Character);
 	const UPlayerWeaponComponent* WeaponComp = Player ? Player->GetWeaponComp() : nullptr;
 	const AWeapon* Weapon = WeaponComp ? WeaponComp->GetCurrentWeapon() : nullptr;
 	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
@@ -1850,11 +1850,12 @@ static TAutoConsoleVariable<float> CVarADSLockBlendTime(TEXT("za.ADSLockBlendTim
 
 void UPlayerAnim::UpdateADSLock(float DeltaSeconds)
 {
-	const ATPSPlayer* Player = Cast<ATPSPlayer>(Character);
+	const AShooterCharacter* Player = Cast<AShooterCharacter>(Character);
 	const UPlayerWeaponComponent* WeaponComp = Player ? Player->GetWeaponComp() : nullptr;
 	const AWeapon* Weapon = WeaponComp ? WeaponComp->GetCurrentWeapon() : nullptr;
 	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
-	const UCameraComponent* Camera = Player ? Player->GetCamera() : nullptr;
+	const APlayerCharacter* CameraOwner = Cast<APlayerCharacter>(Character);
+	const UCameraComponent* Camera = CameraOwner ? CameraOwner->GetCamera() : nullptr;
 	const int32 HandIndex = Mesh ? Mesh->GetBoneIndex(TEXT("hand_r")) : INDEX_NONE;
 	// 장전·무기 교체는 손이 따로 움직여야 하므로 풀어 둔다
 	const bool bWant = CVarADSLock.GetValueOnGameThread() != 0 && Weapon && Camera && HandIndex != INDEX_NONE

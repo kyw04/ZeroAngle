@@ -34,5 +34,5 @@ void UPlayerBaseComponent::InitializeComponent()
 {
 	Super::InitializeComponent();
 	
-	Me = Cast<ATPSPlayer>(GetOwner());
+	Me = Cast<AShooterCharacter>(GetOwner());
 }

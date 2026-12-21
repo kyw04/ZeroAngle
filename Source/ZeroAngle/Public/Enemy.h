@@ -4,13 +4,12 @@
 
 #include "CoreMinimal.h"
 #include "EnemyFSM.h"
-#include "TPSPlayer.h"
+#include "ShooterCharacter.h"
 #include "Enemy.generated.h"
 
 class UEnemyNavigatorComponent;
 class UEnemyPerceptionComponent;
 class UEnemyAwarenessComponent;
-class UHealthComponent;
 class UEnemyStaggerComponent;
 class UEnemyWeaponComponent;
 class UEnemyCombatPositionComponent;
@@ -18,9 +17,9 @@ class UPatrolRouteComponent;
 class UShooterAIDriver;
 
 /** 조립만 담당: 컴포넌트 생성 + 데미지 입력을 체력/저지력으로 전달.
- *  몸(이동·엄폐·무기·애니메이션)은 플레이어와 같은 ATPSPlayer를 쓰고, AI 컴포넌트가 그 몸을 조종한다. */
+ *  몸(이동·엄폐·무기·애니메이션·체력)은 플레이어와 같은 공용 몸 AShooterCharacter를 쓰고, AI 컴포넌트가 그 몸을 조종한다. */
 UCLASS()
-class ZEROANGLE_API AEnemy : public ATPSPlayer
+class ZEROANGLE_API AEnemy : public AShooterCharacter
 {
 	GENERATED_BODY()
 
@@ -71,8 +70,6 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
 	TObjectPtr<UPatrolRouteComponent> PatrolRoute;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
-	TObjectPtr<UHealthComponent> Health;
 
 	// 머리 판정 (EnemyDummy와 같음): 컴포넌트 태그 "Head"로 무기 쪽이 헤드샷 배율을 적용한다. 몸은 메시의 부위별 피직스 바디가 받는다
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat")

@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "TPSPlayer.h"
+#include "ShooterCharacter.h"
 #include "Components/ActorComponent.h"
 #include "PlayerBaseComponent.generated.h"
 
@@ -26,7 +26,7 @@ public:
 	                           FActorComponentTickFunction* ThisTickFunction) override;
 	
 	UPROPERTY()
-	class ATPSPlayer* Me;
+	class AShooterCharacter* Me;
 
 	virtual void InitializeComponent() override;
 	virtual void SetupPlayerInputBinding(class UEnhancedInputComponent* PlayerInputComponent) {};

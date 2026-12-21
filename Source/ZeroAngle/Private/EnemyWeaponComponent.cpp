@@ -5,7 +5,7 @@
 #include "EnemyAwarenessComponent.h"
 #include "PlayerCoverComponent.h"
 #include "ShooterAIMath.h"
-#include "TPSPlayer.h"
+#include "ShooterCharacter.h"
 #include "CombatTarget.h"
 #include "HitscanLibrary.h"
 #include "PlayerWeaponComponent.h"
@@ -177,7 +177,7 @@ void UEnemyWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	// 노출 시간: 목표가 엄폐 밖에서 보이는 동안 쌓고, ReacquireGrace 넘게 못 보면 0으로
 	{
 		const bool bSee = OwnerEnemy && OwnerEnemy->Awareness && OwnerEnemy->Awareness->CanSeeTarget();
-		const ATPSPlayer* TargetBody = Cast<ATPSPlayer>(Target.Get());
+		const AShooterCharacter* TargetBody = Cast<AShooterCharacter>(Target.Get());
 		const bool bTargetInCover = TargetBody && TargetBody->GetCoverComp() && TargetBody->GetCoverComp()->IsInCover();
 		if (bSee)
 		{

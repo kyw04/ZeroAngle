@@ -25,7 +25,7 @@ DECLARE_MULTICAST_DELEGATE_TwoParams(FOnCoverPhaseChanged, ECoverPhase /*Old*/, 
 
 /**
  * 상태 전환 + 컴포넌트 연결 (중재자).
- * 구체 클래스(AEnemy, ATPSPlayer)를 모르고 같은 액터의 컴포넌트만 찾아 씀 (DIP)
+ * 구체 클래스(AEnemy, AShooterCharacter)를 모르고 같은 액터의 컴포넌트만 찾아 씀 (DIP)
  */
 UCLASS(ClassGroup=(AI), meta=(BlueprintSpawnableComponent))
 class ZEROANGLE_API UEnemyFSM : public UActorComponent

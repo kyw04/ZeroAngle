@@ -1,7 +1,7 @@
 #include "PlayerCoverComponent.h"
 
 #include "CoverMath.h"
-#include "TPSPlayer.h"
+#include "ShooterCharacter.h"
 #include "PlayerMoveComponent.h"
 #include "PlayerWeaponComponent.h"
 #include "PlayerAnim.h"

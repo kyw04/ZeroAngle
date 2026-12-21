@@ -51,13 +51,9 @@ static FAutoConsoleVariableRef CVarEnemyAnimLOD(
 	TEXT("1: 먼 적은 애니메이션 갱신 프레임을 건너뛰고 화면 밖이면 뼈 계산을 안 하며 LOD가 높으면 후처리를 건너뜀. 0: 매 프레임 전부"),
 	FConsoleVariableDelegate::CreateStatic(&OnEnemyAnimLODChanged));
 
-// 적은 카메라를 쓰지 않는다 (조준 시점은 GetAimView의 머리 위치): 카메라 붐·카메라·조준 카메라 연출을 만들지 않는다
+// 적은 카메라가 없는 공용 몸이다 (조준 시점은 GetAimView의 머리 위치)
 AEnemy::AEnemy(const FObjectInitializer& ObjectInitializer)
-	: Super(ObjectInitializer
-		.DoNotCreateDefaultSubobject(TEXT("SpringArm"))
-		.DoNotCreateDefaultSubobject(TEXT("Camera"))
-		.DoNotCreateDefaultSubobject(TEXT("AimCameraComp"))
-		.DoNotCreateDefaultSubobject(TEXT("PlayerHealth")))	// 적 체력은 공용 UHealthComponent("Health")가 맡는다
+	: Super(ObjectInitializer)
 {
 	PrimaryActorTick.bCanEverTick = false;
 
@@ -76,7 +72,6 @@ AEnemy::AEnemy(const FObjectInitializer& ObjectInitializer)
 	Awareness = CreateDefaultSubobject<UEnemyAwarenessComponent>(TEXT("Awareness"));
 	Navigator = CreateDefaultSubobject<UEnemyNavigatorComponent>(TEXT("Navigator"));
 	PatrolRoute = CreateDefaultSubobject<UPatrolRouteComponent>(TEXT("PatrolRoute"));
-	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
 	Stagger = CreateDefaultSubobject<UEnemyStaggerComponent>(TEXT("Stagger"));
 	Weapon = CreateDefaultSubobject<UEnemyWeaponComponent>(TEXT("Weapon"));
 	CombatPosition = CreateDefaultSubobject<UEnemyCombatPositionComponent>(TEXT("CombatPosition"));
@@ -162,12 +157,15 @@ float AEnemy::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent,
 	if (EnemyAI::IsEnemyAI(Attacker))
 		return 0.f;
 
+	// 체력은 공용 몸(Super)이 깎는다. 여기서는 그 결과로 디버그 글자와 저지력만 처리한다
+	const UHealthComponent* Health = GetHealthComp();
+	const bool bWasAlive = Health && !Health->IsDead();
+	const float HealthBefore = bWasAlive ? Health->GetHealth() : 0.f;
+
 	const float Actual = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
-	if (Actual <= 0.f || !Health || Health->IsDead())
+	if (Actual <= 0.f || !bWasAlive)
 		return Actual;
 
-	const float HealthBefore = Health->GetHealth();
-	Health->ApplyDamage(Actual, Attacker);
 	const float Applied = HealthBefore - Health->GetHealth();
 
 #if ENABLE_DRAW_DEBUG

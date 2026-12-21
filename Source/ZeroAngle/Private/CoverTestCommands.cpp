@@ -16,7 +16,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Camera/CameraComponent.h"
 #include "GameFramework/SpringArmComponent.h"
-#include "TPSPlayer.h"
+#include "PlayerCharacter.h"
 #include "PlayerMoveComponent.h"
 #include "PlayerWeaponComponent.h"
 #include "PlayerCoverComponent.h"
@@ -54,13 +54,13 @@ namespace
 		return nullptr;
 	}
 
-	float ShoulderOffsetOf(ATPSPlayer* P);
+	float ShoulderOffsetOf(APlayerCharacter* P);
 
 	struct FCoverPhase
 	{
 		float Duration = 0.f;
 		FVector2D Input = FVector2D::ZeroVector;	// 카메라 기준 (X 앞, Y 오른쪽)
-		TFunction<void(ATPSPlayer*)> OnStart;
+		TFunction<void(APlayerCharacter*)> OnStart;
 	};
 
 	struct FCoverRun
@@ -79,7 +79,7 @@ namespace
 	};
 
 	// 엄폐물 앞(-X쪽)에 플레이어를 세운다. OffsetY는 엄폐물 Y 중심에서의 거리, Gap은 앞면에서 캡슐 중심까지.
-	bool PlaceInFront(ATPSPlayer* Player, AActor* Cover, float OffsetY, float Gap, float OffsetYFromMin = -1.f)
+	bool PlaceInFront(APlayerCharacter* Player, AActor* Cover, float OffsetY, float Gap, float OffsetYFromMin = -1.f)
 	{
 		FVector Origin, Extent;
 		Cover->GetActorBounds(true, Origin, Extent);
@@ -96,7 +96,7 @@ namespace
 		return true;
 	}
 
-	void RunCoverPhases(ATPSPlayer* Player, TSharedRef<FCoverRun> Run, const TCHAR* LogTag, bool bAutoCover = true)
+	void RunCoverPhases(APlayerCharacter* Player, TSharedRef<FCoverRun> Run, const TCHAR* LogTag, bool bAutoCover = true)
 	{
 		UPlayerMoveComponent* Move = Player->GetMoveComp();
 		Move->bDebugDrive = true;
@@ -108,10 +108,10 @@ namespace
 		Run->LastPos = Player->GetActorLocation();
 		const FString Tag = LogTag;
 
-		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		TWeakObjectPtr<APlayerCharacter> WeakPlayer(Player);
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, Run, Tag](float Dt)
 		{
-			ATPSPlayer* P = WeakPlayer.Get();
+			APlayerCharacter* P = WeakPlayer.Get();
 			if (!P)
 				return false;
 			UPlayerMoveComponent* M = P->GetMoveComp();
@@ -176,20 +176,20 @@ namespace
 	}
 
 	// 스프링암 축이 카메라 오른쪽으로 얼마나 나가 있는지(cm). +면 오른쪽 어깨, -면 왼쪽 어깨.
-	float ShoulderOffsetOf(ATPSPlayer* P)
+	float ShoulderOffsetOf(APlayerCharacter* P)
 	{
 		const FVector CamRight = FRotationMatrix(FRotator(0.f, P->GetControlRotation().Yaw, 0.f)).GetUnitAxis(EAxis::Y);
 		return FVector::DotProduct(P->GetSpringArm()->GetComponentLocation() - P->GetActorLocation(), CamRight);
 	}
 
-	void LogAmmo(ATPSPlayer* P, const TCHAR* What)
+	void LogAmmo(APlayerCharacter* P, const TCHAR* What)
 	{
 		const AWeapon* W = P->GetWeaponComp() ? P->GetWeaponComp()->GetCurrentWeapon() : nullptr;
 		UE_LOG(LogTemp, Display, TEXT("[CoverPeek] %s 탄=%d 조준=%s 내밀기=%d InCover=%d"), What, W ? W->AmmoInMag : -1,
 			*UEnum::GetValueAsString(P->GetWeaponComp()->GetAimState()), P->GetCoverComp()->IsPeeking() ? 1 : 0, P->GetCoverComp()->IsInCover() ? 1 : 0);
 	}
 
-	void LookAtTarget(ATPSPlayer* P, FName TargetTag)
+	void LookAtTarget(APlayerCharacter* P, FName TargetTag)
 	{
 		AActor* Target = FindTagged(P->GetWorld(), TargetTag);
 		AController* PC = P->GetController();
@@ -211,7 +211,7 @@ namespace
 		{
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
-			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			APlayerCharacter* Player = PC ? Cast<APlayerCharacter>(PC->GetPawn()) : nullptr;
 			PlayerTestIsolation::Isolate(Player);	// 맵에 놓인 적이 쏘거나 길·카메라를 막지 않게
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			static const TCHAR* Tags[] = { TEXT("CoverTest_Low"), TEXT("CoverTest_High"), TEXT("CoverTest_Box"), TEXT("CoverTest_Step"), TEXT("CoverTest_Low") };
@@ -241,7 +241,7 @@ namespace
 					{ 0.5f, FVector2D(0, 0) },
 					{ 5.0f, FVector2D(0, -1) },	// 왼쪽 끝까지
 					{ 0.5f, FVector2D(0, 0) },
-					{ 1.0f, FVector2D(-1, 0), [](ATPSPlayer* P)	// 벽에서 떨어지기: S는 카메라 기준이므로 카메라를 벽(+X) 쪽으로 다시 맞춘다
+					{ 1.0f, FVector2D(-1, 0), [](APlayerCharacter* P)	// 벽에서 떨어지기: S는 카메라 기준이므로 카메라를 벽(+X) 쪽으로 다시 맞춘다
 						{ if (AController* C = P->GetController()) C->SetControlRotation(FRotator::ZeroRotator); } },
 					{ 0.5f, FVector2D(0, 0) },
 				};
@@ -285,7 +285,7 @@ namespace
 		{
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
-			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			APlayerCharacter* Player = PC ? Cast<APlayerCharacter>(PC->GetPawn()) : nullptr;
 			PlayerTestIsolation::Isolate(Player);	// 맵에 놓인 적이 쏘거나 길·카메라를 막지 않게
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			if (!Player || Case < 0 || Case > 3)
@@ -308,7 +308,7 @@ namespace
 			TSharedRef<FCoverRun> Run = MakeShared<FCoverRun>();
 			Run->Tag = FString::Printf(TEXT("peek %d"), Case);
 			Run->Phases.Add({ 1.2f, FVector2D(1, 0) });
-			Run->Phases.Add({ 0.4f, FVector2D(0, 0), [](ATPSPlayer* P)
+			Run->Phases.Add({ 0.4f, FVector2D(0, 0), [](APlayerCharacter* P)
 			{
 				LogAmmo(P, TEXT("숨은 채 좌클릭 전"));
 				P->GetWeaponComp()->StartFire();
@@ -320,24 +320,24 @@ namespace
 			if (Case == 3)
 			{
 				// 우클릭 탭(정조준)으로 내민 뒤 벽에서 떨어진다: 엄폐는 풀리고 정조준은 유지, 내밀기 자리로 되돌아가지 않아야 한다
-				Run->Phases.Add({ 0.1f, FVector2D(0, 0), [TargetTag](ATPSPlayer* P)
+				Run->Phases.Add({ 0.1f, FVector2D(0, 0), [TargetTag](APlayerCharacter* P)
 				{
 					LookAtTarget(P, TargetTag);
 					P->GetWeaponComp()->PressAim();
 				} });
-				Run->Phases.Add({ 0.6f, FVector2D(0, 0), [](ATPSPlayer* P)
+				Run->Phases.Add({ 0.6f, FVector2D(0, 0), [](APlayerCharacter* P)
 				{
 					P->GetWeaponComp()->ReleaseAim();
 					LogAmmo(P, TEXT("탭 뒤"));
 				} });
-				Run->Phases.Add({ 1.0f, FVector2D(-1, 0), [](ATPSPlayer* P)
+				Run->Phases.Add({ 1.0f, FVector2D(-1, 0), [](APlayerCharacter* P)
 				{
 					if (AController* C = P->GetController())
 						C->SetControlRotation(FRotator::ZeroRotator);	// S는 카메라 기준: 카메라를 벽 쪽으로
 					LogAmmo(P, TEXT("떨어지기 시작"));
 				} });
-				Run->Phases.Add({ 0.3f, FVector2D(0, 0), [](ATPSPlayer* P) { LogAmmo(P, TEXT("떨어진 뒤")); } });
-				Run->Phases.Add({ 0.1f, FVector2D(0, 0), [](ATPSPlayer* P)
+				Run->Phases.Add({ 0.3f, FVector2D(0, 0), [](APlayerCharacter* P) { LogAmmo(P, TEXT("떨어진 뒤")); } });
+				Run->Phases.Add({ 0.1f, FVector2D(0, 0), [](APlayerCharacter* P)
 				{
 					LogAmmo(P, TEXT("끝"));
 					P->GetWeaponComp()->SetAimState(EAimState::None);
@@ -345,13 +345,13 @@ namespace
 				RunCoverPhases(Player, Run, TEXT("CoverPeek"));
 				return;
 			}
-			Run->Phases.Add({ 0.6f, FVector2D(0, 0), [TargetTag](ATPSPlayer* P)
+			Run->Phases.Add({ 0.6f, FVector2D(0, 0), [TargetTag](APlayerCharacter* P)
 			{
 				LookAtTarget(P, TargetTag);
 				P->GetWeaponComp()->PressAim();
 				LogAmmo(P, TEXT("우클릭 누름"));
 			} });
-			Run->Phases.Add({ 0.4f, FVector2D(0, 0), [TargetTag](ATPSPlayer* P)
+			Run->Phases.Add({ 0.4f, FVector2D(0, 0), [TargetTag](APlayerCharacter* P)
 			{
 				LookAtTarget(P, TargetTag);
 				LogAmmo(P, TEXT("발사 전"));
@@ -359,12 +359,12 @@ namespace
 				P->GetWeaponComp()->StopFire();
 				LogAmmo(P, TEXT("발사 후 (맞은 액터는 [Shot] 로그)"));
 			} });
-			Run->Phases.Add({ 0.8f, FVector2D(0, 0), [](ATPSPlayer* P)
+			Run->Phases.Add({ 0.8f, FVector2D(0, 0), [](APlayerCharacter* P)
 			{
 				P->GetWeaponComp()->ReleaseAim();
 				LogAmmo(P, TEXT("우클릭 뗌"));
 			} });
-			Run->Phases.Add({ 0.1f, FVector2D(0, 0), [](ATPSPlayer* P)
+			Run->Phases.Add({ 0.1f, FVector2D(0, 0), [](APlayerCharacter* P)
 			{
 				LogAmmo(P, TEXT("끝"));
 			} });
@@ -398,7 +398,7 @@ namespace
 		{
 			World = CoverResolveWorld(World);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
-			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			APlayerCharacter* Player = PC ? Cast<APlayerCharacter>(PC->GetPawn()) : nullptr;
 			PlayerTestIsolation::Isolate(Player);	// 맵에 놓인 적이 쏘거나 길·카메라를 막지 않게
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			const float ViewYaw = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.f;
@@ -440,7 +440,7 @@ namespace
 				Run->Phases.Add({ 1.2f, FVector2D(1, 0) });
 				Run->Phases.Add({ 0.3f, FVector2D::ZeroVector });
 				Run->Phases.Add({ 0.8f, FVector2D(0, Side) });
-				Run->Phases.Add({ 4.0f, FVector2D::ZeroVector, [](ATPSPlayer* P)
+				Run->Phases.Add({ 4.0f, FVector2D::ZeroVector, [](APlayerCharacter* P)
 				{
 					UE_LOG(LogTemp, Display, TEXT("[Ready] 멈춤 위치=%s Yaw=%.0f"), *P->GetActorLocation().ToString(), P->GetActorRotation().Yaw);
 				} });
@@ -451,7 +451,7 @@ namespace
 				if (AActor* Wall = FindTagged(World, TEXT("CoverTest_Low")))
 					PlaceInFront(Player, Wall, 0.f, 60.f);
 				Run->Phases.Add({ 0.75f, FVector2D(1, 0) });
-				Run->Phases.Add({ 3.0f, FVector2D::ZeroVector, [](ATPSPlayer* P)
+				Run->Phases.Add({ 3.0f, FVector2D::ZeroVector, [](APlayerCharacter* P)
 				{
 					if (AWeapon* W = P->GetWeaponComp()->GetCurrentWeapon())
 						W->AmmoInMag = FMath::Max(0, W->AmmoInMag - 1);
@@ -463,8 +463,8 @@ namespace
 				// 서 있다가 앉기 시작한 직후(다 앉기 전)에 장전
 				Move->bDebugCrouch = false;
 				Run->Phases.Add({ 0.8f, FVector2D::ZeroVector });
-				Run->Phases.Add({ 0.15f, FVector2D::ZeroVector, [](ATPSPlayer* P) { P->GetMoveComp()->bDebugCrouch = true; } });
-				Run->Phases.Add({ 3.0f, FVector2D::ZeroVector, [](ATPSPlayer* P)
+				Run->Phases.Add({ 0.15f, FVector2D::ZeroVector, [](APlayerCharacter* P) { P->GetMoveComp()->bDebugCrouch = true; } });
+				Run->Phases.Add({ 3.0f, FVector2D::ZeroVector, [](APlayerCharacter* P)
 				{
 					if (AWeapon* W = P->GetWeaponComp()->GetCurrentWeapon())
 						W->AmmoInMag = FMath::Max(0, W->AmmoInMag - 1);
@@ -472,7 +472,7 @@ namespace
 				} });
 			}
 			else
-			Run->Phases.Add({ 0.6f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f), [ViewYaw](ATPSPlayer* P)
+			Run->Phases.Add({ 0.6f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f), [ViewYaw](APlayerCharacter* P)
 			{
 				if (ViewYaw != 0.f)
 					if (AController* C = P->GetController())
@@ -481,25 +481,25 @@ namespace
 			if (Case < 8)
 			Run->Phases.Add({ 1.0f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f) });	// 하이 레디 측정
 			if (Case < 8)
-			Run->Phases.Add({ 0.8f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f), [Run](ATPSPlayer* P)
+			Run->Phases.Add({ 0.8f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f), [Run](APlayerCharacter* P)
 			{
 				Run->AimPressedAt = Run->Total;
 				P->GetWeaponComp()->PressAim();
 			} });
 			if (Case < 8)
-			Run->Phases.Add({ 0.8f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f), [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); } });
+			Run->Phases.Add({ 0.8f, FVector2D(Case == 1 ? 1.f : 0.f, 0.f), [](APlayerCharacter* P) { P->GetWeaponComp()->ReleaseAim(); } });
 			if (Case >= 5 && Case <= 7)
-				Run->Phases.Add({ 3.0f, FVector2D::ZeroVector, [](ATPSPlayer* P)
+				Run->Phases.Add({ 3.0f, FVector2D::ZeroVector, [](APlayerCharacter* P)
 				{
 					if (AWeapon* W = P->GetWeaponComp()->GetCurrentWeapon())
 						W->AmmoInMag = FMath::Max(0, W->AmmoInMag - 1);
 					P->GetWeaponComp()->Reload();
 				} });
 
-			TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+			TWeakObjectPtr<APlayerCharacter> WeakPlayer(Player);
 			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, Run](float Dt)
 			{
-				ATPSPlayer* P = WeakPlayer.Get();
+				APlayerCharacter* P = WeakPlayer.Get();
 				if (!P)
 					return false;
 				UPlayerMoveComponent* M = P->GetMoveComp();
@@ -634,7 +634,7 @@ namespace
 		{
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
-			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			APlayerCharacter* Player = PC ? Cast<APlayerCharacter>(PC->GetPawn()) : nullptr;
 			PlayerTestIsolation::Isolate(Player);	// 맵에 놓인 적이 쏘거나 길·카메라를 막지 않게
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			if (!Player || Case < 0 || Case > 25)
@@ -668,22 +668,22 @@ namespace
 				Wall->GetActorBounds(true, Origin, Extent);
 				PlaceInFront(Player, Wall, bHigh ? Extent.Y - 30.f : 0.f, 60.f);
 				Run->Phases = { { 0.8f, FVector2D(1, 0) }, { 2.0f, FVector2D(0, 0) },
-					{ 1.2f, FVector2D(0, 0), [AimYaw](ATPSPlayer* P) { if (AController* Ctl = P->GetController()) Ctl->SetControlRotation(FRotator(0.f, P->GetActorRotation().Yaw + 180.f + AimYaw, 0.f)); P->GetWeaponComp()->PressAim(); } },
-					{ 2.0f, FVector2D(0, 0), [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); } } };
+					{ 1.2f, FVector2D(0, 0), [AimYaw](APlayerCharacter* P) { if (AController* Ctl = P->GetController()) Ctl->SetControlRotation(FRotator(0.f, P->GetActorRotation().Yaw + 180.f + AimYaw, 0.f)); P->GetWeaponComp()->PressAim(); } },
+					{ 2.0f, FVector2D(0, 0), [](APlayerCharacter* P) { P->GetWeaponComp()->ReleaseAim(); } } };
 				// 돌아오는 도중 다시 조준: 돌기를 끊고 바로 조준해야 하고 엄폐가 풀리면 안 된다
 				if (Case == 19 || Case == 20)
 				{
 					Run->Phases[3].Duration = 0.15f;
-					Run->Phases.Add({ 1.0f, FVector2D(0, 0), [](ATPSPlayer* P) { P->GetWeaponComp()->PressAim(); } });
-					Run->Phases.Add({ 2.0f, FVector2D(0, 0), [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); } });
+					Run->Phases.Add({ 1.0f, FVector2D(0, 0), [](APlayerCharacter* P) { P->GetWeaponComp()->PressAim(); } });
+					Run->Phases.Add({ 2.0f, FVector2D(0, 0), [](APlayerCharacter* P) { P->GetWeaponComp()->ReleaseAim(); } });
 				}
 			}
 			else if (Case == 21 || Case == 22)
 			{
 				// 붙고 D로 걸어 오른쪽을 보게 한 뒤 A로 좌우 전환(0.94초). 전환 중 우클릭: 75% 전엔 기다렸다 조준, 뒤엔 바로 조준.
 				PlaceInFront(Player, Wall, 0.f, 60.f);
-				auto Press = [](ATPSPlayer* P) { P->GetWeaponComp()->PressAim(); };
-				auto Release = [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); };
+				auto Press = [](APlayerCharacter* P) { P->GetWeaponComp()->PressAim(); };
+				auto Release = [](APlayerCharacter* P) { P->GetWeaponComp()->ReleaseAim(); };
 				if (Case == 21)
 					Run->Phases = { { 0.8f, FVector2D(1, 0) }, { 2.2f, FVector2D(0, 0) }, { 0.5f, FVector2D(0, 1) }, { 0.6f, FVector2D(0, 0) },
 						{ 0.15f, FVector2D(0, -1) }, { 0.1f, FVector2D(0, 0) }, { 1.5f, FVector2D(0, 0), Press }, { 1.0f, FVector2D(0, 0), Release } };
@@ -699,7 +699,7 @@ namespace
 			else if (Case >= 12 && Case != 15)
 			{
 				// 탄을 줄여 두고 걷기 시작할 때 장전한다. [CoverAnim] 로그로 고른 클립을 본다.
-				auto StartReload = [](ATPSPlayer* P)
+				auto StartReload = [](APlayerCharacter* P)
 				{
 					if (UPlayerWeaponComponent* W = P->GetWeaponComp())
 					{
@@ -717,7 +717,7 @@ namespace
 				else
 				{
 					PlaceInFront(Player, Wall, 0.f, 300.f);
-					Run->Phases = { { 0.3f, FVector2D(0, 0) }, { 2.5f, FVector2D(0, 1), Case == 13 ? TFunction<void(ATPSPlayer*)>(StartReload) : nullptr }, { 0.5f, FVector2D(0, 0) } };
+					Run->Phases = { { 0.3f, FVector2D(0, 0) }, { 2.5f, FVector2D(0, 1), Case == 13 ? TFunction<void(APlayerCharacter*)>(StartReload) : nullptr }, { 0.5f, FVector2D(0, 0) } };
 				}
 			}
 			else if (Case >= 9)
@@ -762,7 +762,7 @@ namespace
 				// 붙고 기다렸다가 S로 떼기
 				PlaceInFront(Player, Wall, 0.f, 60.f);
 				Run->Phases = { { 0.8f, FVector2D(1, 0) }, { 2.2f, FVector2D(0, 0) },
-					{ 2.5f, FVector2D(-1, 0), [](ATPSPlayer* P) { if (AController* C = P->GetController()) C->SetControlRotation(FRotator::ZeroRotator); } },
+					{ 2.5f, FVector2D(-1, 0), [](APlayerCharacter* P) { if (AController* C = P->GetController()) C->SetControlRotation(FRotator::ZeroRotator); } },
 					{ 0.5f, FVector2D(0, 0) } };
 				if (Case == 5)
 				{
@@ -784,10 +784,10 @@ namespace
 				T->Duration += Ph.Duration;
 			RunCoverPhases(Player, Run, TEXT("Cover"));
 
-			TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+			TWeakObjectPtr<APlayerCharacter> WeakPlayer(Player);
 			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, T](float Dt)
 			{
-				ATPSPlayer* P = WeakPlayer.Get();
+				APlayerCharacter* P = WeakPlayer.Get();
 				if (!P)
 					return false;
 				UPlayerCoverComponent* C = P->GetCoverComp();
@@ -946,7 +946,7 @@ namespace
 		}));
 
 	// za.TestCoverKey: 엄폐 키(E) 동작. 자동 엄폐는 끈 채로 돌린다. 끝 로그 [CoverKey] case N 결과 ...
-	void PressCoverKey(ATPSPlayer* P)
+	void PressCoverKey(APlayerCharacter* P)
 	{
 		P->GetCoverComp()->HandleCoverKey();
 		UE_LOG(LogTemp, Display, TEXT("[CoverKey] E 누름 InCover=%d Approach=%d Trans=%s"), P->GetCoverComp()->IsInCover() ? 1 : 0,
@@ -960,7 +960,7 @@ namespace
 		{
 			UWorld* World = CoverResolveWorld(InWorld);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
-			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			APlayerCharacter* Player = PC ? Cast<APlayerCharacter>(PC->GetPawn()) : nullptr;
 			PlayerTestIsolation::Isolate(Player);
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			AActor* Wall = World ? FindTagged(World, TEXT("CoverTest_Low")) : nullptr;
@@ -973,10 +973,10 @@ namespace
 			Run->Tag = FString::Printf(TEXT("case %d"), Case);
 			const float Gap = Case == 2 ? 220.f : Case == 6 ? 300.f : 150.f;
 			PlaceInFront(Player, Wall, 0.f, Gap);
-			auto Press = [](ATPSPlayer* P) { PressCoverKey(P); };
+			auto Press = [](APlayerCharacter* P) { PressCoverKey(P); };
 			// 순간이동 직후엔 바닥에서 2cm 떠 있어 공중으로 판정되므로 E를 누르기 전에 잠깐 선다
 			Run->Phases.Add({ 0.3f, FVector2D::ZeroVector });
-			auto Result = [Case](ATPSPlayer* P)
+			auto Result = [Case](APlayerCharacter* P)
 			{
 				UPlayerCoverComponent* C = P->GetCoverComp();
 				UE_LOG(LogTemp, Display, TEXT("[CoverKey] case %d 결과 InCover=%d Approach=%d Trans=%s Pos=%s"), Case, C->IsInCover() ? 1 : 0,
@@ -996,10 +996,10 @@ namespace
 				break;
 			case 3:
 				Run->Phases.Append({ { 0.1f, FVector2D::ZeroVector, Press }, { 3.0f, FVector2D::ZeroVector },
-					{ 1.0f, FVector2D::ZeroVector, [](ATPSPlayer* P) { P->GetWeaponComp()->PressAim(); } },
+					{ 1.0f, FVector2D::ZeroVector, [](APlayerCharacter* P) { P->GetWeaponComp()->PressAim(); } },
 					{ 0.5f, FVector2D::ZeroVector, Press },
 					{ 0.05f, FVector2D::ZeroVector, Result },
-					{ 1.5f, FVector2D::ZeroVector, [](ATPSPlayer* P) { P->GetWeaponComp()->ReleaseAim(); } } });
+					{ 1.5f, FVector2D::ZeroVector, [](APlayerCharacter* P) { P->GetWeaponComp()->ReleaseAim(); } } });
 				break;
 			case 4:
 				Run->Phases.Append({ { 0.1f, FVector2D::ZeroVector, Press }, { 3.0f, FVector2D::ZeroVector },
@@ -1022,7 +1022,7 @@ namespace
 		{
 			World = CoverResolveWorld(World);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
-			ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+			APlayerCharacter* Player = PC ? Cast<APlayerCharacter>(PC->GetPawn()) : nullptr;
 			PlayerTestIsolation::Isolate(Player);	// 맵에 놓인 적이 쏘거나 길·카메라를 막지 않게
 			if (!Player)
 				return;

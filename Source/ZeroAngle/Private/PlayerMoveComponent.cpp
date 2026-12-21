@@ -5,7 +5,7 @@
 #include "ZeroAngleDebug.h"
 #include "PlayerWeaponComponent.h"
 #include "PlayerCoverComponent.h"
-#include "TPSPlayer.h"
+#include "ShooterCharacter.h"
 #include "EnhancedInputComponent.h"
 #include "LocomotionSettings.h"
 #include "Components/CapsuleComponent.h"

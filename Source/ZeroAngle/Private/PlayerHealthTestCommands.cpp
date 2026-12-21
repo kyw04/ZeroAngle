@@ -8,7 +8,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/DamageType.h"
-#include "TPSPlayer.h"
+#include "PlayerCharacter.h"
 #include "Enemy.h"
 #include "EnemyFSM.h"
 #include "EnemyWeaponComponent.h"
@@ -25,7 +25,7 @@
 namespace EnemyTest
 {
 	UWorld* ResolveWorld(UWorld* World);
-	ATPSPlayer* GetPlayer(UWorld* World);
+	APlayerCharacter* GetPlayer(UWorld* World);
 	void ClearSpawned(UWorld* World);
 	AEnemy* SpawnEnemy(UWorld* World, const FTransform& Where);
 	void After(float Delay, TFunction<void()> Fn);
@@ -35,16 +35,16 @@ namespace PlayerHealthTest
 {
 	using namespace EnemyTest;
 
-	void Hit(ATPSPlayer* P, float Amount, AController* Instigator, AActor* Causer)
+	void Hit(AShooterCharacter* P, float Amount, AController* Instigator, AActor* Causer)
 	{
 		FHitResult HitInfo;
 		HitInfo.Location = P->GetActorLocation();
 		UGameplayStatics::ApplyPointDamage(P, Amount, FVector::ForwardVector, HitInfo, Instigator, Causer, UDamageType::StaticClass());
 	}
 
-	void RunCase0(UWorld* World, ATPSPlayer* P)
+	void RunCase0(UWorld* World, APlayerCharacter* P)
 	{
-		UPlayerHealthComponent* H = P->GetHealthComp();
+		UPlayerHealthComponent* H = P->GetPlayerHealthComp();
 		TSharedRef<int32> Hits = MakeShared<int32>(0);
 		TSharedRef<int32> NoSource = MakeShared<int32>(0);
 		const FDelegateHandle Handle = P->OnBodyHit.AddLambda([Hits, NoSource](float, AActor* Source, FVector)
@@ -56,10 +56,10 @@ namespace PlayerHealthTest
 		for (int32 i = 0; i < 3; ++i)
 			Hit(P, 30.f, nullptr, nullptr);
 		const float After3 = H ? H->GetHealth() : -1.f;
-		TWeakObjectPtr<ATPSPlayer> WeakP(P);
+		TWeakObjectPtr<APlayerCharacter> WeakP(P);
 		After(9.f, [WeakP, Hits, NoSource, After3, Handle]()
 		{
-			ATPSPlayer* P2 = WeakP.Get();
+			APlayerCharacter* P2 = WeakP.Get();
 			if (!P2)
 				return;
 			P2->OnBodyHit.Remove(Handle);
@@ -68,7 +68,7 @@ namespace PlayerHealthTest
 		});
 	}
 
-	void RunCase1(UWorld* World, ATPSPlayer* P)
+	void RunCase1(UWorld* World, APlayerCharacter* P)
 	{
 		const FVector Fwd = P->GetActorForwardVector().GetSafeNormal2D();
 		AEnemy* E = SpawnEnemy(World, FTransform((-Fwd).Rotation(), P->GetActorLocation() + Fwd * 600.f));
@@ -77,7 +77,7 @@ namespace PlayerHealthTest
 			UE_LOG(LogTemp, Warning, TEXT("[PlayerHealth] 적을 못 띄움"));
 			return;
 		}
-		TWeakObjectPtr<ATPSPlayer> WeakP(P);
+		TWeakObjectPtr<APlayerCharacter> WeakP(P);
 		TWeakObjectPtr<AEnemy> WeakE(E);
 		// 교전에 들어가게 플레이어가 먼저 1 피해를 준다
 		After(0.3f, [WeakP, WeakE]()
@@ -87,12 +87,12 @@ namespace PlayerHealthTest
 		});
 		After(1.5f, [WeakP, WeakE]()
 		{
-			ATPSPlayer* P2 = WeakP.Get();
+			APlayerCharacter* P2 = WeakP.Get();
 			AEnemy* E2 = WeakE.Get();
 			if (!P2 || !E2)
 				return;
 			TSharedRef<int32> Deaths = MakeShared<int32>(0);
-			P2->OnBodyDied.AddLambda([Deaths](ATPSPlayer*) { ++*Deaths; });
+			P2->OnBodyDied.AddLambda([Deaths](AShooterCharacter*) { ++*Deaths; });
 			// 같은 프레임에 3발: 죽음 처리는 한 번만
 			Hit(P2, 100.f, E2->GetController(), E2);
 			Hit(P2, 100.f, E2->GetController(), E2);
@@ -101,7 +101,7 @@ namespace PlayerHealthTest
 			const FString State = UEnum::GetValueAsString(E2->FSM->GetStateId());
 			After(2.f, [WeakP, WeakE, Deaths, ShotsAtDeath, State]()
 			{
-				ATPSPlayer* P3 = WeakP.Get();
+				APlayerCharacter* P3 = WeakP.Get();
 				AEnemy* E3 = WeakE.Get();
 				if (!P3 || !E3)
 					return;
@@ -114,7 +114,7 @@ namespace PlayerHealthTest
 		});
 	}
 
-	void RunCase2(UWorld* World, ATPSPlayer* P)
+	void RunCase2(UWorld* World, APlayerCharacter* P)
 	{
 		Hit(P, 100.f, nullptr, nullptr);
 		TWeakObjectPtr<UWorld> WeakWorld(World);
@@ -152,7 +152,7 @@ namespace PlayerHealthTest
 	}
 
 	// HUD 알림 화면 확인: 카메라 오른쪽 6m 적이 쏜 것으로 30 피해. 이후 적 탄은 막는다(화면이 바뀌지 않게).
-	void RunCase4(UWorld* World, ATPSPlayer* P)
+	void RunCase4(UWorld* World, APlayerCharacter* P)
 	{
 		const FVector Right = FRotator(0.f, P->GetControlRotation().Yaw, 0.f).RotateVector(FVector::RightVector);
 		AEnemy* E = SpawnEnemy(World, FTransform((-Right).Rotation(), P->GetActorLocation() + Right * 600.f));
@@ -178,7 +178,7 @@ namespace PlayerHealthTest
 	}
 
 	// 낮은 체력 화면: 쏜 쪽 없이 80 피해 → 체력 20, 방향 표시 없음. 2초 뒤(꼬리 끝, 번쩍임 끝) 한 장.
-	void RunCase5(UWorld* World, ATPSPlayer* P)
+	void RunCase5(UWorld* World, APlayerCharacter* P)
 	{
 		Hit(P, 80.f, nullptr, nullptr);
 		P->SetCanBeDamaged(false);
@@ -194,7 +194,7 @@ namespace PlayerHealthTest
 	// 래그돌 튐 측정: 몸의 모든 뼈 중 가장 빠른 속도, 골반이 처음보다 가장 높이 뜬 높이, 3초 뒤 골반 수평 이동
 	struct FRagdollProbe
 	{
-		TWeakObjectPtr<ATPSPlayer> Body;
+		TWeakObjectPtr<AShooterCharacter> Body;
 		FString Label;
 		FVector PelvisStart = FVector::ZeroVector;
 		float MaxSpeed = 0.f;
@@ -205,7 +205,7 @@ namespace PlayerHealthTest
 		float Time = 0.f;
 	};
 
-	void ProbeRagdoll(ATPSPlayer* Body, const FString& Label)
+	void ProbeRagdoll(AShooterCharacter* Body, const FString& Label)
 	{
 		TSharedRef<FRagdollProbe> R = MakeShared<FRagdollProbe>();
 		R->Body = Body;
@@ -216,7 +216,7 @@ namespace PlayerHealthTest
 			R->PelvisStart.X, R->PelvisStart.Y, R->PelvisStart.Z, Body->GetMesh()->Bodies.Num());
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([R](float Dt)
 		{
-			ATPSPlayer* B = R->Body.Get();
+			AShooterCharacter* B = R->Body.Get();
 			if (!B)
 				return false;
 			R->Time += Dt;
@@ -245,21 +245,21 @@ namespace PlayerHealthTest
 	}
 
 	// 적은 앞 6m에서 플레이어가 쏜 것으로 몸통에 큰 피해, 플레이어는 쏜 쪽 없이 큰 피해로 동시에 쓰러뜨려 잰다
-	void RunCase6(UWorld* World, ATPSPlayer* P)
+	void RunCase6(UWorld* World, APlayerCharacter* P)
 	{
 		const FVector Fwd = P->GetActorForwardVector().GetSafeNormal2D();
 		AEnemy* E = SpawnEnemy(World, FTransform((-Fwd).Rotation(), P->GetActorLocation() + Fwd * 600.f));
-		TWeakObjectPtr<ATPSPlayer> WeakP(P);
+		TWeakObjectPtr<APlayerCharacter> WeakP(P);
 		TWeakObjectPtr<AEnemy> WeakE(E);
 		After(1.0f, [WeakP, WeakE]()
 		{
 			if (AEnemy* E2 = WeakE.Get())
 			{
 				ProbeRagdoll(E2, TEXT("적"));
-				if (ATPSPlayer* P2 = WeakP.Get())
+				if (APlayerCharacter* P2 = WeakP.Get())
 					Hit(E2, 1000.f, P2->GetController(), P2);
 			}
-			if (ATPSPlayer* P2 = WeakP.Get())
+			if (APlayerCharacter* P2 = WeakP.Get())
 			{
 				ProbeRagdoll(P2, TEXT("플레이어"));
 				Hit(P2, 1000.f, nullptr, nullptr);
@@ -267,25 +267,25 @@ namespace PlayerHealthTest
 		});
 	}
 
-	void RunCase3(UWorld* World, ATPSPlayer* P)
+	void RunCase3(UWorld* World, APlayerCharacter* P)
 	{
 		const FVector Fwd = P->GetActorForwardVector().GetSafeNormal2D();
 		AEnemy* E = SpawnEnemy(World, FTransform((-Fwd).Rotation(), P->GetActorLocation() + Fwd * 600.f));
 		if (!E)
 			return;
-		TWeakObjectPtr<ATPSPlayer> WeakP(P);
+		TWeakObjectPtr<APlayerCharacter> WeakP(P);
 		TWeakObjectPtr<AEnemy> WeakE(E);
 		After(0.3f, [WeakP, WeakE]()
 		{
-			ATPSPlayer* P2 = WeakP.Get();
+			APlayerCharacter* P2 = WeakP.Get();
 			AEnemy* E2 = WeakE.Get();
 			if (!P2 || !E2)
 				return;
-			const float Before = E2->Health->GetHealth();
+			const float Before = E2->GetHealthComp()->GetHealth();
 			FHitResult HitInfo;
 			HitInfo.Location = E2->GetActorLocation();
 			UGameplayStatics::ApplyPointDamage(E2, 10.f, FVector::ForwardVector, HitInfo, P2->GetController(), P2, UDamageType::StaticClass());
-			const float After = E2->Health->GetHealth();
+			const float After = E2->GetHealthComp()->GetHealth();
 			UE_LOG(LogTemp, Display, TEXT("[PlayerHealth] 끝 case 3: PlayerHealth부품=%d 적체력 감소=%.0f"),
 				E2->FindComponentByClass<UPlayerHealthComponent>() ? 1 : 0, Before - After);
 		});
@@ -297,7 +297,7 @@ namespace PlayerHealthTest
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = ResolveWorld(InWorld);
-			ATPSPlayer* P = GetPlayer(World);
+			APlayerCharacter* P = GetPlayer(World);
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			if (!P)
 			{

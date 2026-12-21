@@ -59,6 +59,8 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	// 이 부품은 플레이어 전용: 카메라·스프링암은 APlayerCharacter에 있다
+	class APlayerCharacter* PlayerOwner() const;
 	void ApplyHeadVisibility(bool bHideHead);
 	// 머리를 숨기면 그림자에서도 머리가 빠진다. 정조준 중엔 화면엔 안 그리고 그림자만 그리는 몸을 따로 두고
 	// 본체 자세를 매 프레임 옮겨 받는다 (본체 그림자는 끈다).

@@ -12,7 +12,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Camera/CameraComponent.h"
-#include "TPSPlayer.h"
+#include "PlayerCharacter.h"
 #include "PlayerWeaponComponent.h"
 #include "PlayerAnim.h"
 #include "Weapon.h"
@@ -50,7 +50,7 @@ namespace
 	{
 		UWorld* World = FindGameWorld();
 		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
-		ATPSPlayer* Player = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+		APlayerCharacter* Player = PC ? Cast<APlayerCharacter>(PC->GetPawn()) : nullptr;
 		if (!Player || !Player->GetWeaponComp())
 			return;
 		PlayerTestIsolation::Isolate(Player);
@@ -69,7 +69,7 @@ namespace
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPC, St, Pitch, Move, Duration, bShot](float Dt)
 		{
 			APlayerController* C = WeakPC.Get();
-			ATPSPlayer* P = C ? Cast<ATPSPlayer>(C->GetPawn()) : nullptr;
+			APlayerCharacter* P = C ? Cast<APlayerCharacter>(C->GetPawn()) : nullptr;
 			const UPlayerAnim* Anim = P && P->GetMesh() ? Cast<UPlayerAnim>(P->GetMesh()->GetAnimInstance()) : nullptr;
 			const AWeapon* Gun = P && P->GetWeaponComp() ? P->GetWeaponComp()->GetCurrentWeapon() : nullptr;
 			if (!Anim || !Gun || !P->GetCamera())

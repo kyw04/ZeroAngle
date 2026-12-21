@@ -4,7 +4,7 @@
 #include "UObject/Interface.h"
 #include "PlayerDeathHandler.generated.h"
 
-class ATPSPlayer;
+class APlayerCharacter;
 
 UINTERFACE(MinimalAPI, meta = (CannotImplementInterfaceInBlueprint))
 class UPlayerDeathHandler : public UInterface
@@ -19,5 +19,5 @@ class ZEROANGLE_API IPlayerDeathHandler
 	GENERATED_BODY()
 
 public:
-	virtual void HandlePlayerDeath(ATPSPlayer* Player) = 0;
+	virtual void HandlePlayerDeath(APlayerCharacter* Player) = 0;
 };

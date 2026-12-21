@@ -6,7 +6,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Weapon.h"
 #include "WeaponData.h"
-#include "TPSPlayer.h"
+#include "PlayerCharacter.h"
 #include "PlayerMoveComponent.h"
 #include "PlayerAnim.h"
 #include "Camera/CameraComponent.h"
@@ -857,7 +857,8 @@ void UPlayerWeaponComponent::PlayFireFeedback(AWeapon* Weapon, const UWeaponData
 void UPlayerWeaponComponent::TickShake(float DeltaTime)
 {
 	// 화면 흔들림은 플레이어 카메라에만
-	UCameraComponent* Camera = Me && Me->IsPlayerControlled() ? Me->GetCamera() : nullptr;
+	const APlayerCharacter* PlayerBody = Me && Me->IsPlayerControlled() ? Cast<APlayerCharacter>(Me) : nullptr;
+	UCameraComponent* Camera = PlayerBody ? PlayerBody->GetCamera() : nullptr;
 	if (!Camera)
 	{
 		return;

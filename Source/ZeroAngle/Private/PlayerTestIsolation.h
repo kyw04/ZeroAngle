@@ -5,11 +5,11 @@
 #include "CoreMinimal.h"
 #include "EngineUtils.h"
 #include "Enemy.h"
-#include "TPSPlayer.h"
+#include "PlayerCharacter.h"
 
 namespace PlayerTestIsolation
 {
-	inline void Isolate(ATPSPlayer* Player)
+	inline void Isolate(APlayerCharacter* Player)
 	{
 		if (!Player)
 			return;

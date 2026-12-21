@@ -1,6 +1,6 @@
 #include "AimCameraComponent.h"
 
-#include "TPSPlayer.h"
+#include "PlayerCharacter.h"
 #include "PlayerWeaponComponent.h"
 #include "PlayerCoverComponent.h"
 #include "CoverMath.h"
@@ -21,6 +21,11 @@ static TAutoConsoleVariable<float> CVarCameraPullSpeed(TEXT("za.CameraPullSpeed"
 static TAutoConsoleVariable<int32> CVarCameraPivotGuard(TEXT("za.CameraPivotGuard"), 1,
 	TEXT("1이면 어깨 오프셋이 벽 너머로 가지 않게 몸 중심에서 먼저 잰다 (벽 뚫림 방지). 0이면 끈다 (떨림 비교용)"));
 
+APlayerCharacter* UAimCameraComponent::PlayerOwner() const
+{
+	return Cast<APlayerCharacter>(Me);
+}
+
 UAimCameraComponent::UAimCameraComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
@@ -31,13 +36,13 @@ void UAimCameraComponent::BeginPlay()
 	Super::BeginPlay();
 
 	// 지향(기본) 값은 플레이어에 설정된 스프링암·카메라 값을 그대로 쓴다
-	if (Me && Me->GetSpringArm() && Me->GetCamera())
+	if (PlayerOwner() && PlayerOwner()->GetSpringArm() && PlayerOwner()->GetCamera())
 	{
-		HipArmLength = Me->GetSpringArm()->TargetArmLength;
+		HipArmLength = PlayerOwner()->GetSpringArm()->TargetArmLength;
 		DesiredArmLength = HipArmLength;
-		bArmCollision = Me->GetSpringArm()->bDoCollisionTest;
-		HipOffset = Me->GetSpringArm()->GetRelativeLocation();
-		HipFOV = Me->GetCamera()->FieldOfView;
+		bArmCollision = PlayerOwner()->GetSpringArm()->bDoCollisionTest;
+		HipOffset = PlayerOwner()->GetSpringArm()->GetRelativeLocation();
+		HipFOV = PlayerOwner()->GetCamera()->FieldOfView;
 		CurrentOffset = HipOffset;
 		bInitialized = true;
 		// 캡슐 회전이 정해진 뒤 카메라 축을 옮기고, 그 뒤에 애니메이션이 카메라 위치로 조준점을 잡는다
@@ -131,7 +136,7 @@ void UAimCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	ShoulderSign = FMath::Lerp(ShoulderSign, TargetSign, Alpha);
 	if (State != EAimState::ADS)
 		TargetOffset.Y *= ShoulderSign;
-	USpringArmComponent* Arm = Me->GetSpringArm();
+	USpringArmComponent* Arm = PlayerOwner()->GetSpringArm();
 	DesiredArmLength = FMath::Lerp(DesiredArmLength, TargetArm, Alpha);
 	Arm->TargetArmLength = DesiredArmLength;
 	// 축 오프셋은 카메라 Yaw 기준으로 둔다. 캡슐 기준이면 몸이 돌 때(지향 사격·이동 방향 전환) 축이 캡슐 둘레를 돌며
@@ -225,7 +230,7 @@ void UAimCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	{
 		ArmCollisionFrac = 1.f;
 	}
-	UCameraComponent* Camera = Me->GetCamera();
+	UCameraComponent* Camera = PlayerOwner()->GetCamera();
 	Camera->SetFieldOfView(FMath::Lerp(Camera->FieldOfView, TargetFOV, Alpha));
 
 	// 진단: 카메라가 한 프레임에 크게 튀면 무엇 때문인지 남긴다 (스프링암 충돌이면 막은 물체를 쓸어서 찾는다)

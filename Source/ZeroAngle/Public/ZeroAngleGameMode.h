@@ -24,7 +24,7 @@ public:
 	float GameOverDelay = 1.5f;
 
 	// IPlayerDeathHandler
-	virtual void HandlePlayerDeath(ATPSPlayer* Player) override;
+	virtual void HandlePlayerDeath(APlayerCharacter* Player) override;
 
 	// 지금 맵을 처음부터 다시 불러온다
 	void RestartLevel();

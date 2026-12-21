@@ -125,7 +125,7 @@ float UEnemyCoverFinderComponent::FindEdgeDistance(const FVector& Stand, const F
 
 const UPrimitiveComponent* UEnemyCoverFinderComponent::FindTargetCoverWall(const AActor* Target) const
 {
-	const ATPSPlayer* Body = Cast<ATPSPlayer>(Target);
+	const AShooterCharacter* Body = Cast<AShooterCharacter>(Target);
 	const UPlayerCoverComponent* TargetCover = Body ? Body->GetCoverComp() : nullptr;
 	if (!TargetCover || !TargetCover->IsInCover())
 		return nullptr;

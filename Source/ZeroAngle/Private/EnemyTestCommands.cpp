@@ -18,7 +18,7 @@
 #include "Animation/AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Enemy.h"
-#include "TPSPlayer.h"
+#include "PlayerCharacter.h"
 #include "PlayerWeaponComponent.h"
 #include "Weapon.h"
 #include "WeaponData.h"
@@ -62,10 +62,10 @@ namespace EnemyTest
 	}
 
 	// 적 테스트는 적의 행동을 보는 것이라 플레이어가 맞아 죽지 않게 한다 (플레이어 체력 테스트는 다시 켠다)
-	ATPSPlayer* GetPlayer(UWorld* World)
+	APlayerCharacter* GetPlayer(UWorld* World)
 	{
 		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
-		ATPSPlayer* P = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+		APlayerCharacter* P = PC ? Cast<APlayerCharacter>(PC->GetPawn()) : nullptr;
 		if (P)
 			P->SetCanBeDamaged(false);
 		return P;
@@ -118,7 +118,7 @@ namespace EnemyTest
 			return;
 		}
 		const UAnimInstance* Anim = Char->GetMesh() ? Char->GetMesh()->GetAnimInstance() : nullptr;
-		const ATPSPlayer* Body = Cast<ATPSPlayer>(Char);
+		const AShooterCharacter* Body = Cast<AShooterCharacter>(Char);
 		const UPlayerWeaponComponent* WC = Body ? Body->GetWeaponComp() : nullptr;
 		const AWeapon* Gun = WC ? WC->GetCurrentWeapon() : nullptr;
 		const UCameraComponent* Cam = Char->FindComponentByClass<UCameraComponent>();
@@ -227,7 +227,7 @@ namespace EnemyTest
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = ResolveWorld(InWorld);
-			ATPSPlayer* Player = GetPlayer(World);
+			AShooterCharacter* Player = GetPlayer(World);
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			if (!Player)
 			{
@@ -271,7 +271,7 @@ namespace EnemyTest
 				return;
 			}
 			TWeakObjectPtr<AEnemy> WeakE(Enemy);
-			TWeakObjectPtr<ATPSPlayer> WeakP(Player);
+			TWeakObjectPtr<AShooterCharacter> WeakP(Player);
 			TSharedRef<FDriveStats> S = MakeShared<FDriveStats>();
 			UE_LOG(LogTemp, Display, TEXT("[EnemyDrive] 시작 case %d 적=%s 위치=%s"), Case, *Enemy->GetName(), *Enemy->GetActorLocation().ToCompactString());
 
@@ -279,7 +279,7 @@ namespace EnemyTest
 			After(0.3f, [WeakE, WeakP, S, Case, Low, High]()
 			{
 				AEnemy* E = WeakE.Get();
-				ATPSPlayer* P = WeakP.Get();
+				AShooterCharacter* P = WeakP.Get();
 				if (!E || !P)
 					return;
 				IsolateDriver(E);
@@ -329,7 +329,7 @@ namespace EnemyTest
 					RunFrames(6.f, [WeakE, WeakP, S](float T)
 					{
 						AEnemy* E = WeakE.Get();
-						ATPSPlayer* P = WeakP.Get();
+						AShooterCharacter* P = WeakP.Get();
 						if (!E || !P) return false;
 						E->Driver->SetAimLocation(P->GetActorLocation() + FVector(0.f, 0.f, 40.f));
 						if (S->SettledAt < 0.f && E->Driver->IsAimSettled(3.f))
@@ -544,7 +544,7 @@ namespace EnemyTest
 	};
 
 	// 상태 머신까지 다 켠 적이 엄폐에서 숨었다 내밀어 쏘는지 본다
-	void RunCoverCombat(UWorld* World, ATPSPlayer* Player, int32 Case)
+	void RunCoverCombat(UWorld* World, AShooterCharacter* Player, int32 Case)
 	{
 		AActor* Low = FindTagged(World, TEXT("CoverTest_Low"));
 		AActor* High = FindTagged(World, TEXT("CoverTest_High"));
@@ -576,7 +576,7 @@ namespace EnemyTest
 		TSharedRef<FCoverCombatStats> S = MakeShared<FCoverCombatStats>();
 		S->Start = World->GetTimeSeconds();
 		TWeakObjectPtr<AEnemy> WeakE(Enemy);
-		TWeakObjectPtr<ATPSPlayer> WeakP(Player);
+		TWeakObjectPtr<AShooterCharacter> WeakP(Player);
 		Enemy->FSM->OnCoverPhaseChanged.AddLambda([S, WeakE](ECoverPhase Old, ECoverPhase New)
 		{
 			AEnemy* E = WeakE.Get();
@@ -613,7 +613,7 @@ namespace EnemyTest
 		RunFrames(Duration + 0.1f, [WeakE, WeakP, S, Case, Duration, O, X, PlayerAt, HideAt](float T)
 		{
 			AEnemy* E = WeakE.Get();
-			ATPSPlayer* P = WeakP.Get();
+			AShooterCharacter* P = WeakP.Get();
 			if (!E || !P)
 			{
 				UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 끝 교전 case %d: 적 사라짐 t=%.2f"), Case, T);
@@ -775,7 +775,7 @@ namespace EnemyTest
 	}
 
 	// case 10: 플레이어가 낮은 벽 뒤편(+X)에 엄폐로 붙은 뒤 반대편(-X) 6m에 적을 만든다 → 적이 같은 벽에 붙지 않아야 한다
-	void RunTargetWallCover(UWorld* World, ATPSPlayer* Player, bool bRule)
+	void RunTargetWallCover(UWorld* World, AShooterCharacter* Player, bool bRule)
 	{
 		AActor* Low = FindTagged(World, TEXT("CoverTest_Low"));
 		if (!Low)
@@ -798,11 +798,11 @@ namespace EnemyTest
 
 		struct FState { TWeakObjectPtr<AEnemy> Enemy; float SpawnAt = -1.f; FString Phases; };
 		TSharedRef<FState> S = MakeShared<FState>();
-		TWeakObjectPtr<ATPSPlayer> WeakP(Player);
+		TWeakObjectPtr<AShooterCharacter> WeakP(Player);
 		TWeakObjectPtr<UWorld> WeakW(World);
 		RunFrames(14.f, [S, WeakP, WeakW, O, X, bRule](float T)
 		{
-			ATPSPlayer* P = WeakP.Get();
+			AShooterCharacter* P = WeakP.Get();
 			UWorld* W = WeakW.Get();
 			if (!P || !W)
 				return false;
@@ -865,7 +865,7 @@ namespace EnemyTest
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = ResolveWorld(InWorld);
-			ATPSPlayer* Player = GetPlayer(World);
+			AShooterCharacter* Player = GetPlayer(World);
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			if (Player && Case == 10)
 			{
@@ -903,11 +903,11 @@ namespace EnemyTest
 			}
 			UE_LOG(LogTemp, Display, TEXT("[EnemyCover] 시작 case %d 벽=%s 앞면X=%.0f 뒷면X=%.0f 적=%s 목표=%s"), Case, *Wall->GetName(), O.X - X.X, O.X + X.X,
 				*EnemyAt.ToCompactString(), *PlayerAt.ToCompactString());
-			TWeakObjectPtr<ATPSPlayer> WeakP(Player);
+			TWeakObjectPtr<AShooterCharacter> WeakP(Player);
 			TWeakObjectPtr<AActor> WeakWall(Wall);
 			After(0.5f, [Enemies, WeakP, WeakWall, Case]()
 			{
-				ATPSPlayer* P = WeakP.Get();
+				AShooterCharacter* P = WeakP.Get();
 				if (!P)
 					return;
 				TArray<FEnemyCoverSpot> Spots;
@@ -942,7 +942,7 @@ namespace EnemyTest
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = ResolveWorld(InWorld);
-			ATPSPlayer* Player = GetPlayer(World);
+			AShooterCharacter* Player = GetPlayer(World);
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			if (!Player)
 			{
@@ -1012,13 +1012,13 @@ namespace EnemyTest
 			}
 			UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] 시작 case %d 적=%s 거리=%.0f"), Case, *Enemy->GetName(), FVector::Dist2D(Enemy->GetActorLocation(), Player->GetActorLocation()));
 			TWeakObjectPtr<AEnemy> WeakE(Enemy);
-			TWeakObjectPtr<ATPSPlayer> WeakP(Player);
+			TWeakObjectPtr<AShooterCharacter> WeakP(Player);
 			TSharedRef<FCombatStats> S = MakeShared<FCombatStats>();
 			const float Duration = Case == 2 ? 14.f : 15.f;
 			RunFrames(Duration + 0.1f, [WeakE, WeakP, S, Case, Duration](float T)
 			{
 				AEnemy* E = WeakE.Get();
-				ATPSPlayer* P = WeakP.Get();
+				AShooterCharacter* P = WeakP.Get();
 				if (!E || !P)
 				{
 					UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] 끝 case %d: 적 사라짐 t=%.2f"), Case, T);
@@ -1190,7 +1190,7 @@ namespace EnemyTest
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = ResolveWorld(InWorld);
-			ATPSPlayer* Player = GetPlayer(World);
+			AShooterCharacter* Player = GetPlayer(World);
 			const int32 N = Args.Num() > 0 ? FMath::Max(0, FCString::Atoi(*Args[0])) : 12;
 			if (!Player)
 			{
@@ -1219,12 +1219,12 @@ namespace EnemyTest
 					Enemies.Add(E);
 			}
 			UE_LOG(LogTemp, Display, TEXT("[EnemyPerf] 시작 N=%d 띄움=%d za.EnemyAnimLOD=%d"), N, Enemies.Num(), LODVar ? LODVar->GetInt() : -1);
-			TWeakObjectPtr<ATPSPlayer> WeakP(Player);
+			TWeakObjectPtr<AShooterCharacter> WeakP(Player);
 			TSharedRef<FPerfStats> S = MakeShared<FPerfStats>();
 			const float Warmup = 3.f, Measure = 10.f;
 			RunFrames(Warmup + Measure + 0.1f, [Enemies, WeakP, S, N, Warmup, Measure](float T)
 			{
-				ATPSPlayer* P = WeakP.Get();
+				AShooterCharacter* P = WeakP.Get();
 				if (!P)
 					return false;
 				// 모두 교전으로 (맞은 적은 쏜 쪽을 목표로 잡는다)
@@ -1299,7 +1299,7 @@ namespace EnemyTest
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* InWorld)
 		{
 			UWorld* World = ResolveWorld(InWorld);
-			ATPSPlayer* Player = GetPlayer(World);
+			AShooterCharacter* Player = GetPlayer(World);
 			const int32 Case = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
 			if (!Player)
 			{

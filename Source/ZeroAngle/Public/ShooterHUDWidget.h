@@ -7,7 +7,7 @@
 #include "ShooterHUDWidget.generated.h"
 
 class UPlayerWeaponComponent;
-class ATPSPlayer;
+class APlayerCharacter;
 class UCameraComponent;
 class UImage;
 class UTextBlock;
@@ -25,7 +25,7 @@ public:
 	void Init(UPlayerWeaponComponent* InWeaponComp, UCameraComponent* InCamera);
 
 	// 플레이어 몸의 맞음 알림에 연결한다 (Init 다음에 호출). 번쩍임과 맞은 방향 표시를 띄운다.
-	void BindBody(ATPSPlayer* Body);
+	void BindBody(APlayerCharacter* Body);
 
 	// 매 프레임 플레이어가 호출한다. (블루프린트 위젯은 C++ NativeTick이 기본으로 돌지 않는다)
 	void UpdateHUD(float DeltaTime);
@@ -211,7 +211,7 @@ private:
 		FVector Location = FVector::ZeroVector;
 		double Time = 0.0;
 	};
-	TWeakObjectPtr<ATPSPlayer> BoundBody;
+	TWeakObjectPtr<APlayerCharacter> BoundBody;
 	FDelegateHandle BodyHitHandle;
 	FHealthTrail HealthTrail;
 	TArray<FHitMarkerEntry> HitIndicators;
@@ -255,10 +255,10 @@ private:
 	TArray<FKeyHintLine> KeyHintLines;
 	FString InteractKeyName = TEXT("F");
 	bool bKeyHintsBuilt = false;
-	void BuildKeyHints(const ATPSPlayer* Body);
+	void BuildKeyHints(const APlayerCharacter* Body);
 	void HandleObjectiveCompleted();
 	bool bObjectiveSoundBound = false;
-	void UpdateObjectives(const ATPSPlayer* Body);
+	void UpdateObjectives(const APlayerCharacter* Body);
 	int32 PaintObjectives(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer, const FLinearColor& Tint) const;
 	TArray<FVector2D> PaintIndicators;	// X = 화면 각도(라디안), Y = 알파 배율
 };

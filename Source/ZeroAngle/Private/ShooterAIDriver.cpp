@@ -1,6 +1,6 @@
 #include "ShooterAIDriver.h"
 #include "ShooterAIMath.h"
-#include "TPSPlayer.h"
+#include "ShooterCharacter.h"
 #include "PlayerMoveComponent.h"
 #include "PlayerWeaponComponent.h"
 #include "PlayerCoverComponent.h"

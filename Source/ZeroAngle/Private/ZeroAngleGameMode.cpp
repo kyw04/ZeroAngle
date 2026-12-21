@@ -2,12 +2,12 @@
 
 #include "GameOverWidget.h"
 #include "ObjectiveSubsystem.h"
-#include "TPSPlayer.h"
+#include "PlayerCharacter.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 
-void AZeroAngleGameMode::HandlePlayerDeath(ATPSPlayer* Player)
+void AZeroAngleGameMode::HandlePlayerDeath(APlayerCharacter* Player)
 {
 	if (bGameOver || !Player)
 		return;

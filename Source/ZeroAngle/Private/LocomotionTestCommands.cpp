@@ -8,7 +8,7 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
-#include "TPSPlayer.h"
+#include "PlayerCharacter.h"
 #include "PlayerWeaponComponent.h"
 #include "WeaponTypes.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -41,16 +41,16 @@ namespace
 		return World;
 	}
 
-	ATPSPlayer* FindPlayer(UWorld*& World)
+	APlayerCharacter* FindPlayer(UWorld*& World)
 	{
 		World = ResolveGameWorld(World);
 		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
-		ATPSPlayer* P = PC ? Cast<ATPSPlayer>(PC->GetPawn()) : nullptr;
+		APlayerCharacter* P = PC ? Cast<APlayerCharacter>(PC->GetPawn()) : nullptr;
 		PlayerTestIsolation::Isolate(P);	// 맵에 놓인 적이 쏘거나 길·카메라를 막지 않게
 		return P;
 	}
 
-	void StartAim(ATPSPlayer* Player, bool bCrouch)
+	void StartAim(APlayerCharacter* Player, bool bCrouch)
 	{
 		if (UPlayerWeaponComponent* Weapon = Player->GetWeaponComp())
 			Weapon->SetAimState(EAimState::Shoulder);
@@ -73,7 +73,7 @@ namespace
 		TArray<float> Speeds[3];
 		bool bInputEndLogged = false;
 
-		void Sample(const ATPSPlayer* Player, float DeltaTime, int32 Phase)
+		void Sample(const APlayerCharacter* Player, float DeltaTime, int32 Phase)
 		{
 			const USkeletalMeshComponent* Mesh = Player->GetMesh();
 			if (!Mesh || DeltaTime <= 0.0f)
@@ -189,7 +189,7 @@ namespace
 
 	void TestAimMove(const TArray<FString>& Args, UWorld* World)
 	{
-		ATPSPlayer* Player = FindPlayer(World);
+		APlayerCharacter* Player = FindPlayer(World);
 		if (!Player || Args.Num() < 2)
 		{
 			UE_LOG(LogTemp, Warning, TEXT("사용법(PIE 중): za.TestAimMove <각도> <이동 초> [웅크림 0/1] [늦은 각도] [늦은 초]"));
@@ -206,13 +206,13 @@ namespace
 		StartAim(Player, bCrouch);
 		UE_LOG(LogTemp, Display, TEXT("[Test] AimMove 시작 각도=%.0f 이동=%.2fs 웅크림=%d 늦은각도=%.0f 늦은시간=%.2f"), Angle, MainTime, bCrouch, LateAngle, LateTime);
 
-		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		TWeakObjectPtr<APlayerCharacter> WeakPlayer(Player);
 		// 견착 전환이 끝나도록 0.3초 기다린 뒤 이동. 입력이 끝난 뒤에도 정지 구간 측정을 위해 1.2초 더 돈다.
 		TSharedRef<FFootSlideSampler> Sampler = MakeShared<FFootSlideSampler>();
 		TSharedRef<float> Elapsed = MakeShared<float>(-0.3f);
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, Angle, MoveTime, MainTime, LateAngle, Elapsed, Sampler](float DeltaTime)
 		{
-			ATPSPlayer* P = WeakPlayer.Get();
+			APlayerCharacter* P = WeakPlayer.Get();
 			if (!P)
 				return false;
 			*Elapsed += DeltaTime;
@@ -246,7 +246,7 @@ namespace
 
 	void TestAimTurn(const TArray<FString>& Args, UWorld* World)
 	{
-		ATPSPlayer* Player = FindPlayer(World);
+		APlayerCharacter* Player = FindPlayer(World);
 		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 		if (!Player || !PC || Args.Num() < 1)
 		{
@@ -271,7 +271,7 @@ namespace
 			if (*Elapsed >= *NextLog && *Elapsed < Duration + 2.0f)
 			{
 				*NextLog += 0.05f;
-				const ATPSPlayer* P = Cast<ATPSPlayer>(C->GetPawn());
+				const APlayerCharacter* P = Cast<APlayerCharacter>(C->GetPawn());
 				const UPlayerAnim* Anim = P && P->GetMesh() ? Cast<UPlayerAnim>(P->GetMesh()->GetAnimInstance()) : nullptr;
 				if (Anim)
 				{
@@ -409,7 +409,7 @@ namespace
 	// PIE: 플레이어 ABP의 애님 노드(구조체 이름에 <노드> 포함) 속성을 읽거나 바꾼다. za.AnimNodeProp <노드> <속성> [값]
 	void AnimNodeProp(const TArray<FString>& Args, UWorld* World)
 	{
-		ATPSPlayer* Player = FindPlayer(World);
+		APlayerCharacter* Player = FindPlayer(World);
 		UAnimInstance* Anim = Player && Player->GetMesh() ? Player->GetMesh()->GetAnimInstance() : nullptr;
 		if (!Anim || Args.Num() < 2)
 		{
@@ -483,7 +483,7 @@ namespace
 	// za.TestAimPitch <Pitch> [모드: 0=견착, 1=정조준, 2=해제] [웅크림 0/1]
 	void TestAimPitch(const TArray<FString>& Args, UWorld* World)
 	{
-		ATPSPlayer* Player = FindPlayer(World);
+		APlayerCharacter* Player = FindPlayer(World);
 		APlayerController* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
 		if (!PC)
 			return;
@@ -496,12 +496,12 @@ namespace
 		FRotator Rot = PC->GetControlRotation();
 		Rot.Pitch = Pitch;
 		PC->SetControlRotation(Rot);
-		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		TWeakObjectPtr<APlayerCharacter> WeakPlayer(Player);
 		for (int32 i = 1; i <= 6; ++i)
 		{
 			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, Pitch, i](float)
 			{
-				const ATPSPlayer* P = WeakPlayer.Get();
+				const APlayerCharacter* P = WeakPlayer.Get();
 				const UPlayerAnim* Anim = P && P->GetMesh() ? Cast<UPlayerAnim>(P->GetMesh()->GetAnimInstance()) : nullptr;
 				if (Anim)
 				{
@@ -529,7 +529,7 @@ namespace
 	}
 
 	// 허리 비틀림: 어깨선(clavicle_l→clavicle_r)의 Yaw가 하체(루트) 방향에서 벗어난 각도(도)
-	float WaistTwist(const ATPSPlayer* P)
+	float WaistTwist(const APlayerCharacter* P)
 	{
 		const USkeletalMeshComponent* M = P->GetMesh();
 		const FVector Shoulders = M->GetBoneLocation(TEXT("clavicle_r")) - M->GetBoneLocation(TEXT("clavicle_l"));
@@ -541,7 +541,7 @@ namespace
 	// 어느 하나가 잠깐 0 가까이 떨어지면 그 순간 "멈췄다 이어 가는" 것이다. za.TestAimStartTurn <도/초> <초> [조준 0=이미 견착 중 1=지금 켬]
 	void TestAimStartTurn(const TArray<FString>& Args, UWorld* World)
 	{
-		ATPSPlayer* Player = FindPlayer(World);
+		APlayerCharacter* Player = FindPlayer(World);
 		APlayerController* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
 		if (!PC || !Player->GetWeaponComp())
 			return;
@@ -552,11 +552,11 @@ namespace
 			Player->GetWeaponComp()->SetAimState(EAimState::Shoulder);
 		struct FPrev { bool bValid = false; float Cam = 0, Cap = 0, Root = 0, Muzzle = 0; float T = 0; FQuat Chest = FQuat::Identity, Head = FQuat::Identity; };
 		TSharedRef<FPrev> Prev = MakeShared<FPrev>();
-		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		TWeakObjectPtr<APlayerCharacter> WeakPlayer(Player);
 		UE_LOG(LogTemp, Display, TEXT("[StartTurn] 시작 속도=%.0f 시간=%.2f"), Rate, Dur);
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, Prev, Rate, Dur](float Dt)
 		{
-			ATPSPlayer* P = WeakPlayer.Get();
+			APlayerCharacter* P = WeakPlayer.Get();
 			APlayerController* C = P ? Cast<APlayerController>(P->GetController()) : nullptr;
 			if (!C)
 				return false;
@@ -601,7 +601,7 @@ namespace
 	// za.TestHipFire <각도> [Pitch]
 	void TestHipFire(const TArray<FString>& Args, UWorld* World)
 	{
-		ATPSPlayer* Player = FindPlayer(World);
+		APlayerCharacter* Player = FindPlayer(World);
 		APlayerController* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
 		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
 		if (!PC || !Weapon)
@@ -614,12 +614,12 @@ namespace
 		PC->SetControlRotation(Rot);
 		Weapon->StartFire();
 		Weapon->StopFire();
-		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		TWeakObjectPtr<APlayerCharacter> WeakPlayer(Player);
 		TSharedRef<float> Elapsed = MakeShared<float>(0.f);
 		TSharedRef<float> NextLog = MakeShared<float>(0.f);
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, Elapsed, NextLog](float Dt)
 		{
-			ATPSPlayer* P = WeakPlayer.Get();
+			APlayerCharacter* P = WeakPlayer.Get();
 			const APlayerController* C = P ? Cast<APlayerController>(P->GetController()) : nullptr;
 			if (!C)
 				return false;
@@ -651,7 +651,7 @@ namespace
 	// za.TestPitchSweep [시작=-80] [끝=80] [간격=10] [모드 0=견착 1=ADS]
 	void TestPitchSweep(const TArray<FString>& Args, UWorld* World)
 	{
-		ATPSPlayer* Player = FindPlayer(World);
+		APlayerCharacter* Player = FindPlayer(World);
 		APlayerController* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
 		if (!PC)
 			return;
@@ -670,7 +670,7 @@ namespace
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPC, St, To, Step, Dir](float Dt)
 		{
 			APlayerController* C = WeakPC.Get();
-			const ATPSPlayer* P = C ? Cast<ATPSPlayer>(C->GetPawn()) : nullptr;
+			const APlayerCharacter* P = C ? Cast<APlayerCharacter>(C->GetPawn()) : nullptr;
 			const UPlayerAnim* Anim = P && P->GetMesh() ? Cast<UPlayerAnim>(P->GetMesh()->GetAnimInstance()) : nullptr;
 			if (!Anim)
 				return false;
@@ -712,7 +712,7 @@ namespace
 	// za.TestAimTwist <이동 각도> <이동 초> <카메라 회전 각도> <회전 초> [pitch]
 	void TestAimTwist(const TArray<FString>& Args, UWorld* World)
 	{
-		ATPSPlayer* Player = FindPlayer(World);
+		APlayerCharacter* Player = FindPlayer(World);
 		APlayerController* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
 		if (!PC || Args.Num() < 4)
 			return;
@@ -733,12 +733,12 @@ namespace
 		TestAimMove({ Args[0], Args[1] }, World);
 		TestAimTurn({ Args[2], Args[3] }, World);
 		const float Duration = FCString::Atof(*Args[1]) + 1.0f;
-		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		TWeakObjectPtr<APlayerCharacter> WeakPlayer(Player);
 		auto Elapsed = MakeShared<float>(0.0f);
 		auto Next = MakeShared<float>(0.0f);
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, Elapsed, Next, Duration, Base, Rel](float Dt)
 		{
-			const ATPSPlayer* P = WeakPlayer.Get();
+			const APlayerCharacter* P = WeakPlayer.Get();
 			const USkeletalMeshComponent* Mesh = P ? P->GetMesh() : nullptr;
 			const UPlayerAnim* Anim = Mesh ? Cast<UPlayerAnim>(Mesh->GetAnimInstance()) : nullptr;
 			if (!Anim)
@@ -771,7 +771,7 @@ namespace
 	// za.TestMoveThenAim <각도> <견착 전 이동 초> [견착 후 이동 초=1]
 	void TestMoveThenAim(const TArray<FString>& Args, UWorld* World)
 	{
-		ATPSPlayer* Player = FindPlayer(World);
+		APlayerCharacter* Player = FindPlayer(World);
 		if (!Player || !Player->GetWeaponComp())
 			return;
 		const float Angle = Args.Num() > 0 ? FCString::Atof(*Args[0]) : 0.f;
@@ -780,11 +780,11 @@ namespace
 		Player->GetWeaponComp()->SetAimState(EAimState::None);
 		struct FState { float T = 0; bool bAimed = false; bool bValid = false; FVector HandCam, HandChest, HandActor; };
 		TSharedRef<FState> S = MakeShared<FState>();
-		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		TWeakObjectPtr<APlayerCharacter> WeakPlayer(Player);
 		UE_LOG(LogTemp, Display, TEXT("[MoveAim] 시작 각도=%.0f 견착전=%.2f 견착후=%.2f"), Angle, Before, After);
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, S, Angle, Before, After](float Dt)
 		{
-			ATPSPlayer* P = WeakPlayer.Get();
+			APlayerCharacter* P = WeakPlayer.Get();
 			if (!P)
 				return false;
 			S->T += Dt;
@@ -825,7 +825,7 @@ namespace
 	// 0.7초에 한 발 쏜다. 그때의 속도·쏠 수 있는지·쏘기 전후 탄 수를 남긴다.
 	void TestRunFire(const TArray<FString>& Args, UWorld* World)
 	{
-		ATPSPlayer* Player = FindPlayer(World);
+		APlayerCharacter* Player = FindPlayer(World);
 		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
 		UPlayerMoveComponent* Move = Player ? Player->GetMoveComp() : nullptr;
 		if (!Weapon || !Move || !Weapon->GetCurrentWeapon())
@@ -837,10 +837,10 @@ namespace
 		if (Mode == 3) Player->Crouch(); else Player->UnCrouch();
 		TSharedRef<float> T = MakeShared<float>(0.f);
 		TSharedRef<int32> AmmoBefore = MakeShared<int32>(0);
-		TWeakObjectPtr<ATPSPlayer> WeakPlayer(Player);
+		TWeakObjectPtr<APlayerCharacter> WeakPlayer(Player);
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPlayer, T, AmmoBefore, Mode](float Dt)
 		{
-			ATPSPlayer* P = WeakPlayer.Get();
+			APlayerCharacter* P = WeakPlayer.Get();
 			if (!P)
 				return false;
 			const float Prev = *T;
@@ -878,7 +878,7 @@ namespace
 	// 얼굴 정면(참조 자세에서 앞을 보던 축)이 머리→조준점 방향과 몇 도 다른지(Pitch, Yaw)를 남긴다. +Pitch면 머리가 조준보다 위를 본다.
 	void TestHeadAim(const TArray<FString>& Args, UWorld* World)
 	{
-		ATPSPlayer* Player = FindPlayer(World);
+		APlayerCharacter* Player = FindPlayer(World);
 		APlayerController* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
 		if (!PC || !Player->GetWeaponComp())
 			return;
@@ -897,7 +897,7 @@ namespace
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPC, St, HeadIndex, LocalFwd, bCrouch](float Dt)
 		{
 			APlayerController* C = WeakPC.Get();
-			ATPSPlayer* P = C ? Cast<ATPSPlayer>(C->GetPawn()) : nullptr;
+			APlayerCharacter* P = C ? Cast<APlayerCharacter>(C->GetPawn()) : nullptr;
 			if (!P)
 				return false;
 			const float Pitch = -40.f + 20.f * St->Step;
@@ -933,7 +933,7 @@ namespace
 	// PIE: 재장전을 시작하고 0.25초마다 총 스켈레탈 메시와 캐릭터 몽타주 상태를 기록한다.
 	void TestReload(const TArray<FString>& Args, UWorld* World)
 	{
-		ATPSPlayer* Player = FindPlayer(World);
+		APlayerCharacter* Player = FindPlayer(World);
 		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
 		if (!Weapon)
 			return;
@@ -944,7 +944,7 @@ namespace
 		}
 		Weapon->Reload();
 		TSharedPtr<float> Elapsed = MakeShared<float>(0.f);
-		TWeakObjectPtr<ATPSPlayer> WeakPlayer = Player;
+		TWeakObjectPtr<APlayerCharacter> WeakPlayer = Player;
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Elapsed, WeakPlayer](float Dt)
 		{
 			*Elapsed += Dt;
@@ -952,7 +952,7 @@ namespace
 			if (*Elapsed < Next)
 				return true;
 			Next = *Elapsed + 0.25f;
-			const ATPSPlayer* P = WeakPlayer.Get();
+			const APlayerCharacter* P = WeakPlayer.Get();
 			const UPlayerWeaponComponent* W = P ? P->GetWeaponComp() : nullptr;
 			if (!W)
 				return false;
@@ -986,7 +986,7 @@ namespace
 	void TestMoveFire(const TArray<FString>& Args, UWorld* World)
 	{
 		TestAimMove(Args, World);
-		ATPSPlayer* Player = FindPlayer(World);
+		APlayerCharacter* Player = FindPlayer(World);
 		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
 		if (!Weapon)
 			return;
@@ -1014,7 +1014,7 @@ namespace
 	// 탄을 <탄 수>(기본 1)로 줄이고 한 발 쏜 뒤, 총 슬라이드 본의 위치(총 컴포넌트 공간)와 현재 재생 클립을 0.1초마다 1.5초간 로그에 남긴다.
 	void TestSlide(const TArray<FString>& Args, UWorld* World)
 	{
-		ATPSPlayer* Player = FindPlayer(World);
+		APlayerCharacter* Player = FindPlayer(World);
 		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
 		if (!Weapon || !Weapon->GetCurrentWeapon())
 			return;
