@@ -3,12 +3,12 @@
 #include "Enemy.h"
 #include "EnemyAIUtils.h"
 #include "EnemyAwarenessComponent.h"
-#include "PlayerCoverComponent.h"
+#include "ShooterCoverComponent.h"
 #include "ShooterAIMath.h"
 #include "ShooterCharacter.h"
 #include "CombatTarget.h"
 #include "HitscanLibrary.h"
-#include "PlayerWeaponComponent.h"
+#include "ShooterWeaponComponent.h"
 #include "ShooterAIDriver.h"
 #include "Weapon.h"
 #include "WeaponData.h"
@@ -23,13 +23,13 @@ void UEnemyWeaponComponent::BeginPlay()
 {
 	Super::BeginPlay();
 	OwnerEnemy = Cast<AEnemy>(GetOwner());
-	if (UPlayerWeaponComponent* Body = GetBodyWeapon())
+	if (UShooterWeaponComponent* Body = GetBodyWeapon())
 		Body->OnShotFired.AddDynamic(this, &UEnemyWeaponComponent::HandleBodyShot);
 }
 
 void UEnemyWeaponComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	if (UPlayerWeaponComponent* Body = GetBodyWeapon())
+	if (UShooterWeaponComponent* Body = GetBodyWeapon())
 		Body->OnShotFired.RemoveDynamic(this, &UEnemyWeaponComponent::HandleBodyShot);
 	Super::EndPlay(EndPlayReason);
 }
@@ -39,14 +39,14 @@ UShooterAIDriver* UEnemyWeaponComponent::GetDriver() const
 	return OwnerEnemy ? OwnerEnemy->Driver.Get() : nullptr;
 }
 
-UPlayerWeaponComponent* UEnemyWeaponComponent::GetBodyWeapon() const
+UShooterWeaponComponent* UEnemyWeaponComponent::GetBodyWeapon() const
 {
 	return OwnerEnemy ? OwnerEnemy->GetWeaponComp() : nullptr;
 }
 
 AWeapon* UEnemyWeaponComponent::GetGun() const
 {
-	const UPlayerWeaponComponent* Body = GetBodyWeapon();
+	const UShooterWeaponComponent* Body = GetBodyWeapon();
 	return Body ? Body->GetCurrentWeapon() : nullptr;
 }
 
@@ -112,7 +112,7 @@ void UEnemyWeaponComponent::StopAll()
 	if (UShooterAIDriver* Driver = GetDriver())
 		Driver->SetAiming(false);
 	bAimRequested = false;
-	if (UPlayerWeaponComponent* Body = GetBodyWeapon())
+	if (UShooterWeaponComponent* Body = GetBodyWeapon())
 	{
 		Body->StopFire();
 		Body->CancelQueuedShot();
@@ -131,7 +131,7 @@ void UEnemyWeaponComponent::Interrupt(float Duration)
 
 bool UEnemyWeaponComponent::IsReloading() const
 {
-	const UPlayerWeaponComponent* Body = GetBodyWeapon();
+	const UShooterWeaponComponent* Body = GetBodyWeapon();
 	return Body && Body->IsReloading();
 }
 

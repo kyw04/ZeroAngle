@@ -1,12 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "PlayerBaseComponent.h"
+#include "ShooterComponentBase.h"
 #include "AimInputResolver.h"
 #include "WeaponTypes.h"
 #include "FireGate.h"
 #include "HitscanLibrary.h"
-#include "PlayerWeaponComponent.generated.h"
+#include "ShooterWeaponComponent.generated.h"
 
 class AWeapon;
 class UWeaponData;
@@ -19,12 +19,12 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnHitConfirmed, EHitKind, Kind);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnShotFired, const FHitscanResult&, Result);
 
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
-class ZEROANGLE_API UPlayerWeaponComponent : public UPlayerBaseComponent
+class ZEROANGLE_API UShooterWeaponComponent : public UShooterComponentBase
 {
 	GENERATED_BODY()
 
 public:
-	UPlayerWeaponComponent();
+	UShooterWeaponComponent();
 
 	virtual void SetupPlayerInputBinding(class UEnhancedInputComponent* PlayerInputComponent) override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType,

@@ -1,5 +1,5 @@
-#include "PlayerWeaponComponent.h"
-#include "PlayerCoverComponent.h"
+#include "ShooterWeaponComponent.h"
+#include "ShooterCoverComponent.h"
 
 #include "EnhancedInputComponent.h"
 #include "GameFramework/Character.h"
@@ -7,7 +7,7 @@
 #include "Weapon.h"
 #include "WeaponData.h"
 #include "PlayerCharacter.h"
-#include "PlayerMoveComponent.h"
+#include "ShooterMoveComponent.h"
 #include "PlayerAnim.h"
 #include "Camera/CameraComponent.h"
 #include "DrawDebugHelpers.h"
@@ -56,36 +56,36 @@ namespace
 	}
 }
 
-UPlayerWeaponComponent::UPlayerWeaponComponent()
+UShooterWeaponComponent::UShooterWeaponComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
 }
 
-void UPlayerWeaponComponent::SetupPlayerInputBinding(UEnhancedInputComponent* PlayerInputComponent)
+void UShooterWeaponComponent::SetupPlayerInputBinding(UEnhancedInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputBinding(PlayerInputComponent);
 
 	if (AimAction)
 	{
-		PlayerInputComponent->BindAction(AimAction, ETriggerEvent::Started, this, &UPlayerWeaponComponent::AimPressed);
-		PlayerInputComponent->BindAction(AimAction, ETriggerEvent::Completed, this, &UPlayerWeaponComponent::AimReleased);
+		PlayerInputComponent->BindAction(AimAction, ETriggerEvent::Started, this, &UShooterWeaponComponent::AimPressed);
+		PlayerInputComponent->BindAction(AimAction, ETriggerEvent::Completed, this, &UShooterWeaponComponent::AimReleased);
 	}
 	if (EquipSlot1Action)
 	{
-		PlayerInputComponent->BindAction(EquipSlot1Action, ETriggerEvent::Started, this, &UPlayerWeaponComponent::EquipSlot1);
+		PlayerInputComponent->BindAction(EquipSlot1Action, ETriggerEvent::Started, this, &UShooterWeaponComponent::EquipSlot1);
 	}
 	if (FireAction)
 	{
-		PlayerInputComponent->BindAction(FireAction, ETriggerEvent::Started, this, &UPlayerWeaponComponent::StartFire);
-		PlayerInputComponent->BindAction(FireAction, ETriggerEvent::Completed, this, &UPlayerWeaponComponent::StopFire);
+		PlayerInputComponent->BindAction(FireAction, ETriggerEvent::Started, this, &UShooterWeaponComponent::StartFire);
+		PlayerInputComponent->BindAction(FireAction, ETriggerEvent::Completed, this, &UShooterWeaponComponent::StopFire);
 	}
 	if (ReloadAction)
 	{
-		PlayerInputComponent->BindAction(ReloadAction, ETriggerEvent::Started, this, &UPlayerWeaponComponent::Reload);
+		PlayerInputComponent->BindAction(ReloadAction, ETriggerEvent::Started, this, &UShooterWeaponComponent::Reload);
 	}
 	if (EquipSlot2Action)
 	{
-		PlayerInputComponent->BindAction(EquipSlot2Action, ETriggerEvent::Started, this, &UPlayerWeaponComponent::EquipSlot2);
+		PlayerInputComponent->BindAction(EquipSlot2Action, ETriggerEvent::Started, this, &UShooterWeaponComponent::EquipSlot2);
 	}
 }
 
@@ -138,7 +138,7 @@ static void UpdateAimPitchLimit(const ACharacter* Owner, bool bAiming, float Del
 	PCM->ViewPitchMax = FMath::FInterpConstantTo(FMath::Min(StartMax, DefaultPCM->ViewPitchMax), TargetMax, DeltaTime, Speed);
 }
 
-void UPlayerWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
+void UShooterWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
                                            FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
@@ -181,7 +181,7 @@ void UPlayerWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	TickShake(DeltaTime);
 }
 
-void UPlayerWeaponComponent::SetAimState(EAimState NewState)
+void UShooterWeaponComponent::SetAimState(EAimState NewState)
 {
 	if (AimState == NewState)
 	{
@@ -194,10 +194,10 @@ void UPlayerWeaponComponent::SetAimState(EAimState NewState)
 	OnAimStateChanged.Broadcast(AimState);
 }
 
-void UPlayerWeaponComponent::AimPressed()
+void UShooterWeaponComponent::AimPressed()
 {
 	// 높은 엄폐 가운데에선 내밀 곳이 없어 조준하지 않는다. 단 벽 반대쪽(뚫린 쪽)을 보고 있으면 엄폐에서 떨어져 조준한다.
-	if (UPlayerCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr)
+	if (UShooterCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr)
 	{
 		if (!Cover->CanAimNow() && !Cover->IsTransitioning() && Cover->IsLookingAwayFromWall())
 			Cover->LeaveCover();
@@ -214,14 +214,14 @@ void UPlayerWeaponComponent::AimPressed()
 	SetAimState(AimResolver.OnPressed(AimState));
 }
 
-void UPlayerWeaponComponent::AimReleased()
+void UShooterWeaponComponent::AimReleased()
 {
 	bAimPressPending = false;
 	const float Held = static_cast<float>(GetWorld()->GetTimeSeconds() - AimPressTime);
 	SetAimState(AimResolver.OnReleased(AimState, Held));
 }
 
-void UPlayerWeaponComponent::BeginPlay()
+void UShooterWeaponComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
@@ -260,12 +260,12 @@ void UPlayerWeaponComponent::BeginPlay()
 	}
 }
 
-AWeapon* UPlayerWeaponComponent::GetCurrentWeapon() const
+AWeapon* UShooterWeaponComponent::GetCurrentWeapon() const
 {
 	return Weapons.IsValidIndex(CurrentSlot) ? Weapons[CurrentSlot].Get() : nullptr;
 }
 
-bool UPlayerWeaponComponent::IsMuzzleBlocked(float NearDist) const
+bool UShooterWeaponComponent::IsMuzzleBlocked(float NearDist) const
 {
 	const AWeapon* W = GetCurrentWeapon();
 	if (!Me || !W || !GetWorld())
@@ -299,14 +299,14 @@ bool UPlayerWeaponComponent::IsMuzzleBlocked(float NearDist) const
 	return true;
 }
 
-void UPlayerWeaponComponent::EquipSlot(int32 Index)
+void UShooterWeaponComponent::EquipSlot(int32 Index)
 {
 	if (!Weapons.IsValidIndex(Index) || Index == CurrentSlot || bSwitching)
 	{
 		return;
 	}
 	// 엄폐 전환 클립 중엔 무기를 바꾸지 않는다 (꺼내기 몽타주가 같은 슬롯이라 전환 클립을 끊는다)
-	if (const UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	if (const UShooterCoverComponent* Cover = Me->GetCoverComp())
 		if (Cover->IsTransitioning())
 			return;
 
@@ -323,7 +323,7 @@ void UPlayerWeaponComponent::EquipSlot(int32 Index)
 	AttachToSocket(New, TEXT("hand_r_weapon"));
 
 	bSwitching = true;
-	GetWorld()->GetTimerManager().SetTimer(SwitchTimer, this, &UPlayerWeaponComponent::EndSwitch, SwitchLockTime, false);
+	GetWorld()->GetTimerManager().SetTimer(SwitchTimer, this, &UShooterWeaponComponent::EndSwitch, SwitchLockTime, false);
 	if (New->GetData())
 	{
 		PlayCharacterMontage(Me, New->GetData()->EquipMontage, SwitchLockTime);
@@ -332,7 +332,7 @@ void UPlayerWeaponComponent::EquipSlot(int32 Index)
 	OnWeaponChanged.Broadcast(New);
 }
 
-void UPlayerWeaponComponent::AttachToSocket(AWeapon* Weapon, FName Socket)
+void UShooterWeaponComponent::AttachToSocket(AWeapon* Weapon, FName Socket)
 {
 	if (Weapon && Me)
 	{
@@ -344,12 +344,12 @@ static TAutoConsoleVariable<float> CVarReloadBlendOutScale(
 	TEXT("za.ReloadBlendOutScale"), 2.0f,
 	TEXT("장전 몽타주가 끝나고 다음 동작으로 넘어가는 블렌드 시간 배율. 2면 2배 길게(50% 느리게)."));
 
-void UPlayerWeaponComponent::Reload()
+void UShooterWeaponComponent::Reload()
 {
 	ResumeReload(0.f);
 }
 
-float UPlayerWeaponComponent::GetReloadProgress() const
+float UShooterWeaponComponent::GetReloadProgress() const
 {
 	const AWeapon* Weapon = GetCurrentWeapon();
 	const UWeaponData* Data = Weapon ? Weapon->GetData() : nullptr;
@@ -361,7 +361,7 @@ float UPlayerWeaponComponent::GetReloadProgress() const
 	return FMath::Clamp((ReloadStartProgress * Data->ReloadTime + Elapsed) / Data->ReloadTime, 0.f, 1.f);
 }
 
-void UPlayerWeaponComponent::ResumeReload(float Progress)
+void UShooterWeaponComponent::ResumeReload(float Progress)
 {
 	AWeapon* Weapon = GetCurrentWeapon();
 	if (!Weapon || bReloading || bSwitching || !Weapon->GetData())
@@ -369,7 +369,7 @@ void UPlayerWeaponComponent::ResumeReload(float Progress)
 		return;
 	}
 	// 엄폐 전환 클립(붙기·떼기 등) 중엔 장전하지 않는다. 같은 슬롯이라 장전 몽타주가 전환 클립을 끊는다.
-	if (const UPlayerCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr)
+	if (const UShooterCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr)
 	{
 		if (Cover->IsTransitioning())
 			return;
@@ -395,7 +395,7 @@ void UPlayerWeaponComponent::ResumeReload(float Progress)
 		if (FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Data->ReloadMontage))
 			Instance->DefaultBlendTimeMultiplier = FMath::Max(CVarReloadBlendOutScale.GetValueOnGameThread(), 0.1f);
 	// 탄은 ReloadReadyRatio 시점에 찬다 (남은 애니메이션은 FinishReload에서 부드럽게 끊는다)
-	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &UPlayerWeaponComponent::FinishReload,
+	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &UShooterWeaponComponent::FinishReload,
 		Data->ReloadTime * (ReadyRatio - Progress), false);
 
 	// 재장전 소리: 정해진 순간마다 총 위치에서 낸다
@@ -426,7 +426,7 @@ void UPlayerWeaponComponent::ResumeReload(float Progress)
 	}
 }
 
-void UPlayerWeaponComponent::ClearReloadSounds()
+void UShooterWeaponComponent::ClearReloadSounds()
 {
 	if (UWorld* World = GetWorld())
 		for (FTimerHandle& Handle : ReloadSoundTimers)
@@ -434,7 +434,7 @@ void UPlayerWeaponComponent::ClearReloadSounds()
 	ReloadSoundTimers.Reset();
 }
 
-void UPlayerWeaponComponent::FinishReload()
+void UShooterWeaponComponent::FinishReload()
 {
 	bReloading = false;
 	ClearReloadSounds();
@@ -452,7 +452,7 @@ void UPlayerWeaponComponent::FinishReload()
 	}
 }
 
-void UPlayerWeaponComponent::CancelReload(float BlendOut)
+void UShooterWeaponComponent::CancelReload(float BlendOut)
 {
 	if (!bReloading)
 	{
@@ -471,7 +471,7 @@ void UPlayerWeaponComponent::CancelReload(float BlendOut)
 	}
 }
 
-void UPlayerWeaponComponent::StartFire()
+void UShooterWeaponComponent::StartFire()
 {
 	AWeapon* Weapon = GetCurrentWeapon();
 	if (!Weapon || !Weapon->GetData())
@@ -486,7 +486,7 @@ void UPlayerWeaponComponent::StartFire()
 	TryFire();
 }
 
-void UPlayerWeaponComponent::StopFire()
+void UShooterWeaponComponent::StopFire()
 {
 	// Auto는 버튼을 떼면 대기 중인 첫 발도 취소한다 (Semi는 누른 한 발을 쏜다)
 	if (bFireHeld)
@@ -503,7 +503,7 @@ void UPlayerWeaponComponent::StopFire()
 	RecoilAccum = FVector2D::ZeroVector;
 }
 
-void UPlayerWeaponComponent::TickRecoil(float DeltaTime)
+void UShooterWeaponComponent::TickRecoil(float DeltaTime)
 {
 	const AWeapon* Weapon = GetCurrentWeapon();
 	APlayerController* PC = Me ? Cast<APlayerController>(Me->GetController()) : nullptr;
@@ -553,7 +553,7 @@ void UPlayerWeaponComponent::TickRecoil(float DeltaTime)
 	bHasLastRot = true;
 }
 
-void UPlayerWeaponComponent::OnSprintStarted()
+void UShooterWeaponComponent::OnSprintStarted()
 {
 	SetAimState(EAimState::None);
 	StopFire();
@@ -561,7 +561,7 @@ void UPlayerWeaponComponent::OnSprintStarted()
 	bHipFireQueued = false;
 }
 
-void UPlayerWeaponComponent::CancelSprint()
+void UShooterWeaponComponent::CancelSprint()
 {
 	if (Me && Me->GetMoveComp())
 	{
@@ -579,14 +579,14 @@ static TAutoConsoleVariable<float> CVarHipAimMaxWait(
 	0.5f,
 	TEXT("지향 사격 첫 발을 몸이 돌아올 때까지 기다리는 최대 시간(초)."));
 
-bool UPlayerWeaponComponent::IsHipAiming() const
+bool UShooterWeaponComponent::IsHipAiming() const
 {
 	return AimState == EAimState::None && GetWorld() && GetWorld()->GetTimeSeconds() < HipAimUntil;
 }
 
-bool UPlayerWeaponComponent::CanFireWhileMoving() const
+bool UShooterWeaponComponent::CanFireWhileMoving() const
 {
-	const UPlayerMoveComponent* Move = Me ? Me->GetMoveComp() : nullptr;
+	const UShooterMoveComponent* Move = Me ? Me->GetMoveComp() : nullptr;
 	if (!Move)
 		return false;
 	const bool bMoving = Me->GetVelocity().Size2D() > 50.f;
@@ -595,15 +595,15 @@ bool UPlayerWeaponComponent::CanFireWhileMoving() const
 	return Move->bWalkToggled && !Move->bSprintHeld;
 }
 
-bool UPlayerWeaponComponent::CanHipAim() const
+bool UShooterWeaponComponent::CanHipAim() const
 {
-	const UPlayerMoveComponent* Move = Me ? Me->GetMoveComp() : nullptr;
+	const UShooterMoveComponent* Move = Me ? Me->GetMoveComp() : nullptr;
 	if (!Move || Move->bSprintHeld)
 		return false;
 	return CanFireWhileMoving();
 }
 
-bool UPlayerWeaponComponent::PrepareHipShot()
+bool UShooterWeaponComponent::PrepareHipShot()
 {
 	if (AimState != EAimState::None || !CanHipAim())
 	{
@@ -629,7 +629,7 @@ bool UPlayerWeaponComponent::PrepareHipShot()
 	return true;
 }
 
-void UPlayerWeaponComponent::TryFire()
+void UShooterWeaponComponent::TryFire()
 {
 	AWeapon* Weapon = GetCurrentWeapon();
 	if (!Weapon || !Weapon->GetData() || !Me)
@@ -640,7 +640,7 @@ void UPlayerWeaponComponent::TryFire()
 
 	// 엄폐 중엔 조준(내밀기)해야만 쏜다. 숨은 채 쏘는 블라인드 파이어는 없다.
 	// 단 벽 반대쪽(뚫린 쪽)을 보고 쏘면 엄폐에서 떨어져 그대로 쏜다.
-	if (UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	if (UShooterCoverComponent* Cover = Me->GetCoverComp())
 	{
 		if (Cover->IsInCover() && AimState == EAimState::None && !Cover->IsTransitioning() && Cover->IsLookingAwayFromWall())
 			Cover->LeaveCover();
@@ -687,7 +687,7 @@ void UPlayerWeaponComponent::TryFire()
 		return;
 	}
 	// 엄폐 끝에서 총이 벽에 걸려 몸을 더 내미는 중이면 다 나간 뒤에 쏜다
-	if (const UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	if (const UShooterCoverComponent* Cover = Me->GetCoverComp())
 	{
 		if (Cover->IsPeekClearing())
 		{
@@ -807,7 +807,7 @@ void UPlayerWeaponComponent::TryFire()
 	RecoilAccum += Kick;
 }
 
-void UPlayerWeaponComponent::EjectCasing(const FTransform& Muzzle, const UWeaponData* Data)
+void UShooterWeaponComponent::EjectCasing(const FTransform& Muzzle, const UWeaponData* Data)
 {
 	if (Data->CasingMeshes.Num() == 0)
 		return;
@@ -827,7 +827,7 @@ void UPlayerWeaponComponent::EjectCasing(const FTransform& Muzzle, const UWeapon
 	Casing->Launch(CaseMesh, Data->CasingDropSounds, Velocity, Spin);
 }
 
-void UPlayerWeaponComponent::PlayFireFeedback(AWeapon* Weapon, const UWeaponData* Data)
+void UShooterWeaponComponent::PlayFireFeedback(AWeapon* Weapon, const UWeaponData* Data)
 {
 	const FTransform Muzzle = Weapon->GetMuzzleTransform();
 	if (Data->MuzzleFlash)
@@ -854,7 +854,7 @@ void UPlayerWeaponComponent::PlayFireFeedback(AWeapon* Weapon, const UWeaponData
 	ShakeAmount = FMath::Min(ShakeAmount + Data->FireShake * Scale, 3.f);
 }
 
-void UPlayerWeaponComponent::TickShake(float DeltaTime)
+void UShooterWeaponComponent::TickShake(float DeltaTime)
 {
 	// 화면 흔들림은 플레이어 카메라에만
 	const APlayerCharacter* PlayerBody = Me && Me->IsPlayerControlled() ? Cast<APlayerCharacter>(Me) : nullptr;
@@ -882,7 +882,7 @@ void UPlayerWeaponComponent::TickShake(float DeltaTime)
 	Camera->SetRelativeRotation(CameraBaseRot + Jitter);
 }
 
-void UPlayerWeaponComponent::SpawnImpact(const FHitscanResult& Result)
+void UShooterWeaponComponent::SpawnImpact(const FHitscanResult& Result)
 {
 	if (!Result.bHit || !ImpactEffects)
 	{
@@ -918,7 +918,7 @@ void UPlayerWeaponComponent::SpawnImpact(const FHitscanResult& Result)
 	}
 }
 
-float UPlayerWeaponComponent::GetCurrentSpread() const
+float UShooterWeaponComponent::GetCurrentSpread() const
 {
 	const AWeapon* Weapon = GetCurrentWeapon();
 	if (!Weapon || !Weapon->GetData() || !Me)
@@ -930,8 +930,8 @@ float UPlayerWeaponComponent::GetCurrentSpread() const
 	return FRecoilModel::Spread(Weapon->GetData()->Spread, AimState, Bloom, Speed01, Me->bIsCrouched) * CoverPeekScale(CVarCoverPeekSpreadScale.GetValueOnGameThread());
 }
 
-float UPlayerWeaponComponent::CoverPeekScale(float Scale) const
+float UShooterWeaponComponent::CoverPeekScale(float Scale) const
 {
-	const UPlayerCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr;
+	const UShooterCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr;
 	return Cover && Cover->IsPeeking() ? FMath::Max(Scale, 0.f) : 1.f;
 }

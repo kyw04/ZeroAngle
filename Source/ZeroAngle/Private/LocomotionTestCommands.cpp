@@ -9,7 +9,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "PlayerCharacter.h"
-#include "PlayerWeaponComponent.h"
+#include "ShooterWeaponComponent.h"
 #include "WeaponTypes.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Animation/AnimSequence.h"
@@ -19,7 +19,7 @@
 #include "PlayerAnim.h"
 #include "Weapon.h"
 #include "Camera/CameraComponent.h"
-#include "PlayerMoveComponent.h"
+#include "ShooterMoveComponent.h"
 #include "AnimationRuntime.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
@@ -52,7 +52,7 @@ namespace
 
 	void StartAim(APlayerCharacter* Player, bool bCrouch)
 	{
-		if (UPlayerWeaponComponent* Weapon = Player->GetWeaponComp())
+		if (UShooterWeaponComponent* Weapon = Player->GetWeaponComp())
 			Weapon->SetAimState(EAimState::Shoulder);
 		if (bCrouch)
 			Player->Crouch();
@@ -491,7 +491,7 @@ namespace
 		const int32 Mode = Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 0;
 		const bool bCrouch = Args.Num() > 2 && FCString::Atoi(*Args[2]) != 0;
 		StartAim(Player, bCrouch);
-		if (UPlayerWeaponComponent* Weapon = Player->GetWeaponComp())
+		if (UShooterWeaponComponent* Weapon = Player->GetWeaponComp())
 			Weapon->SetAimState(Mode == 1 ? EAimState::ADS : Mode == 2 ? EAimState::None : EAimState::Shoulder);
 		FRotator Rot = PC->GetControlRotation();
 		Rot.Pitch = Pitch;
@@ -509,7 +509,7 @@ namespace
 						Pitch, i * 0.25f, Anim->DebugAimError.X, Anim->DebugAimError.Y, Anim->AimSpineAlpha,
 						*Anim->AimSpineRotation.ToCompactString());
 					// 카메라가 총열 연장선(조준선)에서 얼마나 벗어나 있는지: 총구→카메라 벡터를 카메라 좌우·위 축에 투영
-					const UPlayerWeaponComponent* WComp = P->GetWeaponComp();
+					const UShooterWeaponComponent* WComp = P->GetWeaponComp();
 					const AWeapon* Gun = WComp ? WComp->GetCurrentWeapon() : nullptr;
 					if (Gun && P->GetCamera())
 					{
@@ -603,7 +603,7 @@ namespace
 	{
 		APlayerCharacter* Player = FindPlayer(World);
 		APlayerController* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
-		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
+		UShooterWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
 		if (!PC || !Weapon)
 			return;
 		Weapon->SetAimState(EAimState::None);
@@ -660,7 +660,7 @@ namespace
 		const float Step = Args.Num() > 2 ? FMath::Max(1.f, FMath::Abs(FCString::Atof(*Args[2]))) : 10.f;
 		const int32 Mode = Args.Num() > 3 ? FCString::Atoi(*Args[3]) : 0;
 		StartAim(Player, false);
-		if (UPlayerWeaponComponent* Weapon = Player->GetWeaponComp())
+		if (UShooterWeaponComponent* Weapon = Player->GetWeaponComp())
 			Weapon->SetAimState(Mode == 1 ? EAimState::ADS : EAimState::Shoulder);
 		struct FState { float Pitch; float T = 0.f; int32 N = 0; float MinP = 1e9f, MaxP = -1e9f, SumP = 0.f, MinY = 1e9f, MaxY = -1e9f, SumAbsY = 0.f, MinS = 1e9f, MaxS = -1e9f; };
 		TSharedRef<FState> St = MakeShared<FState>();
@@ -826,8 +826,8 @@ namespace
 	void TestRunFire(const TArray<FString>& Args, UWorld* World)
 	{
 		APlayerCharacter* Player = FindPlayer(World);
-		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
-		UPlayerMoveComponent* Move = Player ? Player->GetMoveComp() : nullptr;
+		UShooterWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
+		UShooterMoveComponent* Move = Player ? Player->GetMoveComp() : nullptr;
 		if (!Weapon || !Move || !Weapon->GetCurrentWeapon())
 			return;
 		const int32 Mode = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
@@ -847,7 +847,7 @@ namespace
 			*T += Dt;
 			if (*T < 1.2f)
 				P->AddMovementInput(FRotator(0.f, P->GetControlRotation().Yaw, 0.f).Vector(), 1.f);
-			UPlayerWeaponComponent* W = P->GetWeaponComp();
+			UShooterWeaponComponent* W = P->GetWeaponComp();
 			if (Prev < 0.7f && *T >= 0.7f)
 			{
 				*AmmoBefore = W->GetCurrentWeapon()->AmmoInMag;
@@ -934,7 +934,7 @@ namespace
 	void TestReload(const TArray<FString>& Args, UWorld* World)
 	{
 		APlayerCharacter* Player = FindPlayer(World);
-		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
+		UShooterWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
 		if (!Weapon)
 			return;
 		if (AWeapon* Gun = Weapon->GetCurrentWeapon())
@@ -953,7 +953,7 @@ namespace
 				return true;
 			Next = *Elapsed + 0.25f;
 			const APlayerCharacter* P = WeakPlayer.Get();
-			const UPlayerWeaponComponent* W = P ? P->GetWeaponComp() : nullptr;
+			const UShooterWeaponComponent* W = P ? P->GetWeaponComp() : nullptr;
 			if (!W)
 				return false;
 			UAnimInstance* Anim = P->GetMesh()->GetAnimInstance();
@@ -987,15 +987,15 @@ namespace
 	{
 		TestAimMove(Args, World);
 		APlayerCharacter* Player = FindPlayer(World);
-		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
+		UShooterWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
 		if (!Weapon)
 			return;
-		TWeakObjectPtr<UPlayerWeaponComponent> WeakWeapon(Weapon);
+		TWeakObjectPtr<UShooterWeaponComponent> WeakWeapon(Weapon);
 		for (int32 i = 0; i < 3; ++i)
 		{
 			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakWeapon](float)
 			{
-				if (UPlayerWeaponComponent* W = WeakWeapon.Get())
+				if (UShooterWeaponComponent* W = WeakWeapon.Get())
 				{
 					W->StartFire();
 					W->StopFire();
@@ -1015,7 +1015,7 @@ namespace
 	void TestSlide(const TArray<FString>& Args, UWorld* World)
 	{
 		APlayerCharacter* Player = FindPlayer(World);
-		UPlayerWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
+		UShooterWeaponComponent* Weapon = Player ? Player->GetWeaponComp() : nullptr;
 		if (!Weapon || !Weapon->GetCurrentWeapon())
 			return;
 		AWeapon* Gun = Weapon->GetCurrentWeapon();

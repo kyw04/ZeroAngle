@@ -1,10 +1,10 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 
-#include "PlayerMoveComponent.h"
+#include "ShooterMoveComponent.h"
 #include "ZeroAngleDebug.h"
-#include "PlayerWeaponComponent.h"
-#include "PlayerCoverComponent.h"
+#include "ShooterWeaponComponent.h"
+#include "ShooterCoverComponent.h"
 #include "ShooterCharacter.h"
 #include "EnhancedInputComponent.h"
 #include "LocomotionSettings.h"
@@ -19,7 +19,7 @@ static TAutoConsoleVariable<float> CVarCoverAcceleration(TEXT("za.CoverAccelerat
 
 
 // Sets default values for this component's properties
-UPlayerMoveComponent::UPlayerMoveComponent()
+UShooterMoveComponent::UShooterMoveComponent()
 {
 	// Set this component to be initialized when the game starts, and to be ticked every frame.  You can turn these features
 	// off to improve performance if you don't need them.
@@ -30,21 +30,21 @@ UPlayerMoveComponent::UPlayerMoveComponent()
 
 
 // Called when the game starts
-void UPlayerMoveComponent::BeginPlay()
+void UShooterMoveComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
 	ApplyGaitSettings();
 	if (Me)
-		Me->GetCapsuleComponent()->OnComponentHit.AddDynamic(this, &UPlayerMoveComponent::OnCapsuleHit);
+		Me->GetCapsuleComponent()->OnComponentHit.AddDynamic(this, &UShooterMoveComponent::OnCapsuleHit);
 }
 
-void UPlayerMoveComponent::OnCapsuleHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit)
+void UShooterMoveComponent::OnCapsuleHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit)
 {
 	LogMoveBlock(TEXT("캡슐 충돌"), Hit);
 }
 
-void UPlayerMoveComponent::LogMoveBlock(const TCHAR* Who, const FHitResult& Hit) const
+void UShooterMoveComponent::LogMoveBlock(const TCHAR* Who, const FHitResult& Hit) const
 {
 	if (CVarDebugMoveBlock.GetValueOnGameThread() == 0 || !Me || !Me->IsPlayerControlled())
 		return;
@@ -64,7 +64,7 @@ void UPlayerMoveComponent::LogMoveBlock(const TCHAR* Who, const FHitResult& Hit)
 
 
 // Called every frame
-void UPlayerMoveComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+void UShooterMoveComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
@@ -72,7 +72,7 @@ void UPlayerMoveComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 		TickDebugDrive(DeltaTime);
 
 	// 엄폐 중(내밀기 제외)엔 몸 방향을 엄폐 컴포넌트가 정한다
-	const UPlayerCoverComponent* Cover = Me->GetCoverComp();
+	const UShooterCoverComponent* Cover = Me->GetCoverComp();
 	if (!Cover || !Cover->WantsRotationControl())
 		SetStrafe(IsAiming());
 
@@ -80,7 +80,7 @@ void UPlayerMoveComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	ApplyGaitSettings();
 }
 
-void UPlayerMoveComponent::TickDebugDrive(float DeltaTime)
+void UShooterMoveComponent::TickDebugDrive(float DeltaTime)
 {
 	if (DebugYawRate != 0.0f)
 	{
@@ -92,7 +92,7 @@ void UPlayerMoveComponent::TickDebugDrive(float DeltaTime)
 	bSprintHeld = DebugGait == EGait::Sprint;
 
 	// 엄폐 중엔 엄폐가 웅크림을 정한다 (낮은 엄폐 자동 웅크림)
-	const UPlayerCoverComponent* Cover = Me->GetCoverComp();
+	const UShooterCoverComponent* Cover = Me->GetCoverComp();
 	if (!Cover || !Cover->IsInCover())
 	{
 		if (bDebugCrouch && !Me->bIsCrouched)
@@ -105,18 +105,18 @@ void UPlayerMoveComponent::TickDebugDrive(float DeltaTime)
 		MoveByInput(DebugMoveInput);
 }
 
-void UPlayerMoveComponent::SetupPlayerInputBinding(class UEnhancedInputComponent* EnhancedInputComponent)
+void UShooterMoveComponent::SetupPlayerInputBinding(class UEnhancedInputComponent* EnhancedInputComponent)
 {
 	Super::SetupPlayerInputBinding(EnhancedInputComponent);
 	
-	EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &UPlayerMoveComponent::Look);
-	EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Triggered, this, &UPlayerMoveComponent::Move);
-	EnhancedInputComponent->BindAction(WalkAction, ETriggerEvent::Started, this, &UPlayerMoveComponent::ToggleWalk);
-	EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Started, this, &UPlayerMoveComponent::StartSprint);
-	EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Completed, this, &UPlayerMoveComponent::StopSprint);
-	EnhancedInputComponent->BindAction(CrouchAction, ETriggerEvent::Started, this, &UPlayerMoveComponent::ToggleCrouch);
+	EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &UShooterMoveComponent::Look);
+	EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Triggered, this, &UShooterMoveComponent::Move);
+	EnhancedInputComponent->BindAction(WalkAction, ETriggerEvent::Started, this, &UShooterMoveComponent::ToggleWalk);
+	EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Started, this, &UShooterMoveComponent::StartSprint);
+	EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Completed, this, &UShooterMoveComponent::StopSprint);
+	EnhancedInputComponent->BindAction(CrouchAction, ETriggerEvent::Started, this, &UShooterMoveComponent::ToggleCrouch);
 	
-	// EnhancedInputComponent->BindAction(TEXT("Jump"), IE_Pressed, this, &UPlayerMoveComponent::PlayerJump);
+	// EnhancedInputComponent->BindAction(TEXT("Jump"), IE_Pressed, this, &UShooterMoveComponent::PlayerJump);
 	
 	if (ZeroAngleDebug::IsShown())
 		GEngine->AddOnScreenDebugMessage(
@@ -127,7 +127,7 @@ void UPlayerMoveComponent::SetupPlayerInputBinding(class UEnhancedInputComponent
 	);
 }
 
-void UPlayerMoveComponent::Look(const FInputActionValue& Value)
+void UShooterMoveComponent::Look(const FInputActionValue& Value)
 {
 	FVector2D Input = Value.Get<FVector2D>();
 
@@ -135,12 +135,12 @@ void UPlayerMoveComponent::Look(const FInputActionValue& Value)
 	Me->AddControllerPitchInput(Input.Y);
 }
 
-void UPlayerMoveComponent::Move(const FInputActionValue& Value)
+void UShooterMoveComponent::Move(const FInputActionValue& Value)
 {
 	MoveByInput(Value.Get<FVector2D>());
 }
 
-void UPlayerMoveComponent::MoveByInput(const FVector2D& Input, bool bSkipWallStop)
+void UShooterMoveComponent::MoveByInput(const FVector2D& Input, bool bSkipWallStop)
 {
 	const FRotator YawRot(0.f, Me->GetControlRotation().Yaw, 0.f);
 
@@ -150,7 +150,7 @@ void UPlayerMoveComponent::MoveByInput(const FVector2D& Input, bool bSkipWallSto
 	const FVector MoveDir = WorldInput.GetSafeNormal();
 
 	// 엄폐 중이면 입력을 벽 따라 이동으로 바꿔 넣는다
-	UPlayerCoverComponent* Cover = Me->GetCoverComp();
+	UShooterCoverComponent* Cover = Me->GetCoverComp();
 	if (Cover && Cover->HandleMoveInput(WorldInput, Input, Forward, Right))
 		return;
 	
@@ -170,7 +170,7 @@ void UPlayerMoveComponent::MoveByInput(const FVector2D& Input, bool bSkipWallSto
 	Me->AddMovementInput(Right,   Input.Y);
 }
 
-bool UPlayerMoveComponent::IsPushingIntoWall(const FVector& MoveDir, FVector* OutWallNormal, FHitResult* OutHit) const
+bool UShooterMoveComponent::IsPushingIntoWall(const FVector& MoveDir, FVector* OutWallNormal, FHitResult* OutHit) const
 {
 	const UCapsuleComponent* Capsule = Me->GetCapsuleComponent();
 	const UCharacterMovementComponent* CharMove = Me->GetCharacterMovement();
@@ -210,16 +210,16 @@ bool UPlayerMoveComponent::IsPushingIntoWall(const FVector& MoveDir, FVector* Ou
 	return Dot > FMath::Cos(FMath::DegreesToRadians(WallStopAngle));
 }
 
-void UPlayerMoveComponent::ToggleWalk()
+void UShooterMoveComponent::ToggleWalk()
 {
 	bWalkToggled = !bWalkToggled;
 }
 
-void UPlayerMoveComponent::StartSprint()
+void UShooterMoveComponent::StartSprint()
 {
 	bSprintHeld = true;
 	// 엄폐 중: 벽에서 떨어지거나 옆으로 가는 입력이면 엄폐를 풀고 달린다. 벽 쪽·무입력이면 키만 기억하고 무시한다.
-	if (UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	if (UShooterCoverComponent* Cover = Me->GetCoverComp())
 	{
 		if (Cover->IsInCover() && !Cover->HandleSprintPressed())
 			return;
@@ -230,15 +230,15 @@ void UPlayerMoveComponent::StartSprint()
 		Me->GetWeaponComp()->OnSprintStarted();
 }
 
-void UPlayerMoveComponent::StopSprint()
+void UShooterMoveComponent::StopSprint()
 {
 	bSprintHeld = false;
 }
 
-void UPlayerMoveComponent::ToggleCrouch()
+void UShooterMoveComponent::ToggleCrouch()
 {
 	// 낮은 엄폐에서 일어서면 몸이 드러나므로 막는다
-	if (const UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	if (const UShooterCoverComponent* Cover = Me->GetCoverComp())
 	{
 		if (!Cover->CanToggleCrouch())
 			return;
@@ -249,13 +249,13 @@ void UPlayerMoveComponent::ToggleCrouch()
 		Me->Crouch();
 }
 
-bool UPlayerMoveComponent::IsAiming() const
+bool UShooterMoveComponent::IsAiming() const
 {
-	const UPlayerWeaponComponent* Weapon = Me ? Me->GetWeaponComp() : nullptr;
+	const UShooterWeaponComponent* Weapon = Me ? Me->GetWeaponComp() : nullptr;
 	return Weapon && (Weapon->GetAimState() != EAimState::None || Weapon->IsHipAiming());
 }
 
-void UPlayerMoveComponent::SetStrafe(bool bStrafe)
+void UShooterMoveComponent::SetStrafe(bool bStrafe)
 {
 	bStrafing = bStrafe;
 	UCharacterMovementComponent* CharMove = Me->GetCharacterMovement();
@@ -263,10 +263,10 @@ void UPlayerMoveComponent::SetStrafe(bool bStrafe)
 	CharMove->bUseControllerDesiredRotation = bStrafe;
 }
 
-EGait UPlayerMoveComponent::GetGait() const
+EGait UShooterMoveComponent::GetGait() const
 {
 	// 엄폐 중 벽 따라 이동은 걷기 속도
-	if (const UPlayerCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr)
+	if (const UShooterCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr)
 	{
 		if (Cover->IsInCover())
 			return EGait::Walk;
@@ -279,13 +279,13 @@ EGait UPlayerMoveComponent::GetGait() const
 	return EGait::Run;
 }
 
-const FGaitSettings& UPlayerMoveComponent::GetCurrentGaitSettings() const
+const FGaitSettings& UShooterMoveComponent::GetCurrentGaitSettings() const
 {
 	const ULocomotionSettings* Settings = LocomotionSettings ? LocomotionSettings.Get() : GetDefault<ULocomotionSettings>();
 	return Settings->GetGaitSettings(GetGait(), Me->bIsCrouched, IsAiming());
 }
 
-void UPlayerMoveComponent::ApplyGaitSettings()
+void UShooterMoveComponent::ApplyGaitSettings()
 {
 	const FGaitSettings& Settings = GetCurrentGaitSettings();
 	UCharacterMovementComponent* CharMove = Me->GetCharacterMovement();
@@ -304,7 +304,7 @@ void UPlayerMoveComponent::ApplyGaitSettings()
 	CharMove->BrakingFriction = 0.0f;
 
 	// 엄폐 중 벽 따라 이동은 엄폐 이동 클립 속도에 맞춘다
-	if (const UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	if (const UShooterCoverComponent* Cover = Me->GetCoverComp())
 	{
 		if (Cover->IsInCover() && !Cover->IsPeeking())
 		{
@@ -317,7 +317,7 @@ void UPlayerMoveComponent::ApplyGaitSettings()
 	}
 
 	// 엄폐로 쓸 벽으로 다가가면 속도를 점점 줄인다 (붙기 클립 걸음 속도에 맞춰 들어가게)
-	if (const UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	if (const UShooterCoverComponent* Cover = Me->GetCoverComp())
 	{
 		const float Alpha = Cover->GetApproachAlpha();
 		if (!Cover->IsInCover() && Alpha < 1.0f)
@@ -351,7 +351,7 @@ void UPlayerMoveComponent::ApplyGaitSettings()
 	}
 }
 
-void UPlayerMoveComponent::PlayerJump()
+void UShooterMoveComponent::PlayerJump()
 {
 	Me->Jump();
 }

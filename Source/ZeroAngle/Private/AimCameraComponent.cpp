@@ -1,8 +1,8 @@
 #include "AimCameraComponent.h"
 
 #include "PlayerCharacter.h"
-#include "PlayerWeaponComponent.h"
-#include "PlayerCoverComponent.h"
+#include "ShooterWeaponComponent.h"
+#include "ShooterCoverComponent.h"
 #include "CoverMath.h"
 #include "Components/CapsuleComponent.h"
 #include "Weapon.h"
@@ -50,7 +50,7 @@ void UAimCameraComponent::BeginPlay()
 			AddTickPrerequisiteComponent(Me->GetCharacterMovement());
 		Me->GetMesh()->AddTickPrerequisiteComponent(this);
 		// 엄폐 전환이 끝나며 캡슐 방향을 바꾼 뒤에 축 위치를 잡는다. 먼저 잡으면 그 프레임에 축이 반대쪽 어깨로 가 화면이 튄다.
-		if (UPlayerCoverComponent* Cover = Me->GetCoverComp())
+		if (UShooterCoverComponent* Cover = Me->GetCoverComp())
 			AddTickPrerequisiteComponent(Cover);
 
 		USkeletalMeshComponent* Body = Me->GetMesh();
@@ -121,7 +121,7 @@ void UAimCameraComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 
 	// 엄폐 중엔 몸이 향한 쪽 어깨 너머로 본다. 카메라 오른쪽과 몸 방향이 같은 쪽이면 오른쪽 어깨.
 	float TargetSign = 1.f;
-	if (const UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	if (const UShooterCoverComponent* Cover = Me->GetCoverComp())
 	{
 		if (Cover->IsInCover())
 		{

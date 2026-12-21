@@ -19,12 +19,12 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Enemy.h"
 #include "PlayerCharacter.h"
-#include "PlayerWeaponComponent.h"
+#include "ShooterWeaponComponent.h"
 #include "Weapon.h"
 #include "WeaponData.h"
 #include "ShooterAIDriver.h"
-#include "PlayerCoverComponent.h"
-#include "PlayerMoveComponent.h"
+#include "ShooterCoverComponent.h"
+#include "ShooterMoveComponent.h"
 #include "EnemyFSM.h"
 #include "EnemyNavigatorComponent.h"
 #include "AIController.h"
@@ -119,7 +119,7 @@ namespace EnemyTest
 		}
 		const UAnimInstance* Anim = Char->GetMesh() ? Char->GetMesh()->GetAnimInstance() : nullptr;
 		const AShooterCharacter* Body = Cast<AShooterCharacter>(Char);
-		const UPlayerWeaponComponent* WC = Body ? Body->GetWeaponComp() : nullptr;
+		const UShooterWeaponComponent* WC = Body ? Body->GetWeaponComp() : nullptr;
 		const AWeapon* Gun = WC ? WC->GetCurrentWeapon() : nullptr;
 		const UCameraComponent* Cam = Char->FindComponentByClass<UCameraComponent>();
 		UE_LOG(LogTemp, Display, TEXT("[EnemyTest] 몸=%s 애님=%s 플레이어몸=%d 현재무기=%s 무기데이터=%s 컨트롤러=%s 카메라틱=%d 카메라활성=%d"),
@@ -213,7 +213,7 @@ namespace EnemyTest
 				S.BusyFrom = T;
 			S.BusyTo = T;
 		}
-		const UPlayerWeaponComponent* W = E->GetWeaponComp();
+		const UShooterWeaponComponent* W = E->GetWeaponComp();
 		if (S.AimAppliedAt < 0.f && W && W->GetAimState() != EAimState::None)
 			S.AimAppliedAt = T;
 		const USkeletalMeshComponent* M = E->GetMesh();
@@ -375,7 +375,7 @@ namespace EnemyTest
 						if (!E) return false;
 						UShooterAIDriver* D = E->Driver;
 						TrackCover(E, *S, T);
-						const UPlayerCoverComponent* C = E->GetCoverComp();
+						const UShooterCoverComponent* C = E->GetCoverComp();
 						if (Case == 3)
 						{
 							// 붙기 전환 중에 조준·벽 따라 이동 명령을 넣는다: 전환이 끝난 뒤에 적용돼야 한다
@@ -806,7 +806,7 @@ namespace EnemyTest
 			UWorld* W = WeakW.Get();
 			if (!P || !W)
 				return false;
-			UPlayerCoverComponent* PC = P->GetCoverComp();
+			UShooterCoverComponent* PC = P->GetCoverComp();
 			if (!S->Enemy.IsValid() && S->SpawnAt < 0.f)
 			{
 				if (PC->IsInCover())

@@ -13,7 +13,7 @@
 #include "EnemyWeaponComponent.h"
 #include "PatrolRouteComponent.h"
 #include "ShooterAIDriver.h"
-#include "PlayerWeaponComponent.h"
+#include "ShooterWeaponComponent.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HAL/IConsoleManager.h"
@@ -491,7 +491,7 @@ bool FCombatState::UpdateCover(UEnemyFSM& FSM, AActor* Target, float DeltaTime)
 	}
 
 	// 내밀기 반응 시간은 몸이 실제로 조준 자세(내민 자세)에 들어간 뒤부터 센다
-	const UPlayerWeaponComponent* BodyWeapon = FSM.GetOwner()->FindComponentByClass<UPlayerWeaponComponent>();
+	const UShooterWeaponComponent* BodyWeapon = FSM.GetOwner()->FindComponentByClass<UShooterWeaponComponent>();
 	const bool bBodyAimed = BodyWeapon && BodyWeapon->GetAimState() != EAimState::None;
 	if (Phase == ECoverPhase::Peek && bBodyAimed)
 		PeekedTime += DeltaTime;

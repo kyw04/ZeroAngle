@@ -5,6 +5,9 @@
 #include "PlayerCharacter.h"
 #include "PlayerHealthComponent.h"
 #include "ShooterCharacter.h"
+#include "ShooterMoveComponent.h"
+#include "ShooterWeaponComponent.h"
+#include "UObject/CoreRedirects.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -30,6 +33,30 @@ bool FCharacterStructureTest::RunTest(const FString& Parameters)
 
 	UClass* PlayerBP = LoadClass<AActor>(nullptr, TEXT("/Game/Blueprint/BP_TPSPlayer.BP_TPSPlayer_C"));
 	TestTrue(TEXT("BP_TPSPlayer 부모가 플레이어"), PlayerBP && PlayerBP->IsChildOf(APlayerCharacter::StaticClass()));
+
+	// 옛 클래스 이름이 새 이름으로 이어지는지 (맵·BP에 저장된 컴포넌트)
+	const TPair<const TCHAR*, const TCHAR*> Redirects[] = {
+		{ TEXT("/Script/ZeroAngle.PlayerWeaponComponent"), TEXT("/Script/ZeroAngle.ShooterWeaponComponent") },
+		{ TEXT("/Script/ZeroAngle.PlayerMoveComponent"), TEXT("/Script/ZeroAngle.ShooterMoveComponent") },
+		{ TEXT("/Script/ZeroAngle.PlayerCoverComponent"), TEXT("/Script/ZeroAngle.ShooterCoverComponent") },
+		{ TEXT("/Script/ZeroAngle.PlayerBaseComponent"), TEXT("/Script/ZeroAngle.ShooterComponentBase") },
+		{ TEXT("/Script/ZeroAngle.PlayerBaseComp"), TEXT("/Script/ZeroAngle.ShooterComponentBase") },
+		{ TEXT("/Script/ZeroAngle.MoveComponent"), TEXT("/Script/ZeroAngle.ShooterMoveComponent") },
+		{ TEXT("/Script/ZeroAngle.TPSPlayer"), TEXT("/Script/ZeroAngle.PlayerCharacter") },
+		{ TEXT("/Script/ZeroAngle.EnemyHealthComponent"), TEXT("/Script/ZeroAngle.HealthComponent") },
+	};
+	for (const TPair<const TCHAR*, const TCHAR*>& R : Redirects)
+	{
+		TestEqual(FString::Printf(TEXT("리다이렉트 %s"), R.Key),
+			FCoreRedirects::GetRedirectedName(ECoreRedirectFlags::Type_Class, FCoreRedirectObjectName(R.Key)).ToString(),
+			FString(R.Value));
+	}
+
+	UClass* EnemyBP = LoadClass<AActor>(nullptr, TEXT("/Game/Blueprint/BP_Enemy.BP_Enemy_C"));
+	const AActor* EnemyBPCDO = EnemyBP ? EnemyBP->GetDefaultObject<AActor>() : nullptr;
+	TestTrue(TEXT("BP_Enemy 이동 부품"), EnemyBPCDO && EnemyBPCDO->FindComponentByClass<UShooterMoveComponent>());
+	const UShooterWeaponComponent* EnemyWeapon = EnemyBPCDO ? EnemyBPCDO->FindComponentByClass<UShooterWeaponComponent>() : nullptr;
+	TestTrue(TEXT("BP_Enemy 무기 부품 이름 유지"), EnemyWeapon && EnemyWeapon->GetFName() == FName(TEXT("WeaponComp")));
 	return true;
 }
 

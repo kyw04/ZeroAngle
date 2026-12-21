@@ -1,21 +1,21 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "PlayerBaseComponent.h"
+#include "ShooterComponentBase.h"
 #include "CoverTypes.h"
 #include "CoverMath.h"
-#include "PlayerCoverComponent.generated.h"
+#include "ShooterCoverComponent.generated.h"
 
 // 자동 엄폐. 벽 쪽으로 잠깐 밀면 붙고, 벽 따라 이동·끝 멈춤·바깥 모서리 돌기·내밀어 쏘기를 맡는다.
 // 이동은 기본 걷기 모드 그대로이고, 엄폐 중엔 입력을 벽 접선 방향으로 바꿔 넣는다.
 // 판정 규칙은 FCoverMath, 벽 모양은 트레이스(ProbeWall)로 매번 알아낸다.
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
-class ZEROANGLE_API UPlayerCoverComponent : public UPlayerBaseComponent
+class ZEROANGLE_API UShooterCoverComponent : public UShooterComponentBase
 {
 	GENERATED_BODY()
 
 public:
-	UPlayerCoverComponent();
+	UShooterCoverComponent();
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
 	                           FActorComponentTickFunction* ThisTickFunction) override;

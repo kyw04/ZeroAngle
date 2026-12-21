@@ -1,8 +1,8 @@
 ﻿#include "ShooterCharacter.h"
 
-#include "PlayerMoveComponent.h"
-#include "PlayerWeaponComponent.h"
-#include "PlayerCoverComponent.h"
+#include "ShooterMoveComponent.h"
+#include "ShooterWeaponComponent.h"
+#include "ShooterCoverComponent.h"
 #include "HealthComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -31,16 +31,16 @@ AShooterCharacter::AShooterCharacter(const FObjectInitializer& ObjectInitializer
 	if (RagdollPhysFinder.Succeeded())
 		RagdollPhysicsAsset = RagdollPhysFinder.Object;
 
-	MoveComp = CreateDefaultSubobject<UPlayerMoveComponent>(TEXT("MoveComp"));
-	WeaponComp = CreateDefaultSubobject<UPlayerWeaponComponent>(TEXT("WeaponComp"));
-	CoverComp = CreateDefaultSubobject<UPlayerCoverComponent>(TEXT("CoverComp"));
+	MoveComp = CreateDefaultSubobject<UShooterMoveComponent>(TEXT("MoveComp"));
+	WeaponComp = CreateDefaultSubobject<UShooterWeaponComponent>(TEXT("WeaponComp"));
+	CoverComp = CreateDefaultSubobject<UShooterCoverComponent>(TEXT("CoverComp"));
 	// 플레이어는 SetDefaultSubobjectClass로 회복 체력(UPlayerHealthComponent)을 넣는다
 	HealthComp = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
 
 	bUseControllerRotationYaw = false;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	Move->bOrientRotationToMovement = true;
-	// 속도, 가속, 감속, 마찰, 회전 속도는 PlayerMoveComponent가 ULocomotionSettings에서 상태별로 적용한다.
+	// 속도, 가속, 감속, 마찰, 회전 속도는 ShooterMoveComponent가 ULocomotionSettings에서 상태별로 적용한다.
 	Move->NavAgentProps.bCanCrouch = true;
 	// 엔진 기본(44.77도)은 45도 경사를 근소하게 못 걷는다. 맵 턱의 단순 충돌이 45도로 깎여 있으면(Metro 철도 앞 턱)
 	// 경사로도 계단으로도 못 올라가 막힌다.

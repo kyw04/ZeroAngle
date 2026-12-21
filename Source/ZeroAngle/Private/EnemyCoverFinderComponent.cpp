@@ -6,7 +6,7 @@
 #include "EnemyCombatPositionComponent.h"
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
-#include "PlayerCoverComponent.h"
+#include "ShooterCoverComponent.h"
 #include "ShooterAIMath.h"
 #include "TacticalPositionSubsystem.h"
 #include "Components/CapsuleComponent.h"
@@ -96,7 +96,7 @@ float UEnemyCoverFinderComponent::FindEdgeDistance(const FVector& Stand, const F
 {
 	const FVector R = FCoverMath::WallRight(WallNormal);
 	const float Radius = OwnerEnemy->GetCapsuleComponent()->GetScaledCapsuleRadius();
-	const UPlayerCoverComponent* Cover = OwnerEnemy->GetCoverComp();
+	const UShooterCoverComponent* Cover = OwnerEnemy->GetCoverComp();
 	const float Waist = Cover ? Cover->WaistTraceHeight : 70.f;
 	const float Length = Radius + (Cover ? Cover->TraceDistance : 60.f);
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(EnemyCoverEdge), false, OwnerEnemy);
@@ -126,7 +126,7 @@ float UEnemyCoverFinderComponent::FindEdgeDistance(const FVector& Stand, const F
 const UPrimitiveComponent* UEnemyCoverFinderComponent::FindTargetCoverWall(const AActor* Target) const
 {
 	const AShooterCharacter* Body = Cast<AShooterCharacter>(Target);
-	const UPlayerCoverComponent* TargetCover = Body ? Body->GetCoverComp() : nullptr;
+	const UShooterCoverComponent* TargetCover = Body ? Body->GetCoverComp() : nullptr;
 	if (!TargetCover || !TargetCover->IsInCover())
 		return nullptr;
 	// 목표 허리에서 붙은 벽 쪽(법선 반대)으로 찔러 벽 부품을 얻는다
@@ -141,7 +141,7 @@ const UPrimitiveComponent* UEnemyCoverFinderComponent::FindTargetCoverWall(const
 
 bool UEnemyCoverFinderComponent::BuildSpot(const FVector& Origin, const AActor* Target, const FVector& TargetEye, const UPrimitiveComponent* TargetWall, FEnemyCoverSpot& Out, FCoverSearchStats& Stats) const
 {
-	UPlayerCoverComponent* Cover = OwnerEnemy->GetCoverComp();
+	UShooterCoverComponent* Cover = OwnerEnemy->GetCoverComp();
 	const FVector AwayDir = (Origin - Target->GetActorLocation()).GetSafeNormal2D();
 	const float Radius = OwnerEnemy->GetCapsuleComponent()->GetScaledCapsuleRadius();
 

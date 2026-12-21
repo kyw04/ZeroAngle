@@ -1,9 +1,9 @@
-#include "PlayerCoverComponent.h"
+#include "ShooterCoverComponent.h"
 
 #include "CoverMath.h"
 #include "ShooterCharacter.h"
-#include "PlayerMoveComponent.h"
-#include "PlayerWeaponComponent.h"
+#include "ShooterMoveComponent.h"
+#include "ShooterWeaponComponent.h"
 #include "PlayerAnim.h"
 #include "Components/CapsuleComponent.h"
 #include "EnhancedInputComponent.h"
@@ -39,7 +39,7 @@ static TAutoConsoleVariable<int32> CVarCoverDebug(
 	0,
 	TEXT("1이면 엄폐 트레이스와 판정(높이, 끝, 모서리)을 화면에 그린다."));
 
-UPlayerCoverComponent::UPlayerCoverComponent()
+UShooterCoverComponent::UShooterCoverComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
 	// 엄폐 키 기본값. BP나 맵에 놓인 플레이어가 값을 비워 둬도 E가 동작하게 한다.
@@ -48,7 +48,7 @@ UPlayerCoverComponent::UPlayerCoverComponent()
 		CoverAction = CoverActionFinder.Object;
 }
 
-void UPlayerCoverComponent::BeginPlay()
+void UShooterCoverComponent::BeginPlay()
 {
 	Super::BeginPlay();
 	// 이동 컴포넌트가 이번 프레임 속도를 정한 뒤 엄폐 위치·회전을 고친다
@@ -60,7 +60,7 @@ void UPlayerCoverComponent::BeginPlay()
 		Me->GetMesh()->AddTickPrerequisiteComponent(this);
 }
 
-bool UPlayerCoverComponent::TraceWall(const FVector& Start, const FVector& Dir, float Length, FHitResult& OutHit) const
+bool UShooterCoverComponent::TraceWall(const FVector& Start, const FVector& Dir, float Length, FHitResult& OutHit) const
 {
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(CoverProbe), false, Me);
 	TArray<AActor*> Attached;
@@ -73,7 +73,7 @@ bool UPlayerCoverComponent::TraceWall(const FVector& Start, const FVector& Dir, 
 	return bHit;
 }
 
-bool UPlayerCoverComponent::TraceCorner(const FVector& Origin, const FVector& WallNormal, const FVector& WallPoint, float Sign, FHitResult& OutHit) const
+bool UShooterCoverComponent::TraceCorner(const FVector& Origin, const FVector& WallNormal, const FVector& WallPoint, float Sign, FHitResult& OutHit) const
 {
 	const FVector N = WallNormal.GetSafeNormal2D();
 	const FVector R = FCoverMath::WallRight(N);
@@ -87,7 +87,7 @@ bool UPlayerCoverComponent::TraceCorner(const FVector& Origin, const FVector& Wa
 	return FVector::DotProduct(OutHit.ImpactNormal.GetSafeNormal2D(), R * Sign) > 0.7f;
 }
 
-bool UPlayerCoverComponent::ProbeWall(const FVector& Origin, const FVector& WallNormal, FCoverInfo& Out) const
+bool UShooterCoverComponent::ProbeWall(const FVector& Origin, const FVector& WallNormal, FCoverInfo& Out) const
 {
 	if (!Me || WallNormal.IsNearlyZero())
 		return false;
@@ -137,7 +137,7 @@ bool UPlayerCoverComponent::ProbeWall(const FVector& Origin, const FVector& Wall
 	return true;
 }
 
-void UPlayerCoverComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+void UShooterCoverComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	if (!Me)
@@ -178,7 +178,7 @@ void UPlayerCoverComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	}
 }
 
-void UPlayerCoverComponent::DrawDebug(const FCoverInfo& Shown, bool bValid) const
+void UShooterCoverComponent::DrawDebug(const FCoverInfo& Shown, bool bValid) const
 {
 	const FVector Head = Me->GetActorLocation() + FVector(0.f, 0.f, 110.f);
 	const FString Text = bValid
@@ -193,7 +193,7 @@ void UPlayerCoverComponent::DrawDebug(const FCoverInfo& Shown, bool bValid) cons
 		DrawDebugDirectionalArrow(GetWorld(), Shown.WallPoint, Shown.WallPoint + Shown.WallNormal * 40.f, 10.f, FColor::Cyan, false, 0.f, 0, 1.5f);
 }
 
-void UPlayerCoverComponent::NotifyPushingIntoWall(const FVector& MoveDir, const FVector& WallNormal)
+void UShooterCoverComponent::NotifyPushingIntoWall(const FVector& MoveDir, const FVector& WallNormal)
 {
 	if (bInCover || !Me || (!bAutoAttach && !bKeyApproach))
 		return;
@@ -215,7 +215,7 @@ void UPlayerCoverComponent::NotifyPushingIntoWall(const FVector& MoveDir, const 
 	LastPushFrame = Frame;
 	PushTime += GetWorld()->GetDeltaSeconds();
 
-	const UPlayerMoveComponent* Move = Me->GetMoveComp();
+	const UShooterMoveComponent* Move = Me->GetMoveComp();
 	const bool bAiming = Move && Move->IsAiming();
 	const bool bSprinting = Move && Move->bSprintHeld;
 	if (!FCoverMath::ShouldAttach(PushTime, bAiming, bSprinting))
@@ -227,7 +227,7 @@ void UPlayerCoverComponent::NotifyPushingIntoWall(const FVector& MoveDir, const 
 	EnterCover(NewInfo, MoveDir);
 }
 
-FVector UPlayerCoverComponent::WallStandPoint(const FCoverInfo& InInfo, const FVector& From) const
+FVector UShooterCoverComponent::WallStandPoint(const FCoverInfo& InInfo, const FVector& From) const
 {
 	const float Radius = Me->GetCapsuleComponent()->GetScaledCapsuleRadius();
 	const FVector N = InInfo.WallNormal;
@@ -236,7 +236,7 @@ FVector UPlayerCoverComponent::WallStandPoint(const FCoverInfo& InInfo, const FV
 	return P;
 }
 
-void UPlayerCoverComponent::EnterCover(const FCoverInfo& NewInfo, const FVector& MoveDir)
+void UShooterCoverComponent::EnterCover(const FCoverInfo& NewInfo, const FVector& MoveDir)
 {
 	bInCover = true;
 	bKeyApproach = false;
@@ -262,7 +262,7 @@ void UPlayerCoverComponent::EnterCover(const FCoverInfo& NewInfo, const FVector&
 	bCrouchedByCover = false;
 	UpdateCrouchForHeight();
 
-	if (UPlayerMoveComponent* Move = Me->GetMoveComp())
+	if (UShooterMoveComponent* Move = Me->GetMoveComp())
 		Move->SetStrafe(false);
 	Me->GetCharacterMovement()->bOrientRotationToMovement = false;
 	Me->GetCharacterMovement()->bUseControllerDesiredRotation = false;
@@ -275,7 +275,7 @@ void UPlayerCoverComponent::EnterCover(const FCoverInfo& NewInfo, const FVector&
 		StartBlend(EBlend::Attach, Stand, AttachBlendTime);
 }
 
-void UPlayerCoverComponent::LeaveCover()
+void UShooterCoverComponent::LeaveCover()
 {
 	if (!bInCover)
 		return;
@@ -292,11 +292,11 @@ void UPlayerCoverComponent::LeaveCover()
 	if (bCrouchedByCover && Me->bIsCrouched)
 		Me->UnCrouch();
 	bCrouchedByCover = false;
-	if (UPlayerMoveComponent* Move = Me->GetMoveComp())
+	if (UShooterMoveComponent* Move = Me->GetMoveComp())
 		Move->SetStrafe(Move->IsAiming());
 }
 
-void UPlayerCoverComponent::UpdateCrouchForHeight()
+void UShooterCoverComponent::UpdateCrouchForHeight()
 {
 	if (bPeeking)
 		return;
@@ -312,7 +312,7 @@ void UPlayerCoverComponent::UpdateCrouchForHeight()
 	}
 }
 
-void UPlayerCoverComponent::UpdateCoverTick(float DeltaTime)
+void UShooterCoverComponent::UpdateCoverTick(float DeltaTime)
 {
 	if (Me->GetCharacterMovement()->IsFalling())
 	{
@@ -324,7 +324,7 @@ void UPlayerCoverComponent::UpdateCoverTick(float DeltaTime)
 	// 전환 중엔 벽 정보·내밀기·회전을 그대로 두고 클립을 따라 옮기기만 한다
 	if (IsTransitioning())
 	{
-		UPlayerWeaponComponent* Weapon = Me->GetWeaponComp();
+		UShooterWeaponComponent* Weapon = Me->GetWeaponComp();
 		if (IsTurnLateEnough())
 		{
 			// 좌우 전환이 거의 끝났으면 카메라 어깨(조준점)를 먼저 새 쪽으로 옮기고, 눌러 둔 우클릭이 있으면 조준한다
@@ -379,9 +379,9 @@ void UPlayerCoverComponent::UpdateCoverTick(float DeltaTime)
 	UpdateRotation(DeltaTime);
 }
 
-void UPlayerCoverComponent::UpdatePeek()
+void UShooterCoverComponent::UpdatePeek()
 {
-	UPlayerWeaponComponent* Weapon = Me->GetWeaponComp();
+	UShooterWeaponComponent* Weapon = Me->GetWeaponComp();
 	const bool bWantPeek = Weapon && Weapon->GetAimState() != EAimState::None;
 
 	if (bWantPeek && !bPeeking)
@@ -409,14 +409,14 @@ void UPlayerCoverComponent::UpdatePeek()
 			PeekOffset = FCoverMath::WallRight(Info.WallNormal) * (bRight ? 1.f : -1.f) * PeekSideDistance;
 			StartBlend(EBlend::Peek, PeekBase + PeekOffset, PeekBlendTime);
 		}
-		if (UPlayerMoveComponent* Move = Me->GetMoveComp())
+		if (UShooterMoveComponent* Move = Me->GetMoveComp())
 			Move->SetStrafe(true);
 	}
 	else if (!bWantPeek && bPeeking)
 	{
 		bPeeking = false;
 		PeekOffset = FVector::ZeroVector;
-		if (UPlayerMoveComponent* Move = Me->GetMoveComp())
+		if (UShooterMoveComponent* Move = Me->GetMoveComp())
 			Move->SetStrafe(false);
 		FVector Back = PeekHeight == ECoverHeight::Low ? Me->GetActorLocation() : PeekBase;
 		if (PeekHeight == ECoverHeight::Low)
@@ -428,28 +428,28 @@ void UPlayerCoverComponent::UpdatePeek()
 	}
 }
 
-FVector UPlayerCoverComponent::FacingDirection() const
+FVector UShooterCoverComponent::FacingDirection() const
 {
 	const FVector R = FCoverMath::WallRight(Info.WallNormal);
 	return Facing == ECoverSide::Right ? R : -R;
 }
 
-float UPlayerCoverComponent::GetClipSpeed() const
+float UShooterCoverComponent::GetClipSpeed() const
 {
 	return Info.Height == ECoverHeight::High ? HighMoveSpeed : LowMoveSpeed;
 }
 
-float UPlayerCoverComponent::GetMoveSpeed() const
+float UShooterCoverComponent::GetMoveSpeed() const
 {
 	return (Info.Height == ECoverHeight::High ? HighMoveSpeed : LowMoveSpeed) * FMath::Max(CVarCoverMoveSpeedScale.GetValueOnGameThread(), 0.1f);
 }
 
-bool UPlayerCoverComponent::WantsRotationControl() const
+bool UShooterCoverComponent::WantsRotationControl() const
 {
 	return bInCover && !bPeeking;
 }
 
-void UPlayerCoverComponent::UpdateRotation(float DeltaTime)
+void UShooterCoverComponent::UpdateRotation(float DeltaTime)
 {
 	if (!WantsRotationControl() || BlendKind == EBlend::Corner)
 		return;
@@ -464,7 +464,7 @@ void UPlayerCoverComponent::UpdateRotation(float DeltaTime)
 	Me->SetActorRotation(Rot);
 }
 
-void UPlayerCoverComponent::StartBlend(EBlend Kind, const FVector& Target, float Duration)
+void UShooterCoverComponent::StartBlend(EBlend Kind, const FVector& Target, float Duration)
 {
 	BlendKind = Kind;
 	BlendFrom = Me->GetActorLocation();
@@ -473,7 +473,7 @@ void UPlayerCoverComponent::StartBlend(EBlend Kind, const FVector& Target, float
 	BlendDuration = FMath::Max(Duration, KINDA_SMALL_NUMBER);
 }
 
-void UPlayerCoverComponent::TickBlend(float DeltaTime)
+void UShooterCoverComponent::TickBlend(float DeltaTime)
 {
 	BlendTime += DeltaTime;
 	const float Linear = FMath::Clamp(BlendTime / BlendDuration, 0.f, 1.f);
@@ -513,7 +513,7 @@ void UPlayerCoverComponent::TickBlend(float DeltaTime)
 	}
 }
 
-bool UPlayerCoverComponent::HandleMoveInput(const FVector& WorldInput, const FVector2D& Keys, const FVector& CamForward, const FVector& CamRight)
+bool UShooterCoverComponent::HandleMoveInput(const FVector& WorldInput, const FVector2D& Keys, const FVector& CamForward, const FVector& CamRight)
 {
 	const uint64 Frame = GFrameCounter;
 	const bool bNewInputFrame = LastInputFrame != Frame;
@@ -550,7 +550,7 @@ bool UPlayerCoverComponent::HandleMoveInput(const FVector& WorldInput, const FVe
 	if (BlendKind == EBlend::Attach || BlendKind == EBlend::Corner)
 		return true;
 	const ECoverMove MoveKind = FCoverMath::DecideKeyMove(Keys, CamForward, HeldAlongSign != 0.f ? HeldAlongSign : 1.f, Info);
-	const UPlayerMoveComponent* Move = Me->GetMoveComp();
+	const UShooterMoveComponent* Move = Me->GetMoveComp();
 	// 벽에서 멀어지거나, 전력질주 키를 누른 채 벽 쪽이 아닌 방향으로 움직이면 엄폐를 풀고 평소처럼 이동한다
 	if (MoveKind == ECoverMove::Leave || (Move && Move->bSprintHeld && MoveKind != ECoverMove::Stay))
 	{
@@ -612,7 +612,7 @@ bool UPlayerCoverComponent::HandleMoveInput(const FVector& WorldInput, const FVe
 	}
 }
 
-bool UPlayerCoverComponent::TryTurnCorner(ECoverSide Side)
+bool UShooterCoverComponent::TryTurnCorner(ECoverSide Side)
 {
 	const float Sign = Side == ECoverSide::Right ? 1.f : -1.f;
 	const FVector Origin = Me->GetActorLocation();
@@ -667,7 +667,7 @@ bool UPlayerCoverComponent::TryTurnCorner(ECoverSide Side)
 	return true;
 }
 
-bool UPlayerCoverComponent::CanAimNow() const
+bool UShooterCoverComponent::CanAimNow() const
 {
 	// 조준 후 돌아오는 중엔 다시 조준하면 돌기를 끊고 바로 조준한다
 	// 좌우 전환은 거의 다 돈 뒤(TurnAimAllowAt)부터 조준할 수 있다. 누르면 남은 부분을 끊고 조준한다.
@@ -676,7 +676,7 @@ bool UPlayerCoverComponent::CanAimNow() const
 	return !bInCover || bPeeking || FCoverMath::CanAim(Info);
 }
 
-bool UPlayerCoverComponent::IsLookingAwayFromWall() const
+bool UShooterCoverComponent::IsLookingAwayFromWall() const
 {
 	if (!bInCover || !Me || !Me->IsPlayerControlled())
 		return false;
@@ -685,12 +685,12 @@ bool UPlayerCoverComponent::IsLookingAwayFromWall() const
 	return FVector::DotProduct(Look, Out) >= FMath::Cos(FMath::DegreesToRadians(CVarCoverOpenAimAngle.GetValueOnGameThread()));
 }
 
-void UPlayerCoverComponent::UpdatePeekClearance(float DeltaTime)
+void UShooterCoverComponent::UpdatePeekClearance(float DeltaTime)
 {
 	bPeekClearing = false;
 	if (!bInCover || !bPeeking || PeekHeight != ECoverHeight::High || BlendKind != EBlend::None || IsTransitioning())
 		return;
-	const UPlayerWeaponComponent* Weapon = Me->GetWeaponComp();
+	const UShooterWeaponComponent* Weapon = Me->GetWeaponComp();
 	if (!Weapon || PeekExtra >= PeekMaxExtraDistance)
 		return;
 	// 몸이 조준 방향으로 다 돌기 전엔 총이 돌면서 벽을 스치므로 보지 않는다 (다 돈 뒤 걸리는 것만 본다)
@@ -717,19 +717,19 @@ void UPlayerCoverComponent::UpdatePeekClearance(float DeltaTime)
 	UE_LOG(LogTemp, Verbose, TEXT("[Cover] 총이 벽에 걸려 더 나간다 (더 나간 거리 %.0fcm)"), PeekExtra);
 }
 
-bool UPlayerCoverComponent::IsTurnLateEnough() const
+bool UShooterCoverComponent::IsTurnLateEnough() const
 {
 	return TransKind == ECoverTransition::Turn && TransTime >= TransCurve.Duration * TurnAimAllowAt;
 }
 
-bool UPlayerCoverComponent::CanToggleCrouch() const
+bool UShooterCoverComponent::CanToggleCrouch() const
 {
 	if (IsTransitioning())
 		return false;
 	return !bInCover || FCoverMath::CanToggleCrouch(Info.Height);
 }
 
-bool UPlayerCoverComponent::HandleSprintPressed()
+bool UShooterCoverComponent::HandleSprintPressed()
 {
 	if (!bInCover)
 		return true;
@@ -743,16 +743,16 @@ bool UPlayerCoverComponent::HandleSprintPressed()
 	return true;
 }
 
-bool UPlayerCoverComponent::CanPlayTransition(bool bAllowDuringReload) const
+bool UShooterCoverComponent::CanPlayTransition(bool bAllowDuringReload) const
 {
-	const UPlayerWeaponComponent* Weapon = Me ? Me->GetWeaponComp() : nullptr;
+	const UShooterWeaponComponent* Weapon = Me ? Me->GetWeaponComp() : nullptr;
 	if (bAllowDuringReload)
 		Weapon = nullptr;
 	// 엿보기에서 돌아오는 중엔 아직 엄폐 끝 바깥에 있다. 거기서 클립을 틀면 돌아오기가 끊겨 밖에 남는다.
 	return Me && Me->GetMesh() && Me->GetMesh()->GetAnimInstance() && !(Weapon && Weapon->IsReloading()) && BlendKind != EBlend::Unpeek;
 }
 
-UAnimSequence* UPlayerCoverComponent::FindTransitionClip(ECoverTransition Kind, ECoverHeight Height, bool bMirror)
+UAnimSequence* UShooterCoverComponent::FindTransitionClip(ECoverTransition Kind, ECoverHeight Height, bool bMirror)
 {
 	const TCHAR* KindName = Kind == ECoverTransition::Enter ? TEXT("Enter") : Kind == ECoverTransition::Exit ? TEXT("Exit")
 		: Kind == ECoverTransition::Turn ? TEXT("Turn") : Kind == ECoverTransition::ToCover ? TEXT("ToCover") : nullptr;
@@ -768,7 +768,7 @@ UAnimSequence* UPlayerCoverComponent::FindTransitionClip(ECoverTransition Kind, 
 	return Clip;
 }
 
-bool UPlayerCoverComponent::StartTransition(ECoverTransition Kind, UAnimSequence* Clip, const FVector& Target, float DuringYaw, bool bSetEndYaw, float EndYaw, ECoverSide EndFacing,
+bool UShooterCoverComponent::StartTransition(ECoverTransition Kind, UAnimSequence* Clip, const FVector& Target, float DuringYaw, bool bSetEndYaw, float EndYaw, ECoverSide EndFacing,
 	float ClipEnd, float PlayRate, bool bYawFromClip)
 {
 	UAnimInstance* Anim = Me && Me->GetMesh() ? Me->GetMesh()->GetAnimInstance() : nullptr;
@@ -799,7 +799,7 @@ bool UPlayerCoverComponent::StartTransition(ECoverTransition Kind, UAnimSequence
 	}
 	// 장전 몽타주가 같은 슬롯이라 전환 클립과 같이 못 튼다. 장전은 멈췄다가 전환이 끝나면 멈춘 곳부터 이어서 한다.
 	bReloadAfterTransition = false;
-	if (UPlayerWeaponComponent* Weapon = Me->GetWeaponComp())
+	if (UShooterWeaponComponent* Weapon = Me->GetWeaponComp())
 	{
 		if (Weapon->IsReloading())
 		{
@@ -844,7 +844,7 @@ bool UPlayerCoverComponent::StartTransition(ECoverTransition Kind, UAnimSequence
 	return true;
 }
 
-void UPlayerCoverComponent::TickTransition(float DeltaTime)
+void UShooterCoverComponent::TickTransition(float DeltaTime)
 {
 	// 진행 시간은 클립 시간으로 센다 (재생 속도만큼 빨리 간다)
 	const float ClipDelta = DeltaTime * TransRate;
@@ -886,7 +886,7 @@ void UPlayerCoverComponent::TickTransition(float DeltaTime)
 		FinishTransition();
 }
 
-void UPlayerCoverComponent::FinishTransition()
+void UShooterCoverComponent::FinishTransition()
 {
 	const ECoverTransition Kind = TransKind;
 	TransKind = ECoverTransition::None;
@@ -919,7 +919,7 @@ void UPlayerCoverComponent::FinishTransition()
 	}
 }
 
-void UPlayerCoverComponent::CancelTransition()
+void UShooterCoverComponent::CancelTransition()
 {
 	if (!IsTransitioning())
 		return;
@@ -931,22 +931,22 @@ void UPlayerCoverComponent::CancelTransition()
 	ResumeReloadAfterTransition();
 }
 
-void UPlayerCoverComponent::ResumeReloadAfterTransition()
+void UShooterCoverComponent::ResumeReloadAfterTransition()
 {
 	if (!bReloadAfterTransition)
 		return;
 	bReloadAfterTransition = false;
-	if (UPlayerWeaponComponent* Weapon = Me->GetWeaponComp())
+	if (UShooterWeaponComponent* Weapon = Me->GetWeaponComp())
 		Weapon->ResumeReload(ReloadResumeProgress);
 	ReloadResumeProgress = 0.f;
 }
 
-void UPlayerCoverComponent::UpdateApproach()
+void UShooterCoverComponent::UpdateApproach()
 {
 	ApproachAlphaNow = 1.f;
 	const bool bHasInput = LastInputFrame + 1 >= GFrameCounter && !LastInputDir.IsNearlyZero();
 	const UCharacterMovementComponent* CharMove = Me->GetCharacterMovement();
-	const UPlayerMoveComponent* Move = Me->GetMoveComp();
+	const UShooterMoveComponent* Move = Me->GetMoveComp();
 	const bool bAiming = Move && Move->IsAiming();
 	const bool bSprinting = Move && Move->bSprintHeld;
 
@@ -999,7 +999,7 @@ void UPlayerCoverComponent::UpdateApproach()
 	}
 }
 
-bool UPlayerCoverComponent::FindApproachWall(const FVector& Dir, float Range, FCoverInfo& OutInfo, FVector& OutStand, float& OutMoveDot) const
+bool UShooterCoverComponent::FindApproachWall(const FVector& Dir, float Range, FCoverInfo& OutInfo, FVector& OutStand, float& OutMoveDot) const
 {
 	const UCapsuleComponent* Capsule = Me->GetCapsuleComponent();
 	const float Radius = Capsule->GetScaledCapsuleRadius();
@@ -1019,26 +1019,26 @@ bool UPlayerCoverComponent::FindApproachWall(const FVector& Dir, float Range, FC
 	return ProbeWall(OutStand, N, OutInfo) && OutInfo.Height != ECoverHeight::None;
 }
 
-float UPlayerCoverComponent::GetEnterDistance(ECoverHeight Height)
+float UShooterCoverComponent::GetEnterDistance(ECoverHeight Height)
 {
 	UAnimSequence* Clip = FindTransitionClip(ECoverTransition::Enter, Height, false);
 	return Clip ? Clip->ExtractRootMotionFromRange(0.0, Clip->GetPlayLength(), FAnimExtractContext(0.0, true)).GetTranslation().Size2D() : 0.f;
 }
 
-void UPlayerCoverComponent::SetupPlayerInputBinding(UEnhancedInputComponent* PlayerInputComponent)
+void UShooterCoverComponent::SetupPlayerInputBinding(UEnhancedInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputBinding(PlayerInputComponent);
 	if (CoverAction)
-		PlayerInputComponent->BindAction(CoverAction, ETriggerEvent::Started, this, &UPlayerCoverComponent::HandleCoverKey);
+		PlayerInputComponent->BindAction(CoverAction, ETriggerEvent::Started, this, &UShooterCoverComponent::HandleCoverKey);
 	else
 		UE_LOG(LogTemp, Warning, TEXT("[Cover] CoverAction이 비어 있어 엄폐 키가 동작하지 않음 (BP에서 IA_Cover 지정 필요)"));
 }
 
-void UPlayerCoverComponent::HandleCoverKey()
+void UShooterCoverComponent::HandleCoverKey()
 {
 	if (!Me)
 		return;
-	const UPlayerMoveComponent* Move = Me->GetMoveComp();
+	const UShooterMoveComponent* Move = Me->GetMoveComp();
 	const bool bAiming = Move && Move->IsAiming();
 	const bool bAtFacingEdge = bInCover && (Facing == ECoverSide::Right ? Info.bAtRightEdge : Info.bAtLeftEdge);
 	switch (FCoverMath::DecideCoverKey(bInCover, IsTransitioning(), bAiming, bAtFacingEdge))
@@ -1080,7 +1080,7 @@ void UPlayerCoverComponent::HandleCoverKey()
 	}
 }
 
-bool UPlayerCoverComponent::TryCrossToCover(ECoverSide Side)
+bool UShooterCoverComponent::TryCrossToCover(ECoverSide Side)
 {
 	// 진단: 플레이어 건너가기가 왜 안 되는지 (같은 이유는 1초에 한 번만)
 	auto Fail = [this](const FString& Why)
@@ -1139,7 +1139,7 @@ bool UPlayerCoverComponent::TryCrossToCover(ECoverSide Side)
 	return StartTransition(ECoverTransition::ToCover, Clip, Target, N.Rotation().Yaw, false, 0.f, EndFacing);
 }
 
-bool UPlayerCoverComponent::TryStartTurn(ECoverSide Pressed)
+bool UShooterCoverComponent::TryStartTurn(ECoverSide Pressed)
 {
 	// 걷기 클립이 시작되는 속도보다 느리면 멈춰 있는 것으로 본다 (UPlayerAnim과 같은 za.CoverMoveStartSpeed)
 	static const IConsoleVariable* StartSpeedVar = IConsoleManager::Get().FindConsoleVariable(TEXT("za.CoverMoveStartSpeed"));
@@ -1165,7 +1165,7 @@ bool UPlayerCoverComponent::TryStartTurn(ECoverSide Pressed)
 	return StartTransition(ECoverTransition::Turn, Clip, Target, CoverYaw, false, CoverYaw, Pressed, -1.f, TurnRate);
 }
 
-bool UPlayerCoverComponent::StartAimReturn(const FVector& Target)
+bool UShooterCoverComponent::StartAimReturn(const FVector& Target)
 {
 	if (CVarCoverAimReturnClip.GetValueOnGameThread() == 0 || !CanPlayTransition(true))
 		return false;
@@ -1240,7 +1240,7 @@ bool UPlayerCoverComponent::StartAimReturn(const FVector& Target)
 	return StartTransition(ECoverTransition::AimReturn, Clip, Target, CoverYaw, true, CoverYaw, Facing, TurnEnd, AimReturnPlayRate, true);
 }
 
-bool UPlayerCoverComponent::StartExit()
+bool UShooterCoverComponent::StartExit()
 {
 	if (!bInCover || bPeeking || IsTransitioning() || !CanPlayTransition(true))
 		return false;

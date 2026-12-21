@@ -1,14 +1,14 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "PlayerBaseComponent.h"
+#include "ShooterComponentBase.h"
 #include "WeaponTypes.h"
 #include "AimCameraComponent.generated.h"
 
 // 조준 상태(지향/견착/정조준)에 따라 스프링암 길이·위치와 FOV를 부드럽게 바꾼다.
 // 정조준 카메라는 애니메이션되는 총이 아니라 캐릭터 기준의 고정 지점으로 보간해, 총 모션에 화면이 끌려 흔들리지 않는다.
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
-class ZEROANGLE_API UAimCameraComponent : public UPlayerBaseComponent
+class ZEROANGLE_API UAimCameraComponent : public UShooterComponentBase
 {
 	GENERATED_BODY()
 

@@ -8,7 +8,7 @@
 
 class AEnemy;
 class AWeapon;
-class UPlayerWeaponComponent;
+class UShooterWeaponComponent;
 class UShooterAIDriver;
 struct FHitscanResult;
 
@@ -16,7 +16,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnEnemyShotFired, FVector, Muzzl
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnEnemyReloadStarted);
 
 /** 사격 결정만 한다: 반응 시간·점사·조준 오차(퍼짐)·견제 빗나감·아군 오사 방지로 조준점과 쏠 때를 정해
- *  드라이버(UShooterAIDriver)로 플레이어와 같은 공용 무기(UPlayerWeaponComponent)를 쏘고 장전한다. */
+ *  드라이버(UShooterAIDriver)로 플레이어와 같은 공용 무기(UShooterWeaponComponent)를 쏘고 장전한다. */
 UCLASS(ClassGroup=(AI), meta=(BlueprintSpawnableComponent))
 class ZEROANGLE_API UEnemyWeaponComponent : public UActorComponent
 {
@@ -154,7 +154,7 @@ protected:
 
 private:
 	UShooterAIDriver* GetDriver() const;
-	UPlayerWeaponComponent* GetBodyWeapon() const;
+	UShooterWeaponComponent* GetBodyWeapon() const;
 	AWeapon* GetGun() const;
 	FVector GetMuzzleLocation() const;
 	FVector GetTargetCenter(const AActor* TargetActor) const;

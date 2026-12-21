@@ -3,22 +3,22 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "PlayerBaseComponent.h"
+#include "ShooterComponentBase.h"
 #include "LocomotionTypes.h"
 #include "Components/ActorComponent.h"
-#include "PlayerMoveComponent.generated.h"
+#include "ShooterMoveComponent.generated.h"
 
 
 struct FInputActionValue;
 
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
-class ZEROANGLE_API UPlayerMoveComponent : public UPlayerBaseComponent
+class ZEROANGLE_API UShooterMoveComponent : public UShooterComponentBase
 {
 	GENERATED_BODY()
 
 public:
 	// Sets default values for this component's properties
-	UPlayerMoveComponent();
+	UShooterMoveComponent();
 
 protected:
 	// Called when the game starts

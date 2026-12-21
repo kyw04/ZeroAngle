@@ -7,9 +7,9 @@
 
 class AShooterCharacter;
 class UHealthComponent;
-class UPlayerMoveComponent;
-class UPlayerWeaponComponent;
-class UPlayerCoverComponent;
+class UShooterMoveComponent;
+class UShooterWeaponComponent;
+class UShooterCoverComponent;
 
 // 맞음: 체력이 실제로 깎였을 때. Source = 쏜 쪽(가해 컨트롤러의 폰, 없으면 피해를 준 액터, 둘 다 없으면 null), SourceLocation = 그 위치
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnBodyHit, float /*Damage*/, AActor* /*Source*/, FVector /*SourceLocation*/);
@@ -30,13 +30,13 @@ protected:
 	virtual void BeginPlay() override;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
-	TObjectPtr<UPlayerMoveComponent> MoveComp;
+	TObjectPtr<UShooterMoveComponent> MoveComp;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
-	TObjectPtr<UPlayerWeaponComponent> WeaponComp;
+	TObjectPtr<UShooterWeaponComponent> WeaponComp;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
-	TObjectPtr<UPlayerCoverComponent> CoverComp;
+	TObjectPtr<UShooterCoverComponent> CoverComp;
 
 	// 체력 (서브오브젝트 이름 "Health"). 플레이어는 회복이 붙은 UPlayerHealthComponent로 바꿔 만든다
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
@@ -56,9 +56,9 @@ protected:
 	virtual void HandleBodyDeath();
 
 public:
-	UPlayerMoveComponent* GetMoveComp() const { return MoveComp; }
-	UPlayerWeaponComponent* GetWeaponComp() const { return WeaponComp; }
-	UPlayerCoverComponent* GetCoverComp() const { return CoverComp; }
+	UShooterMoveComponent* GetMoveComp() const { return MoveComp; }
+	UShooterWeaponComponent* GetWeaponComp() const { return WeaponComp; }
+	UShooterCoverComponent* GetCoverComp() const { return CoverComp; }
 	UHealthComponent* GetHealthComp() const { return HealthComp; }
 
 	FOnBodyHit OnBodyHit;

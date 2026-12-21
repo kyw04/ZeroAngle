@@ -1,7 +1,7 @@
 #include "ShooterHUDWidget.h"
 
-#include "PlayerWeaponComponent.h"
-#include "PlayerMoveComponent.h"
+#include "ShooterWeaponComponent.h"
+#include "ShooterMoveComponent.h"
 #include "PlayerCharacter.h"
 #include "Weapon.h"
 #include "WeaponData.h"
@@ -15,7 +15,7 @@
 #include "ObjectiveActor.h"
 #include "ObjectiveMath.h"
 #include "ObjectiveSubsystem.h"
-#include "PlayerCoverComponent.h"
+#include "ShooterCoverComponent.h"
 #include "PlayerObjectiveComponent.h"
 #include "InputMappingContext.h"
 #include "InputAction.h"
@@ -34,7 +34,7 @@ void UShooterHUDWidget::NativeOnInitialized()
 	if (HitMarkerBottomRight) HitMarkerBottomRight->SetRenderTransformAngle(135.f);
 }
 
-void UShooterHUDWidget::Init(UPlayerWeaponComponent* InWeaponComp, UCameraComponent* InCamera)
+void UShooterHUDWidget::Init(UShooterWeaponComponent* InWeaponComp, UCameraComponent* InCamera)
 {
 	WeaponComp = InWeaponComp;
 	Camera = InCamera;
@@ -103,7 +103,7 @@ void UShooterHUDWidget::HandleHitConfirmed(EHitKind Kind)
 
 void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 {
-	const UPlayerWeaponComponent* WC = WeaponComp.Get();
+	const UShooterWeaponComponent* WC = WeaponComp.Get();
 	const AWeapon* Weapon = WC ? WC->GetCurrentWeapon() : nullptr;
 	const bool bHasWeapon = Weapon && Weapon->GetData();
 

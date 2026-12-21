@@ -13,7 +13,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Camera/CameraComponent.h"
 #include "PlayerCharacter.h"
-#include "PlayerWeaponComponent.h"
+#include "ShooterWeaponComponent.h"
 #include "PlayerAnim.h"
 #include "Weapon.h"
 

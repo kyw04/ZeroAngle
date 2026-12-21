@@ -17,9 +17,9 @@
 #include "Camera/CameraComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "PlayerCharacter.h"
-#include "PlayerMoveComponent.h"
-#include "PlayerWeaponComponent.h"
-#include "PlayerCoverComponent.h"
+#include "ShooterMoveComponent.h"
+#include "ShooterWeaponComponent.h"
+#include "ShooterCoverComponent.h"
 #include "Weapon.h"
 #include "PlayerAnim.h"
 #include "Animation/AnimMontage.h"
@@ -86,7 +86,7 @@ namespace
 		const float Y = OffsetYFromMin >= 0.f ? Origin.Y - Extent.Y + OffsetYFromMin : Origin.Y + OffsetY;
 		const float HalfHeight = Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 		const FVector Pos(Origin.X - Extent.X - Gap, Y, Origin.Z - Extent.Z + HalfHeight + 2.f);
-		if (UPlayerCoverComponent* CoverComp = Player->GetCoverComp())
+		if (UShooterCoverComponent* CoverComp = Player->GetCoverComp())
 			CoverComp->LeaveCover();
 		Player->UnCrouch();
 		Player->TeleportTo(Pos, FRotator::ZeroRotator);
@@ -98,7 +98,7 @@ namespace
 
 	void RunCoverPhases(APlayerCharacter* Player, TSharedRef<FCoverRun> Run, const TCHAR* LogTag, bool bAutoCover = true)
 	{
-		UPlayerMoveComponent* Move = Player->GetMoveComp();
+		UShooterMoveComponent* Move = Player->GetMoveComp();
 		Move->bDebugDrive = true;
 		Move->DebugGait = EGait::Run;
 		Move->bDebugCrouch = false;
@@ -114,8 +114,8 @@ namespace
 			APlayerCharacter* P = WeakPlayer.Get();
 			if (!P)
 				return false;
-			UPlayerMoveComponent* M = P->GetMoveComp();
-			UPlayerCoverComponent* C = P->GetCoverComp();
+			UShooterMoveComponent* M = P->GetMoveComp();
+			UShooterCoverComponent* C = P->GetCoverComp();
 
 			Run->Total += Dt;
 			Run->PhaseTime += Dt;
@@ -409,7 +409,7 @@ namespace
 			}
 			TSharedRef<FReadyRun> Run = MakeShared<FReadyRun>();
 			Run->Case = Case;
-			UPlayerMoveComponent* Move = Player->GetMoveComp();
+			UShooterMoveComponent* Move = Player->GetMoveComp();
 			Move->bDebugDrive = true;
 			Player->GetCoverComp()->bAutoAttach = true;	// 벽을 밀어 붙이는 테스트
 			Move->DebugGait = Case == 1 ? EGait::Walk : EGait::Run;
@@ -502,7 +502,7 @@ namespace
 				APlayerCharacter* P = WeakPlayer.Get();
 				if (!P)
 					return false;
-				UPlayerMoveComponent* M = P->GetMoveComp();
+				UShooterMoveComponent* M = P->GetMoveComp();
 				const UPlayerAnim* A = Cast<UPlayerAnim>(P->GetMesh()->GetAnimInstance());
 				Run->Total += Dt;
 				Run->PhaseTime += Dt;
@@ -701,7 +701,7 @@ namespace
 				// 탄을 줄여 두고 걷기 시작할 때 장전한다. [CoverAnim] 로그로 고른 클립을 본다.
 				auto StartReload = [](APlayerCharacter* P)
 				{
-					if (UPlayerWeaponComponent* W = P->GetWeaponComp())
+					if (UShooterWeaponComponent* W = P->GetWeaponComp())
 					{
 						if (AWeapon* Gun = W->GetCurrentWeapon())
 							Gun->AmmoInMag = 1;
@@ -790,7 +790,7 @@ namespace
 				APlayerCharacter* P = WeakPlayer.Get();
 				if (!P)
 					return false;
-				UPlayerCoverComponent* C = P->GetCoverComp();
+				UShooterCoverComponent* C = P->GetCoverComp();
 				T->Total += Dt;
 				const ECoverTransition Kind = C->GetTransition();
 				const FVector Head = P->GetMesh()->GetSocketLocation(TEXT("head"));
@@ -807,7 +807,7 @@ namespace
 							for (const FAnimMontageInstance* Inst : Anim->MontageInstances)
 								if (Inst && Inst->Montage)
 									Montages += FString::Printf(TEXT(" %s(%.2f@%.2f)"), *Inst->Montage->GetName(), Inst->GetWeight(), Inst->GetPosition());
-						const UPlayerWeaponComponent* W = P->GetWeaponComp();
+						const UShooterWeaponComponent* W = P->GetWeaponComp();
 						UE_LOG(LogTemp, Display, TEXT("[Trans] 머리 튐 t=%.2f %.1fcm %s Reloading=%d 몽타주:%s"), T->Total, HeadStep, *UEnum::GetValueAsString(Kind),
 							W && W->IsReloading() ? 1 : 0, *Montages);
 					}
@@ -910,7 +910,7 @@ namespace
 					}
 					T->bPrevPeek = C->IsPeeking();
 				}
-				if (const UPlayerWeaponComponent* RW = P->GetWeaponComp(); RW && RW->IsReloading() && C->IsInCover() && P->GetVelocity().Size2D() > 50.f)
+				if (const UShooterWeaponComponent* RW = P->GetWeaponComp(); RW && RW->IsReloading() && C->IsInCover() && P->GetVelocity().Size2D() > 50.f)
 				{
 					const FQuat Chest = P->GetMesh()->GetSocketTransform(TEXT("spine_05"), RTS_Component).GetRotation();
 					const FQuat Pelvis = P->GetMesh()->GetSocketTransform(TEXT("pelvis"), RTS_Component).GetRotation();
@@ -978,7 +978,7 @@ namespace
 			Run->Phases.Add({ 0.3f, FVector2D::ZeroVector });
 			auto Result = [Case](APlayerCharacter* P)
 			{
-				UPlayerCoverComponent* C = P->GetCoverComp();
+				UShooterCoverComponent* C = P->GetCoverComp();
 				UE_LOG(LogTemp, Display, TEXT("[CoverKey] case %d 결과 InCover=%d Approach=%d Trans=%s Pos=%s"), Case, C->IsInCover() ? 1 : 0,
 					C->IsKeyApproaching() ? 1 : 0, *UEnum::GetValueAsString(C->GetTransition()), *P->GetActorLocation().ToCompactString());
 			};

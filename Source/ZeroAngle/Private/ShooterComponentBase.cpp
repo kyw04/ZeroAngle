@@ -1,10 +1,10 @@
 ﻿// Fill out your copyright notice in the Description page of Project Settings.
 
 
-#include "PlayerBaseComponent.h"
+#include "ShooterComponentBase.h"
 
 // Sets default values for this component's properties
-UPlayerBaseComponent::UPlayerBaseComponent()
+UShooterComponentBase::UShooterComponentBase()
 {
 	// Set this component to be initialized when the game starts, and to be ticked every frame.  You can turn these features
 	// off to improve performance if you don't need them.
@@ -16,21 +16,21 @@ UPlayerBaseComponent::UPlayerBaseComponent()
 
 
 // Called when the game starts
-void UPlayerBaseComponent::BeginPlay()
+void UShooterComponentBase::BeginPlay()
 {
 	Super::BeginPlay();
 }
 
 
 // Called every frame
-void UPlayerBaseComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+void UShooterComponentBase::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
 	// ...
 }
 
-void UPlayerBaseComponent::InitializeComponent()
+void UShooterComponentBase::InitializeComponent()
 {
 	Super::InitializeComponent();
 	

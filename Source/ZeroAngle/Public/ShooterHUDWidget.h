@@ -6,7 +6,7 @@
 #include "HudFeedbackMath.h"
 #include "ShooterHUDWidget.generated.h"
 
-class UPlayerWeaponComponent;
+class UShooterWeaponComponent;
 class APlayerCharacter;
 class UCameraComponent;
 class UImage;
@@ -22,7 +22,7 @@ class ZEROANGLE_API UShooterHUDWidget : public UUserWidget
 
 public:
 	// 플레이어의 무기 컴포넌트에 연결한다 (CreateWidget 직후 호출)
-	void Init(UPlayerWeaponComponent* InWeaponComp, UCameraComponent* InCamera);
+	void Init(UShooterWeaponComponent* InWeaponComp, UCameraComponent* InCamera);
 
 	// 플레이어 몸의 맞음 알림에 연결한다 (Init 다음에 호출). 번쩍임과 맞은 방향 표시를 띄운다.
 	void BindBody(APlayerCharacter* Body);
@@ -190,7 +190,7 @@ private:
 	UFUNCTION()
 	void HandleHitConfirmed(EHitKind Kind);
 
-	TWeakObjectPtr<UPlayerWeaponComponent> WeaponComp;
+	TWeakObjectPtr<UShooterWeaponComponent> WeaponComp;
 	TWeakObjectPtr<UCameraComponent> Camera;
 
 	EHitKind LastHitKind = EHitKind::None;

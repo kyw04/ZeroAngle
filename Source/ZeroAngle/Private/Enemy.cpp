@@ -15,9 +15,9 @@
 #include "PatrolRouteComponent.h"
 #include "ShooterAIDriver.h"
 #include "EnemyCoverFinderComponent.h"
-#include "PlayerCoverComponent.h"
-#include "PlayerMoveComponent.h"
-#include "PlayerWeaponComponent.h"
+#include "ShooterCoverComponent.h"
+#include "ShooterMoveComponent.h"
+#include "ShooterWeaponComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SphereComponent.h"
 #include "HitscanLibrary.h"
@@ -63,7 +63,7 @@ AEnemy::AEnemy(const FObjectInitializer& ObjectInitializer)
 	AIControllerClass = AShooterAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 
-	// 몸 회전·속도는 플레이어와 같은 이동 컴포넌트(PlayerMoveComponent)가 정한다
+	// 몸 회전·속도는 플레이어와 같은 이동 컴포넌트(ShooterMoveComponent)가 정한다
 	GetCharacterMovement()->bUseRVOAvoidance = true;
 
 	// 이름 "EnemyFSM" 유지 (기존 코드 호환)

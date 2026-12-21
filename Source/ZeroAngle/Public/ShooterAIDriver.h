@@ -1,7 +1,7 @@
 ﻿#pragma once
 
 #include "CoreMinimal.h"
-#include "PlayerBaseComponent.h"
+#include "ShooterComponentBase.h"
 #include "CoverTypes.h"
 #include "LocomotionTypes.h"
 #include "ShooterAIDriver.generated.h"
@@ -10,7 +10,7 @@
 // 플레이어 컴포넌트의 입력 함수(MoveByInput, PressAim, StartFire 등)로 넣는다.
 // 명령을 하나라도 받기 전엔 컨트롤러·몸을 건드리지 않는다.
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
-class ZEROANGLE_API UShooterAIDriver : public UPlayerBaseComponent
+class ZEROANGLE_API UShooterAIDriver : public UShooterComponentBase
 {
 	GENERATED_BODY()
 

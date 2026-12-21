@@ -5,15 +5,15 @@
 
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "PlayerMoveComponent.h"
-#include "PlayerWeaponComponent.h"
+#include "ShooterMoveComponent.h"
+#include "ShooterWeaponComponent.h"
 #include "PlayerCharacter.h"
 #include "Weapon.h"
 #include "WeaponData.h"
 #include "Chooser.h"
 #include "ChooserFunctionLibrary.h"
 #include "PoseSearch/PoseSearchDatabase.h"
-#include "PlayerCoverComponent.h"
+#include "ShooterCoverComponent.h"
 #include "ReadyPoseMath.h"
 #include "CoverMath.h"
 #include "TwoBoneIK.h"
@@ -236,7 +236,7 @@ void UPlayerAnim::NativeInitializeAnimation()
 		*RotationMode = 1;
 
 	Character = Cast<ACharacter>(TryGetPawnOwner());
-	PlayerMove = Character ? Character->FindComponentByClass<UPlayerMoveComponent>() : nullptr;
+	PlayerMove = Character ? Character->FindComponentByClass<UShooterMoveComponent>() : nullptr;
 	CharMove = Character ? Character->GetCharacterMovement() : nullptr;
 
 	UpperPoseStand = LoadObject<UAnimSequenceBase>(nullptr, TEXT("/Game/Fab/UEFN_Mannequin/Animations/_FixedPistol/Idle/M_Neutral_Stand_Idle_Loop_Pistol.M_Neutral_Stand_Idle_Loop_Pistol"));
@@ -555,7 +555,7 @@ static TAutoConsoleVariable<float> CVarAimDepthSmooth(
 void UPlayerAnim::UpdateAimSpine(float DeltaSeconds)
 {
 	const AShooterCharacter* Player = Cast<AShooterCharacter>(Character);
-	const UPlayerWeaponComponent* WeaponComp = Player ? Player->GetWeaponComp() : nullptr;
+	const UShooterWeaponComponent* WeaponComp = Player ? Player->GetWeaponComp() : nullptr;
 	const AWeapon* Weapon = WeaponComp ? WeaponComp->GetCurrentWeapon() : nullptr;
 	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
 	const bool bActive = bIsAiming && Weapon && Mesh && Player && !WeaponComp->IsSwitching();
@@ -1227,11 +1227,11 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	if (!bIsAiming)
 		AimStopElapsed = 100.0f;
 	// 지향 사격 자세: 몸은 견착과 같이 돌기 스텝으로 돌되 스텝을 더 빠르게 재생한다(za.HipAimTurnRate). 첫 발은 총열이 맞을 때 나간다.
-	const UPlayerWeaponComponent* AimWeaponComp = Cast<AShooterCharacter>(Character) ? Cast<AShooterCharacter>(Character)->GetWeaponComp() : nullptr;
+	const UShooterWeaponComponent* AimWeaponComp = Cast<AShooterCharacter>(Character) ? Cast<AShooterCharacter>(Character)->GetWeaponComp() : nullptr;
 	bHipAimAligning = bIsAiming && AimWeaponComp && AimWeaponComp->IsHipAiming();
 	if (const AShooterCharacter* Player = Cast<AShooterCharacter>(Character))
 	{
-		const UPlayerWeaponComponent* WeaponComp = Player->GetWeaponComp();
+		const UShooterWeaponComponent* WeaponComp = Player->GetWeaponComp();
 		const AWeapon* Weapon = WeaponComp ? WeaponComp->GetCurrentWeapon() : nullptr;
 		if (Weapon && Weapon->GetData())
 			WeaponAnimSet = Weapon->GetData()->AnimSet;
@@ -1345,7 +1345,7 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	float CoverAlongSpeed = 0.0f;			// 벽을 따라 실제로 움직이는 속도(cm/s)
 	if (const AShooterCharacter* CoverPlayer = Cast<AShooterCharacter>(Character))
 	{
-		if (const UPlayerCoverComponent* Cover = CoverPlayer->GetCoverComp())
+		if (const UShooterCoverComponent* Cover = CoverPlayer->GetCoverComp())
 		{
 			bInCover = Cover->IsInCover();
 			bCoverPeeking = Cover->IsPeeking();
@@ -1373,7 +1373,7 @@ void UPlayerAnim::NativeUpdateAnimation(float DeltaSeconds)
 	if (bInCover)
 	{
 		const AShooterCharacter* ReloadPlayer = Cast<AShooterCharacter>(Character);
-		const UPlayerWeaponComponent* ReloadWeapons = ReloadPlayer ? ReloadPlayer->GetWeaponComp() : nullptr;
+		const UShooterWeaponComponent* ReloadWeapons = ReloadPlayer ? ReloadPlayer->GetWeaponComp() : nullptr;
 		const AWeapon* ReloadWeapon = ReloadWeapons ? ReloadWeapons->GetCurrentWeapon() : nullptr;
 		const UWeaponData* ReloadData = ReloadWeapon ? ReloadWeapon->GetData() : nullptr;
 		bCoverReloading = ReloadWeapons && ReloadWeapons->IsReloading();
@@ -1647,7 +1647,7 @@ static bool IsCoverTransitionMontage(const UAnimMontage* Montage)
 void UPlayerAnim::UpdateReadyPose(float DeltaSeconds)
 {
 	const AShooterCharacter* Player = Cast<AShooterCharacter>(Character);
-	const UPlayerWeaponComponent* WeaponComp = Player ? Player->GetWeaponComp() : nullptr;
+	const UShooterWeaponComponent* WeaponComp = Player ? Player->GetWeaponComp() : nullptr;
 	const AWeapon* Weapon = WeaponComp ? WeaponComp->GetCurrentWeapon() : nullptr;
 	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
 
@@ -1851,7 +1851,7 @@ static TAutoConsoleVariable<float> CVarADSLockBlendTime(TEXT("za.ADSLockBlendTim
 void UPlayerAnim::UpdateADSLock(float DeltaSeconds)
 {
 	const AShooterCharacter* Player = Cast<AShooterCharacter>(Character);
-	const UPlayerWeaponComponent* WeaponComp = Player ? Player->GetWeaponComp() : nullptr;
+	const UShooterWeaponComponent* WeaponComp = Player ? Player->GetWeaponComp() : nullptr;
 	const AWeapon* Weapon = WeaponComp ? WeaponComp->GetCurrentWeapon() : nullptr;
 	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
 	const APlayerCharacter* CameraOwner = Cast<APlayerCharacter>(Character);

@@ -178,7 +178,7 @@ public:
 	UPROPERTY()
 	TObjectPtr<class UCharacterMovementComponent> CharMove;
 	UPROPERTY() 
-	TObjectPtr<class UPlayerMoveComponent> PlayerMove;
+	TObjectPtr<class UShooterMoveComponent> PlayerMove;
 	
 	UPROPERTY(BlueprintReadOnly, Category = Gait)
 	EGait Gait = EGait::Run;

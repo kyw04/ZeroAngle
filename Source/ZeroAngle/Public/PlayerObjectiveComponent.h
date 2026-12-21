@@ -1,14 +1,14 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "PlayerBaseComponent.h"
+#include "ShooterComponentBase.h"
 #include "PlayerObjectiveComponent.generated.h"
 
 class UObjectiveSubsystem;
 
 // F 키: 지금 미션 목표 가까이서 그쪽을 보고 누르면 상호작용(줍기/누르기), 아니면 목표 찾기(반짝임)
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
-class ZEROANGLE_API UPlayerObjectiveComponent : public UPlayerBaseComponent
+class ZEROANGLE_API UPlayerObjectiveComponent : public UShooterComponentBase
 {
 	GENERATED_BODY()
 

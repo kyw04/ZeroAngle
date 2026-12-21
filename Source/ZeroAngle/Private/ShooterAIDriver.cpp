@@ -1,9 +1,9 @@
 #include "ShooterAIDriver.h"
 #include "ShooterAIMath.h"
 #include "ShooterCharacter.h"
-#include "PlayerMoveComponent.h"
-#include "PlayerWeaponComponent.h"
-#include "PlayerCoverComponent.h"
+#include "ShooterMoveComponent.h"
+#include "ShooterWeaponComponent.h"
+#include "ShooterCoverComponent.h"
 #include "EnemyFSM.h"
 #include "AIController.h"
 #include "GameFramework/PlayerController.h"
@@ -93,7 +93,7 @@ void UShooterAIDriver::SetGait(EGait Gait)
 
 void UShooterAIDriver::ApplyGait()
 {
-	UPlayerMoveComponent* Move = Me ? Me->GetMoveComp() : nullptr;
+	UShooterMoveComponent* Move = Me ? Me->GetMoveComp() : nullptr;
 	if (!Move)
 		return;
 	// 이동을 막 시작했으면(걸음이 붙기 전) 걷기로 출발한다
@@ -155,7 +155,7 @@ void UShooterAIDriver::SetAiming(bool bAim)
 void UShooterAIDriver::PullTrigger()
 {
 	TakeControl();
-	if (UPlayerWeaponComponent* Weapon = Me ? Me->GetWeaponComp() : nullptr)
+	if (UShooterWeaponComponent* Weapon = Me ? Me->GetWeaponComp() : nullptr)
 	{
 		// 반자동: 누른 한 발은 몸이 조준선에 들어올 때까지 대기열에 남는다
 		Weapon->StartFire();
@@ -166,7 +166,7 @@ void UShooterAIDriver::PullTrigger()
 void UShooterAIDriver::Reload()
 {
 	TakeControl();
-	if (UPlayerWeaponComponent* Weapon = Me ? Me->GetWeaponComp() : nullptr)
+	if (UShooterWeaponComponent* Weapon = Me ? Me->GetWeaponComp() : nullptr)
 		Weapon->Reload();
 }
 
@@ -195,7 +195,7 @@ bool UShooterAIDriver::EnterCoverAt(const FCoverInfo& Info)
 void UShooterAIDriver::LeaveCover()
 {
 	bCoverPending = false;
-	if (UPlayerCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr)
+	if (UShooterCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr)
 	{
 		if (Cover->IsInCover())
 			Cover->LeaveCover();
@@ -204,23 +204,23 @@ void UShooterAIDriver::LeaveCover()
 
 bool UShooterAIDriver::IsInCover() const
 {
-	const UPlayerCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr;
+	const UShooterCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr;
 	return Cover && Cover->IsInCover();
 }
 
 bool UShooterAIDriver::IsBusy() const
 {
-	const UPlayerCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr;
+	const UShooterCoverComponent* Cover = Me ? Me->GetCoverComp() : nullptr;
 	return Cover && Cover->IsTransitioning();
 }
 
 void UShooterAIDriver::FeedMove(const FVector& WorldDir)
 {
-	UPlayerMoveComponent* Move = Me->GetMoveComp();
+	UShooterMoveComponent* Move = Me->GetMoveComp();
 	if (!Move)
 		return;
 	FVector Dir = WorldDir.GetSafeNormal2D();
-	if (UPlayerCoverComponent* Cover = Me->GetCoverComp(); Cover && Cover->IsInCover())
+	if (UShooterCoverComponent* Cover = Me->GetCoverComp(); Cover && Cover->IsInCover())
 	{
 		const FVector N = Cover->GetCoverInfo().WallNormal.GetSafeNormal2D();
 		// 목적지가 벽에서 멀리 떨어진 곳이 아니면 벽 따라 움직이기만 한다.
@@ -315,7 +315,7 @@ void UShooterAIDriver::TickMove(float DeltaTime)
 		if (StuckTimer >= StuckTime)
 		{
 			// 진단: 왜 못 움직였나 (입력이 벽 밀기 검사에 막혔나, 가속이 없나, 속도 한도가 0인가)
-			const UPlayerMoveComponent* MoveC = Me->GetMoveComp();
+			const UShooterMoveComponent* MoveC = Me->GetMoveComp();
 			const UCharacterMovementComponent* CM = Me->GetCharacterMovement();
 			const bool bWallBlocked = MoveC && GetWorld()->GetTimeSeconds() - MoveC->LastWallBlockTime < 0.3;
 			// 가려는 쪽으로 몸(캡슐)을 쓸어 무엇에 걸렸는지 찾는다 (다른 적·소품 등 내비가 모르는 것)
@@ -389,7 +389,7 @@ void UShooterAIDriver::TickAim(float DeltaTime)
 	const FRotator Desired = DesiredAimDir().Rotation();
 	Ctl->SetControlRotation(FShooterAIMath::StepAim(Ctl->GetControlRotation(), Desired, AimYawRate, AimPitchRate, DeltaTime));
 
-	UPlayerWeaponComponent* Weapon = Me->GetWeaponComp();
+	UShooterWeaponComponent* Weapon = Me->GetWeaponComp();
 	const bool bAimNow = WantsAim();
 	if (Weapon && bAimNow != bAimApplied && !IsBusy())
 	{
@@ -422,7 +422,7 @@ void UShooterAIDriver::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 
 	// 길을 가다 벽에 스쳐 저절로 붙지 않게: 엄폐 명령(EnterCoverAt)으로 벽 앞에 다 와서 미는 동안만 자동 붙기를 켠다
 	// (가는 길에 벽 모서리를 스치면 고른 자리 밖·벽 끝에서 붙어 곧 풀린다)
-	if (UPlayerCoverComponent* Cover = Me->GetCoverComp())
+	if (UShooterCoverComponent* Cover = Me->GetCoverComp())
 		Cover->bAutoAttach = bCoverPending && !bMoving;
 
 	// 서 있다 출발할 때만 걷기로 시작한다 (이미 걷고 있으면 시간을 이어 센다)
@@ -476,8 +476,8 @@ void UShooterAIDriver::LogApproach()
 			MeshFwd = Mesh->GetComponentQuat().RotateVector(Pose[0].GetRotation().RotateVector(FVector::RightVector));
 	}
 	const UEnemyFSM* FSM = Me->FindComponentByClass<UEnemyFSM>();
-	const UPlayerWeaponComponent* Weapon = Me->GetWeaponComp();
-	const UPlayerMoveComponent* Move = Me->GetMoveComp();
+	const UShooterWeaponComponent* Weapon = Me->GetWeaponComp();
+	const UShooterMoveComponent* Move = Me->GetMoveComp();
 	UE_LOG(LogTemp, Log, TEXT("[Approach] %s 상태=%d 엄폐단계=%d 거리=%.0f 속도=%.0f 이동-몸=%.0f 이동-가속=%.0f 이동-메시=%.0f 몸-메시=%.0f 조준=%d 스트레이프=%d 걸음=%d 루트모션=%d 회전속도=%.0f"),
 		*Me->GetName(), FSM ? (int32)FSM->GetStateId() : -1, FSM ? (int32)FSM->GetCoverPhase() : -1, ToPlayer.Size2D(), Vel.Size2D(),
 		Angle(Vel, Fwd), Accel.IsNearlyZero() ? -1.f : Angle(Vel, Accel), MeshFwd.IsNearlyZero() ? -1.f : Angle(Vel, MeshFwd), MeshFwd.IsNearlyZero() ? -1.f : Angle(Fwd, MeshFwd),
@@ -493,7 +493,7 @@ void UShooterAIDriver::CheckInWall(float DeltaTime)
 	if (CVarDebugInWall.GetValueOnGameThread() == 0 || !Me)
 		return;
 	const FVector Loc = Me->GetActorLocation();
-	const UPlayerCoverComponent* Cover = Me->GetCoverComp();
+	const UShooterCoverComponent* Cover = Me->GetCoverComp();
 	const UEnemyFSM* FSM = Me->FindComponentByClass<UEnemyFSM>();
 	auto State = [&]()
 	{
@@ -539,9 +539,9 @@ void UShooterAIDriver::LogBackwardMove()
 		return;
 	LastBackwardLog = Now;
 	const UCharacterMovementComponent* CM = Me->GetCharacterMovement();
-	const UPlayerCoverComponent* Cover = Me->GetCoverComp();
-	const UPlayerWeaponComponent* Weapon = Me->GetWeaponComp();
-	const UPlayerMoveComponent* Move = Me->GetMoveComp();
+	const UShooterCoverComponent* Cover = Me->GetCoverComp();
+	const UShooterWeaponComponent* Weapon = Me->GetWeaponComp();
+	const UShooterMoveComponent* Move = Me->GetMoveComp();
 	const float CtrlYaw = Me->GetControlRotation().Yaw;
 	const float CtrlToVel = FMath::Abs(FMath::FindDeltaAngleDegrees(CtrlYaw, Vel.Rotation().Yaw));
 	const UEnemyFSM* FSM = Me->FindComponentByClass<UEnemyFSM>();
