@@ -37,7 +37,7 @@ protected:
 	virtual void BeginPlay() override;
 
 private:
-	void OnDeath();
+	void OnDeath(AActor* Killer);
 	void Respawn();
 	void EndFlinch();
 

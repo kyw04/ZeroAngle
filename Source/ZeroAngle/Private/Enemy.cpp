@@ -7,7 +7,7 @@
 #include "EnemyAIUtils.h"
 #include "EnemyAwarenessComponent.h"
 #include "EnemyCombatPositionComponent.h"
-#include "EnemyHealthComponent.h"
+#include "HealthComponent.h"
 #include "EnemyNavigatorComponent.h"
 #include "EnemyPerceptionComponent.h"
 #include "EnemyStaggerComponent.h"
@@ -57,7 +57,7 @@ AEnemy::AEnemy(const FObjectInitializer& ObjectInitializer)
 		.DoNotCreateDefaultSubobject(TEXT("SpringArm"))
 		.DoNotCreateDefaultSubobject(TEXT("Camera"))
 		.DoNotCreateDefaultSubobject(TEXT("AimCameraComp"))
-		.DoNotCreateDefaultSubobject(TEXT("PlayerHealth")))	// 적 체력은 UEnemyHealthComponent가 맡는다
+		.DoNotCreateDefaultSubobject(TEXT("PlayerHealth")))	// 적 체력은 공용 UHealthComponent("Health")가 맡는다
 {
 	PrimaryActorTick.bCanEverTick = false;
 
@@ -76,7 +76,7 @@ AEnemy::AEnemy(const FObjectInitializer& ObjectInitializer)
 	Awareness = CreateDefaultSubobject<UEnemyAwarenessComponent>(TEXT("Awareness"));
 	Navigator = CreateDefaultSubobject<UEnemyNavigatorComponent>(TEXT("Navigator"));
 	PatrolRoute = CreateDefaultSubobject<UPatrolRouteComponent>(TEXT("PatrolRoute"));
-	Health = CreateDefaultSubobject<UEnemyHealthComponent>(TEXT("Health"));
+	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
 	Stagger = CreateDefaultSubobject<UEnemyStaggerComponent>(TEXT("Stagger"));
 	Weapon = CreateDefaultSubobject<UEnemyWeaponComponent>(TEXT("Weapon"));
 	CombatPosition = CreateDefaultSubobject<UEnemyCombatPositionComponent>(TEXT("CombatPosition"));
@@ -166,7 +166,9 @@ float AEnemy::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent,
 	if (Actual <= 0.f || !Health || Health->IsDead())
 		return Actual;
 
-	const float Applied = Health->ApplyDamage(Actual, Attacker);
+	const float HealthBefore = Health->GetHealth();
+	Health->ApplyDamage(Actual, Attacker);
+	const float Applied = HealthBefore - Health->GetHealth();
 
 #if ENABLE_DRAW_DEBUG
 	// 맞은 부위·피해 표시 (EnemyDummy와 같은 화면 글자). 배율은 무기 쪽에서 부위(머리 판정 구·본 이름)로 이미 적용됐다
@@ -181,7 +183,7 @@ float AEnemy::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent,
 		const bool bHead = Bone.ToString().StartsWith(TEXT("head"), ESearchCase::IgnoreCase);
 		const TCHAR* KindText = Health->IsDead() ? TEXT("Kill") : (bHead ? TEXT("Head") : TEXT("Body"));
 		GEngine->AddOnScreenDebugMessage(8, 1.5f, Health->IsDead() ? FColor::Red : (bHead ? FColor::Yellow : FColor::White),
-			FString::Printf(TEXT("%s  -%.0f  HP %.0f  (%s)"), KindText, Applied, Health->GetHealthRatio() * Health->MaxHealth, *Bone.ToString()));
+			FString::Printf(TEXT("%s  -%.0f  HP %.0f  (%s)"), KindText, Applied, Health->GetHealth(), *Bone.ToString()));
 	}
 #endif
 

@@ -17,7 +17,7 @@ bool FHealthTest::RunTest(const FString& Parameters)
 	{
 		UHealthComponent* H = NewObject<UHealthComponent>(GetTransientPackage());
 		int32 Deaths = 0;
-		H->OnDeath.AddLambda([&Deaths]() { ++Deaths; });
+		H->OnDeath.AddLambda([&Deaths](AActor*) { ++Deaths; });
 
 		TestEqual(TEXT("시작 체력"), H->GetHealth(), 100.f);
 		TestEqual(TEXT("30 피해는 Kill 아님(Body)"), H->ApplyDamage(30.f), EHitKind::Body);
@@ -49,6 +49,25 @@ bool FHealthTest::RunTest(const FString& Parameters)
 		H->ApplyDamage(200.f);
 		TestEqual(TEXT("죽은 뒤 Heal 0"), H->Heal(10.f), 0.f);
 		TestEqual(TEXT("죽은 뒤 체력 0 유지"), H->GetHealth(), 0.f);
+	}
+
+	// 공격자 정보와 비율
+	{
+		UHealthComponent* H = NewObject<UHealthComponent>(GetTransientPackage());
+		AActor* Shooter = NewObject<AActor>(GetTransientPackage());
+		AActor* GotDamagedBy = nullptr; float GotDelta = 0.f; AActor* GotKiller = nullptr;
+		H->OnDamaged.AddLambda([&](float, float Delta, AActor* By) { GotDelta = Delta; GotDamagedBy = By; });
+		H->OnDeath.AddLambda([&](AActor* Killer) { GotKiller = Killer; });
+
+		H->ApplyDamage(30.f, Shooter);
+		TestEqual(TEXT("피해 알림 Delta"), GotDelta, -30.f);
+		TestTrue(TEXT("피해 알림에 쏜 쪽"), GotDamagedBy == Shooter);
+		TestEqual(TEXT("비율 0.7"), H->GetHealthRatio(), 0.7f);
+		H->Heal(10.f);
+		TestTrue(TEXT("회복 알림은 쏜 쪽 없음"), GotDamagedBy == nullptr);
+		H->ApplyDamage(500.f, Shooter);
+		TestTrue(TEXT("죽음 알림에 쏜 쪽"), GotKiller == Shooter);
+		TestEqual(TEXT("죽으면 비율 0"), H->GetHealthRatio(), 0.f);
 	}
 
 	// 회복: FHealthRegen::Step

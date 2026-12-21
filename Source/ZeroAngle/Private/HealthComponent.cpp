@@ -6,7 +6,7 @@ void UHealthComponent::ResetHealth()
 	bDead = false;
 }
 
-EHitKind UHealthComponent::ApplyDamage(float Amount)
+EHitKind UHealthComponent::ApplyDamage(float Amount, AActor* Instigator)
 {
 	if (bDead || Amount <= 0.f)
 	{
@@ -15,12 +15,12 @@ EHitKind UHealthComponent::ApplyDamage(float Amount)
 
 	const float Old = GetHealth();
 	Health = FMath::Max(0.f, Old - Amount);
-	OnDamaged.Broadcast(Health, Health - Old);
+	OnDamaged.Broadcast(Health, Health - Old, Instigator);
 
 	if (Health <= 0.f)
 	{
 		bDead = true;
-		OnDeath.Broadcast();
+		OnDeath.Broadcast(Instigator);
 		return EHitKind::Kill;
 	}
 	return EHitKind::Body;
@@ -37,7 +37,7 @@ float UHealthComponent::Heal(float Amount)
 	const float Gained = Health - Old;
 	if (Gained > 0.f)
 	{
-		OnDamaged.Broadcast(Health, Gained);
+		OnDamaged.Broadcast(Health, Gained, nullptr);
 	}
 	return Gained;
 }

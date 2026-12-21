@@ -6,7 +6,7 @@
 #include "EnemyAIUtils.h"
 #include "EnemyAwarenessComponent.h"
 #include "EnemyCombatPositionComponent.h"
-#include "EnemyHealthComponent.h"
+#include "HealthComponent.h"
 #include "EnemyNavigatorComponent.h"
 #include "EnemyNoiseSubsystem.h"
 #include "EnemyPerceptionComponent.h"
@@ -32,7 +32,7 @@ void UEnemyFSM::BeginPlay()
 	Navigator = OwnerActor->FindComponentByClass<UEnemyNavigatorComponent>();
 	Perception = OwnerActor->FindComponentByClass<UEnemyPerceptionComponent>();
 	Awareness = OwnerActor->FindComponentByClass<UEnemyAwarenessComponent>();
-	Health = OwnerActor->FindComponentByClass<UEnemyHealthComponent>();
+	Health = OwnerActor->FindComponentByClass<UHealthComponent>();
 	Stagger = OwnerActor->FindComponentByClass<UEnemyStaggerComponent>();
 	Weapon = OwnerActor->FindComponentByClass<UEnemyWeaponComponent>();
 	CombatPosition = OwnerActor->FindComponentByClass<UEnemyCombatPositionComponent>();
@@ -56,8 +56,8 @@ void UEnemyFSM::BeginPlay()
 
 	if (Health)
 	{
-		Health->OnDamaged.AddUObject(this, &UEnemyFSM::HandleDamaged);
-		Health->OnDied.AddUObject(this, &UEnemyFSM::HandleDied);
+		Health->OnDamaged.AddUObject(this, &UEnemyFSM::HandleHealthChanged);
+		Health->OnDeath.AddUObject(this, &UEnemyFSM::HandleDied);
 	}
 	if (Stagger)
 	{
@@ -194,6 +194,12 @@ void UEnemyFSM::OnDamageProcess(AActor* DamageCauser)
 	APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
 	AActor* Causer = DamageCauser ? DamageCauser : (PC ? PC->GetPawn() : nullptr);
 	UGameplayStatics::ApplyDamage(GetOwner(), LegacyHitDamage, PC, Causer, nullptr);
+}
+
+void UEnemyFSM::HandleHealthChanged(float NewHealth, float Delta, AActor* Instigator)
+{
+	if (Delta < 0.f)
+		HandleDamaged(-Delta, Instigator);
 }
 
 void UEnemyFSM::HandleDamaged(float Damage, AActor* Attacker)

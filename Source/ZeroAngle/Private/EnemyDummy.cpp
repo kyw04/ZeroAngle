@@ -121,7 +121,7 @@ void AEnemyDummy::EndFlinch()
 	SkelMesh->SetAllBodiesPhysicsBlendWeight(0.f);
 }
 
-void AEnemyDummy::OnDeath()
+void AEnemyDummy::OnDeath(AActor* Killer)
 {
 	GetWorldTimerManager().ClearTimer(FlinchTimerHandle);
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);

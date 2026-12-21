@@ -30,7 +30,6 @@
 #include "AIController.h"
 #include "Components/CapsuleComponent.h"
 #include "EnemyWeaponComponent.h"
-#include "EnemyHealthComponent.h"
 #include "HitscanLibrary.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "EnemyAwarenessComponent.h"

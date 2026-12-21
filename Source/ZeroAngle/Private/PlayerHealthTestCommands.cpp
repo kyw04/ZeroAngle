@@ -12,7 +12,6 @@
 #include "Enemy.h"
 #include "EnemyFSM.h"
 #include "EnemyWeaponComponent.h"
-#include "EnemyHealthComponent.h"
 #include "PlayerHealthComponent.h"
 #include "ZeroAngleGameMode.h"
 #include "GameOverWidget.h"
@@ -282,11 +281,11 @@ namespace PlayerHealthTest
 			AEnemy* E2 = WeakE.Get();
 			if (!P2 || !E2)
 				return;
-			const float Before = E2->Health->GetHealthRatio() * E2->Health->MaxHealth;
+			const float Before = E2->Health->GetHealth();
 			FHitResult HitInfo;
 			HitInfo.Location = E2->GetActorLocation();
 			UGameplayStatics::ApplyPointDamage(E2, 10.f, FVector::ForwardVector, HitInfo, P2->GetController(), P2, UDamageType::StaticClass());
-			const float After = E2->Health->GetHealthRatio() * E2->Health->MaxHealth;
+			const float After = E2->Health->GetHealth();
 			UE_LOG(LogTemp, Display, TEXT("[PlayerHealth] 끝 case 3: PlayerHealth부품=%d 적체력 감소=%.0f"),
 				E2->FindComponentByClass<UPlayerHealthComponent>() ? 1 : 0, Before - After);
 		});

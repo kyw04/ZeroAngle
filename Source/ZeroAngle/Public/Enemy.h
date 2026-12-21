@@ -10,7 +10,7 @@
 class UEnemyNavigatorComponent;
 class UEnemyPerceptionComponent;
 class UEnemyAwarenessComponent;
-class UEnemyHealthComponent;
+class UHealthComponent;
 class UEnemyStaggerComponent;
 class UEnemyWeaponComponent;
 class UEnemyCombatPositionComponent;
@@ -72,7 +72,7 @@ public:
 	TObjectPtr<UPatrolRouteComponent> PatrolRoute;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
-	TObjectPtr<UEnemyHealthComponent> Health;
+	TObjectPtr<UHealthComponent> Health;
 
 	// 머리 판정 (EnemyDummy와 같음): 컴포넌트 태그 "Head"로 무기 쪽이 헤드샷 배율을 적용한다. 몸은 메시의 부위별 피직스 바디가 받는다
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat")

@@ -10,7 +10,7 @@
 class UEnemyNavigatorComponent;
 class UEnemyPerceptionComponent;
 class UEnemyAwarenessComponent;
-class UEnemyHealthComponent;
+class UHealthComponent;
 class UEnemyStaggerComponent;
 class UEnemyWeaponComponent;
 class UEnemyCombatPositionComponent;
@@ -194,6 +194,8 @@ private:
 	void AlertAllies();
 	void DrawDebug() const;
 
+	// 체력 알림(새 체력, 변화량, 쏜 쪽) → 피해일 때만 HandleDamaged
+	void HandleHealthChanged(float NewHealth, float Delta, AActor* Instigator);
 	void HandleDamaged(float Damage, AActor* Attacker);
 	void HandleDied(AActor* Killer);
 	void HandleFlinch(float Duration);
@@ -218,7 +220,7 @@ private:
 	UPROPERTY() TObjectPtr<UEnemyNavigatorComponent> Navigator;
 	UPROPERTY() TObjectPtr<UEnemyPerceptionComponent> Perception;
 	UPROPERTY() TObjectPtr<UEnemyAwarenessComponent> Awareness;
-	UPROPERTY() TObjectPtr<UEnemyHealthComponent> Health;
+	UPROPERTY() TObjectPtr<UHealthComponent> Health;
 	UPROPERTY() TObjectPtr<UEnemyStaggerComponent> Stagger;
 	UPROPERTY() TObjectPtr<UEnemyWeaponComponent> Weapon;
 	UPROPERTY() TObjectPtr<UEnemyCombatPositionComponent> CombatPosition;

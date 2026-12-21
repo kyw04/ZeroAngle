@@ -13,7 +13,7 @@ void UPlayerHealthComponent::BeginPlay()
 	OnDamaged.AddUObject(this, &UPlayerHealthComponent::HandleDamaged);
 }
 
-void UPlayerHealthComponent::HandleDamaged(float NewHealth, float Delta)
+void UPlayerHealthComponent::HandleDamaged(float NewHealth, float Delta, AActor* Instigator)
 {
 	if (Delta < 0.f)
 	{

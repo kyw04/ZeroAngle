@@ -17,7 +17,6 @@
 #include "RecoilModel.h"
 #include "DamageMath.h"
 #include "HealthComponent.h"
-#include "EnemyHealthComponent.h"
 #include "ShootingTarget.h"
 #include "GameFramework/DamageType.h"
 #include "ImpactEffectsData.h"
@@ -769,25 +768,18 @@ void UPlayerWeaponComponent::TryFire()
 		const FVector ShotDir = (Result.TraceEnd - MuzzleLoc).GetSafeNormal();
 		AActor* Victim = Result.Hit.GetActor();
 		UHealthComponent* VictimHealth = Victim->FindComponentByClass<UHealthComponent>();
-		const bool bHealthWasAlive = VictimHealth && !VictimHealth->IsDead();
+		// 체력이 실제로 깎였을 때만 명중 표시 (아군 오사 등으로 무시된 피해는 안 깎인다)
+		const float HealthBefore = VictimHealth && !VictimHealth->IsDead() ? VictimHealth->GetHealth() : -1.f;
 		const AShootingTarget* Target = Cast<AShootingTarget>(Victim);
 		const bool bTargetWasUp = Target && Target->IsStanding();
-		// 적(AI) 체력: 실제로 깎였을 때만 명중 표시 (아군 오사는 무시돼 안 깎인다)
-		const UEnemyHealthComponent* EnemyHealth = VictimHealth ? nullptr : Victim->FindComponentByClass<UEnemyHealthComponent>();
-		const float EnemyRatioBefore = EnemyHealth && !EnemyHealth->IsDead() ? EnemyHealth->GetHealthRatio() : -1.f;
 
 		UGameplayStatics::ApplyPointDamage(Victim, Damage, ShotDir, Hit,
 			Me->GetController(), Me, UDamageType::StaticClass());
 
 		EHitKind Kind = EHitKind::None;
-		if (bHealthWasAlive)
+		if (HealthBefore >= 0.f && VictimHealth->GetHealth() < HealthBefore)
 		{
 			Kind = VictimHealth->IsDead() ? EHitKind::Kill
-				: (FDamageMath::Compute(1.f, Hit.BoneName, 2.f) > 1.f ? EHitKind::Head : EHitKind::Body);
-		}
-		else if (EnemyRatioBefore >= 0.f && EnemyHealth->GetHealthRatio() < EnemyRatioBefore)
-		{
-			Kind = EnemyHealth->IsDead() ? EHitKind::Kill
 				: (FDamageMath::Compute(1.f, Hit.BoneName, 2.f) > 1.f ? EHitKind::Head : EHitKind::Body);
 		}
 		else if (bTargetWasUp)

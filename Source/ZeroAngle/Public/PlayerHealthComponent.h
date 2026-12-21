@@ -32,7 +32,7 @@ protected:
 	virtual void BeginPlay() override;
 
 private:
-	void HandleDamaged(float NewHealth, float Delta);
+	void HandleDamaged(float NewHealth, float Delta, AActor* Instigator);
 
 	float TimeSinceHit = 1000.f;
 };
