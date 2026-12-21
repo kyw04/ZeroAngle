@@ -372,6 +372,14 @@ private:
 	int32 FootPlantCount = 0;
 	bool bFeetApart = false;
 	float FootHeightGap = 0.0f;
+	// NativeUpdateAnimation 단계 (PlayerAnim.cpp)
+	void UpdatePoseFreezeBlend(float DeltaSeconds);
+	void UpdateMovementState(float DeltaSeconds);
+	void ChooseLocomotionDatabase(float DeltaSeconds);
+	void UpdateCoverState(float DeltaSeconds);
+	void UpdateFootPlant();
+	void UpdateWarping(float DeltaSeconds);
+	void UpdateBlocked(float DeltaSeconds);
 	void UpdateLocomotionDebug();
 	void UpdateAimSpine(float DeltaSeconds);
 	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override { return new FPlayerAnimProxy(this); }
