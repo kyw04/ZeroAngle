@@ -34,8 +34,7 @@ AShooterCharacter::AShooterCharacter(const FObjectInitializer& ObjectInitializer
 	MoveComp = CreateDefaultSubobject<UShooterMoveComponent>(TEXT("MoveComp"));
 	WeaponComp = CreateDefaultSubobject<UShooterWeaponComponent>(TEXT("WeaponComp"));
 	CoverComp = CreateDefaultSubobject<UShooterCoverComponent>(TEXT("CoverComp"));
-	// 플레이어는 SetDefaultSubobjectClass로 회복 체력(UPlayerHealthComponent)을 넣는다
-	HealthComp = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
+	// 체력(HealthComp)은 파생 클래스가 저장된 서브오브젝트 이름 그대로 만든다
 
 	bUseControllerRotationYaw = false;
 	UCharacterMovementComponent* Move = GetCharacterMovement();

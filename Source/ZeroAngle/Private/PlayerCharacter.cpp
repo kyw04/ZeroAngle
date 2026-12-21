@@ -19,7 +19,7 @@
 #include "GameFramework/SpringArmComponent.h"
 
 APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
-	: Super(ObjectInitializer.SetDefaultSubobjectClass<UPlayerHealthComponent>(TEXT("Health")))
+	: Super(ObjectInitializer)
 {
 	AutoPossessPlayer = EAutoReceiveInput::Player0;
 
@@ -34,6 +34,8 @@ APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
 
 	AimCameraComp = CreateDefaultSubobject<UAimCameraComponent>(TEXT("AimCameraComp"));
 	ObjectiveComp = CreateDefaultSubobject<UPlayerObjectiveComponent>(TEXT("ObjectiveComp"));
+	// 이름 "PlayerHealth"는 BP_TPSPlayer·맵에 저장된 이름이라 바꾸지 않는다 (바꾸면 옛 부품이 남아 체력 부품이 둘이 된다)
+	HealthComp = CreateDefaultSubobject<UPlayerHealthComponent>(TEXT("PlayerHealth"));
 }
 
 UPlayerHealthComponent* APlayerCharacter::GetPlayerHealthComp() const

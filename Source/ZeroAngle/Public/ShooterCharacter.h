@@ -38,7 +38,7 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	TObjectPtr<UShooterCoverComponent> CoverComp;
 
-	// 체력 (서브오브젝트 이름 "Health"). 플레이어는 회복이 붙은 UPlayerHealthComponent로 바꿔 만든다
+	// 체력. 파생 클래스가 생성자에서 만든다 (BP·맵에 저장된 이름 유지: 플레이어 "PlayerHealth" = 회복 체력, 적 "Health")
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	TObjectPtr<UHealthComponent> HealthComp;
 

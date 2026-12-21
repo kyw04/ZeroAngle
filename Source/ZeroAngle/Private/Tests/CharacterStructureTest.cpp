@@ -29,7 +29,9 @@ bool FCharacterStructureTest::RunTest(const FString& Parameters)
 		PlayerCDO->GetHealthComp() && PlayerCDO->GetHealthComp()->IsA<UPlayerHealthComponent>());
 	TestNotNull(TEXT("플레이어 카메라"), PlayerCDO->GetCamera());
 	if (PlayerCDO->GetHealthComp())
-		TestEqual(TEXT("체력 서브오브젝트 이름"), PlayerCDO->GetHealthComp()->GetFName(), FName(TEXT("Health")));
+		TestEqual(TEXT("플레이어 체력 서브오브젝트 이름 유지"), PlayerCDO->GetHealthComp()->GetFName(), FName(TEXT("PlayerHealth")));
+	if (EnemyCDO->GetHealthComp())
+		TestEqual(TEXT("적 체력 서브오브젝트 이름 유지"), EnemyCDO->GetHealthComp()->GetFName(), FName(TEXT("Health")));
 
 	UClass* PlayerBP = LoadClass<AActor>(nullptr, TEXT("/Game/Blueprint/BP_TPSPlayer.BP_TPSPlayer_C"));
 	TestTrue(TEXT("BP_TPSPlayer 부모가 플레이어"), PlayerBP && PlayerBP->IsChildOf(APlayerCharacter::StaticClass()));

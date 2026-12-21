@@ -196,7 +196,7 @@ void UShooterHUDWidget::UpdateHUD(float DeltaTime)
 
 	// 게이지 값: 체력은 주인에게 체력 컴포넌트가 있으면 그 비율, 없으면 가득
 	{
-		const UHealthComponent* HC = Owner ? Owner->FindComponentByClass<UHealthComponent>() : nullptr;
+		const UHealthComponent* HC = Owner ? Owner->GetHealthComp() : nullptr;
 		GaugeHealthRatio = HC && HC->MaxHealth > 0.f ? FMath::Clamp(HC->GetHealth() / HC->MaxHealth, 0.f, 1.f) : 1.f;
 		bGaugeHasWeapon = bHasWeapon;
 		GaugeAmmo = bHasWeapon ? Weapon->AmmoInMag : 0;
