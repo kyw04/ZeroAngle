@@ -325,7 +325,7 @@ namespace
 	void DumpAnimConstants(const TArray<FString>& Args)
 	{
 		const FString Filter = Args.Num() > 0 ? Args[0] : FString();
-		UClass* AnimClass = LoadObject<UClass>(nullptr, TEXT("/Game/Blueprint/ABP_TPSPlayer.ABP_TPSPlayer_C"));
+		UClass* AnimClass = LoadObject<UClass>(nullptr, TEXT("/Game/Animation/ABP_TPSPlayer.ABP_TPSPlayer_C"));
 		if (!AnimClass)
 			return;
 		const UScriptStruct* SparseStruct = AnimClass->GetSparseClassDataStruct();
